@@ -352,7 +352,8 @@ export function LocalRunGame({
     else void stageRef.current?.closest(".board-game")?.requestFullscreen?.().catch(() => {});
   };
   const roomSwitch = <RoomSwitch room={room} onChange={enterRoom} />;
-  const stopControl = !replay && <LocalStopControl run={run} busy={busy || realHealth.state === "link-down"} act={action} />;
+  const stopControl = <LocalStopControl run={run} busy={busy || realHealth.state === "link-down"} act={action}
+    liveness={realHealth.state} readOnly={!!replay} />;
   if (room === "owner" && !brainView) {
     return <div className="run-game board-game owner-game" data-phase={run.phase}
       data-low-motion={quiet} data-liveness={replay ? health.state : realHealth.state}>

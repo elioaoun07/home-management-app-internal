@@ -14,6 +14,9 @@
 .local-stop.local-stop { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; width: auto; min-width: 0; height: 36px; min-height: 36px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--danger, #fb7185) 45%, var(--line)); border-radius: 9px; background: var(--surface); color: var(--danger, #fb7185); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .local-stop.local-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger, #fb7185) 12%, var(--surface)); }
 .local-stop.local-stop:disabled { opacity: 0.5; cursor: default; }
+/* DLV-182: all three exits stay visible; the ones the state does not allow are greyed. */
+.local-exit { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.local-exit .local-stop.local-stop:disabled { opacity: 0.4; border-color: var(--line); color: var(--ink-muted); }
 .local-stop.local-stop-danger { border-color: transparent; background: var(--danger, #fb7185); color: var(--surface); }
 .local-stop.local-stop-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger, #fb7185) 85%, var(--ink)); }
 .local-stop.local-stop-keep { width: 36px; min-width: 36px; padding: 0; justify-content: center; border-color: var(--line); color: var(--ink-muted); }

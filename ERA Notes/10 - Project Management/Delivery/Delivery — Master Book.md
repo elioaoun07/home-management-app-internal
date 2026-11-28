@@ -353,6 +353,24 @@ No live provider run.
 - **Implementation:** done. The selected item's PM receipt and exact file changes are computed before Merge. Commit preserves unrelated staging. Push previews every outgoing commit and pins the expected remote tip. A remote read can verify an external push. The authenticated fixture exercised separate merge, commit and publication with two remotes and parallel owner work.
 - **UAT:** pending. [Real publication witness](<../../../docs/Delivery-UAT.md#local-delivery-from-start-to-push--dlv-168>).
 
+### DLV-182
+
+**Outcome:** Both run-page headers always show Stop, Cancel and Discard. Only the exit the run's state allows is enabled, so the buttons also show which state the run is in.
+**Kind:** friction
+**Source:** owner, 2026-11-28: "I prefer to have them always visible but greyed out when a button isn't relevant … This way i could know better which state i am in". Before this, DLV-178 showed one button whose label changed with the state.
+**Touches:** `scripts/pm/app/LocalStopControl.tsx`, `scripts/pm/app/LocalRunGame.tsx`, `scripts/pm/app/local-run-game.css`, `tests/pm-ui/local-stop-control.test.ts`
+
+- **Acceptance:** `exitState(run, liveness)` maps the state to one button and a server verb:
+  - **Stop** (`cancel`): a working phase (preparing, building, checking, accepting) that is moving.
+  - **Cancel** (`cancel`): a working phase that is stale, has lost its signal, is parked, or is waiting on an owner question.
+  - **Cancel** (`stop`): a paused acceptance check with `canStop`.
+  - **Discard** (`discard`): a resting candidate that still has a worktree and no pending merge.
+  - Otherwise all three are greyed, including in replay and while the link is down or a command is in flight.
+- **Acceptance:** After a confirmed Stop, the Stop button reads "Stopping…" and all three are disabled until the step ends; after 30 s the state's own exit returns. The confirm label names the effect: "Stop/Cancel + delete worktree", "Stop/Cancel revision" for a revision (it returns to its earlier candidate), or "Delete worktree".
+- **Decision:** Stop already ends the run: the server's `cancel` aborts the step, closes the run and cleans its worktree. There is no stopped-but-open state for Cancel to act on afterwards, so after Stop the run shows Cancelled with every button greyed.
+- **Implementation:** done (2026-11-28). `local-stop-control.test.ts` covers the mapping and which button the rendered group enables. Checked in Chrome on `local-54a64013`, which was discarded: all three are greyed in both headers and icon-only at 390 px with no overflow.
+- **UAT:** pending. Owner: on the next run, Stop is the only enabled button while a step works, Discard is the only one at Ready for test, and all three grey out after Discard.
+
 ### DLV-181
 
 **Outcome:** A Local delivery's Seal commit runs only the tests related to its staged files. The full suite runs when the merge is committed on main.
@@ -2181,6 +2199,7 @@ Read-only preview: `node scripts/delivery-v2/setup-checker-deps.mjs --recipe <re
 - ✅ 2026-11-28 — **DLV-179** Let a shell-less Local session run its own tests before Seal → [record](<../_Archive/Shipped/Delivery.md#dlv-179>)
 - ✅ 2026-11-28 — **DLV-180** Show the candidate's handover summary and a readable Discard on the run page → [record](<../_Archive/Shipped/Delivery.md#dlv-180>)
 - ✅ 2026-11-28 — **DLV-181** Run only the tests related to a delivery's changes at Seal → [record](<../_Archive/Shipped/Delivery.md#dlv-181>)
+- ✅ 2026-11-28 — **DLV-182** Keep Stop, Cancel and Discard visible and enable only the one the run's state allows → [record](<../_Archive/Shipped/Delivery.md#dlv-182>)
 
 DW-3 conversation search/highlighting shipped 2026-07-16; removed the stale DLV-71 duplicate on 2026-09-10. This is a reconciliation, not a second implementation.
 

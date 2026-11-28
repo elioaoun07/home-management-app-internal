@@ -602,6 +602,10 @@ owner: Elio
 
 - ✅ 2026-11-28 — **DLV-181** Run only the tests related to a delivery's changes at Seal; the full suite runs at the merge commit — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-181>) (Seal commit sets ERA_SEAL_TESTS=related; pre-commit.sh runs vitest related on staged code (full suite for config/deps/test setup and all other commits); Verify reuses it. seal-hook-scope (real hook via git), local-seal, local-lane + local-storage 113/113 passed; typecheck, eslint, sync:ai:check, docs:check clean. Owner UAT pending.)
 
+### DLV-182
+
+- ✅ 2026-11-28 — **DLV-182** Keep Stop, Cancel and Discard visible and enable only the one the run's state allows — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-182>) (Stop/Cancel/Discard always shown; exitState enables one by phase + liveness (Stop running, Cancel stale/lost/parked/question or paused check, Discard resting with worktree). local-stop-control 3/3 and vitest related (8 files, 59 tests) passed; typecheck and eslint clean; Chrome check on a discarded run: all greyed in both headers, icon-only at 390 px without overflow. Owner UAT pending.)
+
 ## State log
 
 _Moved from the Master Book on 2026-11-11._
