@@ -119,7 +119,7 @@ export function DocumentBody({ file }: { file: SourceFile }) {
         raw={readerBody(file.raw)}
         file={file.relPath}
         onToggle={
-          transport().capabilities.planWrites && connected && !command.isPending
+          transport().capabilities.planWrites && (!transport().capabilities.tailscale || /^[^/]+\/4 - Checklist\.md$/u.test(file.relPath)) && connected && !command.isPending
             ? (ordinal) => {
                 void change(ordinal).catch(() => {});
               }
@@ -161,6 +161,7 @@ export function FileTools({
   ].sort();
   if (
     transport().capabilities.kind !== "local" ||
+    transport().capabilities.tailscale ||
     !transport().capabilities.planWrites
   )
     return null;

@@ -4,9 +4,7 @@
 //   pnpm pm --no-open  -> start without opening a browser
 //   pnpm pm --lan      -> also listen on the LAN (phone access; trusted Wi-Fi only)
 //   PM_PORT=5000 pnpm pm  (or --port=5000, --host=0.0.0.0, PM_HOST=…)
-//   pnpm pm --bridge (or PM_BRIDGE=1)  -> also start the outbound-only Supabase
-//     relay bridge for /pm/live (mobile checklist + delivery command surface).
-//     Never widens this server's own 127.0.0.1 binding — see scripts/pm/bridge.mjs.
+// The Supabase phone relay is suspended. Old launch flags still start local PM.
 //
 // Serves the shared React cockpit and Library. Static export is built separately.
 // Reads PM markdown LIVE from disk
@@ -43,7 +41,8 @@ import {
   moveCheckboxUnderHeading,
 } from "./pm/mutations.mjs";
 import { archiveItem, monthlySweep, restoreSnapshots } from "./pm/archive.mjs";
-import { hostAllowed } from "./pm/net.mjs";
+import { phoneRouteAllowed, pmRequestAccess, tailscaleConfig } from "./pm/net.mjs";
+import { createPhonePmCommands, isCampaignChecklist, plainPmPath, publishedPhoneSource } from "./pm/phone-pm.mjs";
 import { readSourceFile } from "./pm/scan.mjs";
 import { readLibraryRecord } from "./pm/library-record.mjs";
 import { createSnapshotReader, readPlanningCorpus } from "./pm/snapshot.mjs";
@@ -52,9 +51,10 @@ import { appAsset, buildAppShell } from "./pm/app-shell.mjs";
 import { routeHealth } from "./pm/health.mjs";
 import { createDesktopLifecycle, deliveryRestartBlocker, validDesktopId } from "./pm/desktop-lifecycle.mjs";
 import { assertExpectedCheckbox, assertRestoreCurrent, guardUndo } from "./pm/write-guards.mjs";
-import { createBridge, createRollupsSnapshotBuilder } from "./pm/bridge.mjs";
+import { createRollupsSnapshotBuilder } from "./pm/bridge.mjs";
 import { createDrivePublisher, readDeliveryFromStore, resolveDriveRoot } from "./pm/drive-publish.mjs";
-import { createServerCodeWatch } from "./pm/server-code.mjs";
+import { createServerCodeWatch, newestServerCode } from "./pm/server-code.mjs";
+import { tabBuild } from "./pm/desktop-version.mjs";
 import { syncEraIssues } from "./pm/era-issues.mjs";
 import { syncUatFeedback } from "./pm/uat-feedback.mjs";
 import { listUat, readImportStatus } from "./delivery-v2/uat.mjs";
@@ -66,7 +66,7 @@ import {
 } from "./delivery/server-routes.mjs";
 import { createDeliveryV2Context, routeDeliveryV2 } from "./delivery-v2/service.mjs";
 import { readDispatchMode } from "./delivery-v2/entry.mjs";
-import { issuePairingCode } from "./delivery-v2/local-auth.mjs";
+import { authenticateLocal, issuePairingCode } from "./delivery-v2/local-auth.mjs";
 import { observePlanningProgress, routePlanning } from "./pm/planning.mjs";
 import { createCockpitReader } from "./pm/cockpit-reader.mjs";
 import { routeCockpitRescan } from "./pm/cockpit-route.mjs";
@@ -95,9 +95,6 @@ const deliveryCtx = createDeliveryContext({ ROOT, PM_DIR, PM_REL });
 // and is never defaulted here. Origins are accepted per-loopback rather than
 // per-port because `listen` retries upward when 4317 is taken, so the port this
 // process ends up on is not known here.
-const deliveryV2Ctx = createDeliveryV2Context({ ROOT, pmRel: PM_REL });
-const cockpitReader=createCockpitReader({root:ROOT,onChange:()=>broadcastCockpit(),
-  readDeliverySnapshot:()=>captureDeliverySnapshot(deliveryV2Ctx.passiveStore())});
 
 // ---- CLI args ----
 const argv = process.argv.slice(2);
@@ -111,17 +108,23 @@ const hostArg = argv.find((a) => a.startsWith("--host="));
 const HOST = hostArg
   ? hostArg.slice(7)
   : process.env.PM_HOST || (argv.includes("--lan") ? "0.0.0.0" : "127.0.0.1");
-const LAN_MODE = HOST !== "127.0.0.1" && HOST !== "localhost";
+const LAN_MODE = !["127.0.0.1", "localhost", "::1"].includes(HOST);
+const tailscale = tailscaleConfig({ url: process.env.PM_TAILSCALE_URL, login: process.env.PM_TAILSCALE_LOGIN, host: HOST });
+const privateOrigins = tailscale ? [tailscale.origin] : [];
+const deliveryV2Ctx = createDeliveryV2Context({ ROOT, pmRel: PM_REL, allowedOrigins: privateOrigins });
+const cockpitReader=createCockpitReader({root:ROOT,onChange:()=>broadcastCockpit(),
+  readDeliverySnapshot:()=>captureDeliverySnapshot(deliveryV2Ctx.passiveStore())});
 const desktopInstance = process.env.PM_DESKTOP_INSTANCE;
 if (desktopInstance !== undefined && (!validDesktopId(desktopInstance) || LAN_MODE)) {
   throw new Error("PM desktop requires a valid instance ID and a loopback host.");
 }
-const BRIDGE_ENABLED = (process.env.PM_BRIDGE === "1" || argv.includes("--bridge")) && !argv.includes("--no-bridge");
-// Phase 4: the bridge relays the same corpus the local app reads (`buildData`,
-// a hoisted function below) and Delivery V2 commands through the same context.
+// R142: the server modules this process loaded, for the desktop panel's "Restart needed".
+const startedAt = new Date().toISOString();
+let loadedCode = null;
+if (desktopInstance) { try { loadedCode = newestServerCode(ROOT); } catch { loadedCode = null; } }
+let desktop = null;
 const snapshotReader = createSnapshotReader({ root: ROOT, pmDir: PM_DIR, pmRel: PM_REL });
 const buildPlanningData = () => readPlanningCorpus(PM_DIR);
-const bridge = BRIDGE_ENABLED ? createBridge({ PM_DIR, deliveryCtx, deliveryV2Ctx, buildData, buildPlanningData }) : null;
 
 // One-way Google Drive mirror of PM docs + delivery status (scripts/pm/drive-publish.mjs).
 // Reads only; failures are logged and retried, never thrown into a request or the delivery path.
@@ -381,6 +384,14 @@ const MUTATIONS = {
   "move-task": opMoveTask,
 };
 
+function mutatePm(op, body) {
+  suppressUntil = Date.now() + 700;
+  const result = guardUndo(PM_DIR, MUTATIONS[op](body));
+  broadcast(); // The filesystem watch is muted; notify all open views explicitly.
+  return result;
+}
+const phonePm = createPhonePmCommands(PM_DIR, { run: mutatePm });
+
 // ---- SSE live-reload (fs.watch -> debounced broadcast) ----
 const sseClients = new Set();
 let suppressUntil = 0;
@@ -436,11 +447,12 @@ function broadcast() {
       sseClients.delete(res);
     }
   }
-  if (bridge) bridge.publishTasks();
   driveSchedule("pm");
 }
-function broadcastUi() {
+function broadcastUi(onlyOlder = false) {
+  const current = appWatcher?.status().build ?? null;
   for (const res of sseClients) {
+    if (onlyOlder && res.pmTab?.build === current) continue;
     try {
       res.write("event: ui\ndata: rebuild\n\n");
     } catch {
@@ -449,13 +461,12 @@ function broadcastUi() {
   }
 }
 
-// Derived OS observations refresh views/relay only. They must not enter the PM
+// Derived OS observations refresh local views only. They must not enter the PM
 // document observation or Drive publication paths used by explicit PM writes.
 function broadcastCockpit() {
   for(const res of sseClients){
     try{res.write("data: reload\n\n");}catch{sseClients.delete(res);}
   }
-  if(bridge)void bridge.publishCorpus();
 }
 try {
   watch(PM_DIR, { recursive: true }, () => {
@@ -473,7 +484,7 @@ setImmediate(observeSprints);
 
 let appWatcher;
 try {
-  appWatcher = await createAppWatcher(broadcastUi);
+  appWatcher = await createAppWatcher(() => broadcastUi(), () => desktop?.versionChanged());
 } catch (error) {
   throw new Error(`PM UI build failed. Run pnpm install, then retry. ${error.message}`);
 }
@@ -502,9 +513,7 @@ function broadcastDelivery() {
         sseClients.delete(res);
       }
     }
-    if (bridge) bridge.publishSession(sessionId);
   }
-  if (bridge && sessionIds.length) bridge.publishFleet();
   driveSchedule("delivery");
 }
 try {
@@ -554,15 +563,19 @@ const server = createServer(async (req, res) => {
   if (restarting) return sendJson(res, 503, { error: "PM is restarting" });
   activeRequests++;
   try {
-    // DNS-rebinding guard: localhost always; private LAN hosts only with --lan.
-    if (!hostAllowed(req.headers.host, { lan: LAN_MODE })) {
-      return sendJson(res, 403, { error: "forbidden host" });
-    }
+    const access = pmRequestAccess({ headers: req.headers, method: req.method, peer: req.socket.remoteAddress, lan: LAN_MODE, tailscale });
+    if (!access) return sendJson(res, 403, { error: "forbidden host, origin or identity" });
+    const phone = access === "tailscale";
     const u = new URL(req.url, "http://127.0.0.1");
     const path = u.pathname;
+    if (phone) {
+      res.setHeader("X-Frame-Options", "DENY");
+      res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+      if (!phoneRouteAllowed(req.method, path)) return sendJson(res, 403, { error: "desktop-only" });
+    }
 
     if (req.method === "GET" && path === "/") {
-      const html = buildAppShell();
+      const html = buildAppShell({ phone });
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
@@ -607,6 +620,8 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "GET" && path === "/api/source") {
       const rel = u.searchParams.get("path") || "";
+      if (phone && !publishedPhoneSource(ROOT, rel, (await snapshotReader.read()).sourceKeys))
+        return sendJson(res, 404, { error: "not embedded" });
       const src = readSourceFile(ROOT, rel);
       if (!src) return sendJson(res, 404, { error: "not embedded" });
       return sendJson(res, 200, src);
@@ -624,8 +639,11 @@ const server = createServer(async (req, res) => {
         Connection: "keep-alive",
       });
       res.write("retry: 2000\n\n");
+      // The tab names the bundle it runs, so the desktop panel can flag an older one.
+      res.pmTab = { build: tabBuild(u.searchParams.get("build")), since: new Date().toISOString() };
       sseClients.add(res);
-      req.on("close", () => sseClients.delete(res));
+      desktop?.versionChanged();
+      req.on("close", () => { sseClients.delete(res); desktop?.versionChanged(); });
       return;
     }
 
@@ -635,7 +653,7 @@ const server = createServer(async (req, res) => {
       catch { return sendJson(res, 400, { error: "invalid json" }); }
       const result = await routeCockpitRescan({ root: ROOT, reader: cockpitReader,
         headers: req.headers, body,
-        loopbackPeer: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) });
+        loopbackPeer: access === "desktop" });
       return sendJson(res, result.status, result.json);
     }
 
@@ -653,14 +671,27 @@ const server = createServer(async (req, res) => {
       // on a path, and given the raw headers — the Origin/Sec-Fetch-Site checks
       // are the reason loopback binding alone is not the authentication story.
       if (path.startsWith("/api/delivery/v2/")) {
+        if (phone && req.method === "POST" && path !== "/api/delivery/v2/session/pair") {
+          const auth = authenticateLocal({ root: ROOT, headers: req.headers, allowedOrigins: privateOrigins });
+          if (!auth.ok) return sendJson(res, auth.status, { error: auth.refusal.code, detail: auth.refusal.detail });
+          if (auth.kind !== "browser") return sendJson(res, 403, { error: "paired-owner-browser-required" });
+          if (path.startsWith("/api/delivery/v2/pm/"))
+            return sendJson(res, 200, phonePm(path.slice("/api/delivery/v2/pm/".length), body, auth.session_id));
+        }
+        if (phone) {
+          const selectedFile = req.method === "GET" ? u.searchParams.get("file") : body?.file;
+          const starting = req.method === "POST" && (path.endsWith("/deliver") || path.endsWith("/local") && body?.action === "start");
+          if ((selectedFile || starting) && !(isCampaignChecklist(selectedFile) && plainPmPath(PM_DIR, selectedFile)))
+            return sendJson(res, 400, { error: "Choose a campaign checklist" });
+        }
         if (path === "/api/delivery/v2/planning" && req.method === "POST") {
-          const result = routePlanning({ headers: req.headers, body }, { root: ROOT, pmDir: PM_DIR, data: buildPlanningData() });
+          const result = routePlanning({ headers: req.headers, body }, { root: ROOT, pmDir: PM_DIR, data: buildPlanningData(), allowedOrigins: phone ? privateOrigins : [] });
           if (result.status === 200) broadcast();
           return sendJson(res, result.status, result.json);
         }
         const v2 = await routeDeliveryV2(
           { method: req.method, path, query: u.searchParams, body, headers: req.headers,
-            loopbackPeer: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) },
+            loopbackPeer: access === "desktop", privatePhone: phone },
           deliveryV2Ctx,
         );
         // A recorded UAT result, sign-off or report changes the mirrored status.
@@ -684,8 +715,7 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "POST" && path.startsWith("/api/")) {
       const op = path.slice(5);
-      const handler = MUTATIONS[op];
-      if (!handler) return sendJson(res, 404, { error: "unknown op" });
+      if (!Object.hasOwn(MUTATIONS, op)) return sendJson(res, 404, { error: "unknown op" });
       const raw = await readBody(req);
       let body;
       try {
@@ -693,12 +723,7 @@ const server = createServer(async (req, res) => {
       } catch {
         return sendJson(res, 400, { error: "invalid json" });
       }
-      suppressUntil = Date.now() + 700; // mute our own fs.watch echo
-      const result = guardUndo(PM_DIR, handler(body));
-      snapshotReader.invalidate();
-      observeSprints();
-      driveSchedule("pm"); // the watcher is muted for our own writes
-      return sendJson(res, 200, result);
+      return sendJson(res, 200, mutatePm(op, body));
     }
 
     if (path === "/favicon.ico") {
@@ -721,17 +746,23 @@ const server = createServer(async (req, res) => {
 });
 
 function startDesktopControls(port) {
-  const desktop = createDesktopLifecycle({
-    dir: join(ROOT, ".pm", "desktop"), instance: desktopInstance, port,
+  desktop = createDesktopLifecycle({
+    dir: join(ROOT, ".pm", "desktop"), instance: desktopInstance, port, phone: Boolean(tailscale),
+    describe: () => ({
+      started_at: startedAt,
+      code: loadedCode,
+      app: appWatcher.status(),
+      tabs: [...sseClients].map(res => res.pmTab ?? { build: null, since: null }),
+    }),
+    reloadTabs: () => broadcastUi(true),
     blocker() {
       if (activeRequests) return "PM is handling a request. Try again in a moment.";
-      if (bridge?.isBusy() || eraSyncing || uatSyncing || drive?.isBusy()) return "PM is syncing. Try again in a moment.";
+      if (eraSyncing || uatSyncing || drive?.isBusy()) return "PM is syncing. Try again in a moment.";
       return deliveryRestartBlocker(deliveryV2Ctx);
     },
     shutdown() {
       // Admission and the idle check run in the same event-loop turn.
       restarting = true;
-      bridge?.stop();
       drive?.stop();
       cockpitReader.stop();
       server.close();
@@ -778,8 +809,8 @@ function listen(port, attemptsLeft) {
     }
     console.log("Watching: " + PM_DIR);
     // V2 commands need a paired browser. The code is printed only here, in the
-    // owner's terminal, and only on an installation that switched to v2.
-    if (readDispatchMode({ root: ROOT }).mode === "v2") {
+    // owner's terminal when this installation uses V2 or the private phone.
+    if (tailscale || readDispatchMode({ root: ROOT }).mode === "v2") {
       try {
         const pairing = issuePairingCode({ root: ROOT });
         console.log("Delivery pairing code: " + pairing.code + " (10 minutes; `pnpm pm:pair` for another)");
@@ -825,8 +856,9 @@ function listen(port, attemptsLeft) {
         // vault changes are picked up by the next PM change or restart
       }
     }
-    if (bridge) bridge.start();
-    else if (process.env.PM_BRIDGE === "1") console.log("[pm-bridge] disabled by --no-bridge");
+    if (argv.includes("--bridge") || process.env.PM_BRIDGE === "1") {
+      console.log("[pm-bridge] Phone sync is suspended. Local PM is running.");
+    }
     if (desktopInstance) startDesktopControls(port);
     if (!noOpen) openBrowser(url);
   });
@@ -848,4 +880,4 @@ try {
   console.error("Monthly sweep failed (checklists untouched):", error.message);
 }
 
-listen(PORT, desktopInstance ? 0 : 10);
+listen(PORT, desktopInstance || tailscale ? 0 : 10);

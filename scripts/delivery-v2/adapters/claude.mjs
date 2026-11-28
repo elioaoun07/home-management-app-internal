@@ -48,6 +48,8 @@
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { RUN_TESTS_TIMEOUT_MS, RUN_TESTS_TOOL_NAME, TESTS_SERVER_NAME } from "../local-tests-mcp.mjs";
 
 import {
   bindAdapterResult,
@@ -102,6 +104,7 @@ export const CLAUDE_SDK_SURFACE = deepFreeze({
     "effort",
     "hooks",
     "maxBudgetUsd",
+    "mcpServers",
   ],
   resultFields: ["subtype", "is_error", "num_turns", "total_cost_usd", "usage", "session_id", "modelUsage"],
   usageFields: ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"],
@@ -262,6 +265,16 @@ export function buildSessionOptions({
     if (!options.disallowedTools.includes("Bash")) options.disallowedTools.push("Bash");
     options.sandbox = { enabled: false };
   }
+  // DLV-179: without a shell, the build session runs its own tests through one
+  // stdio tool. strictMcpConfig keeps every other server out; the guard below
+  // refuses any other MCP tool name as well.
+  if (noShell && mode === "build") {
+    options.mcpServers = { [TESTS_SERVER_NAME]: { type: "stdio", command: process.execPath, args: [TESTS_SERVER, workspaceRoot] } };
+    options.disallowedTools = options.disallowedTools.filter(tool => tool !== "mcp__*");
+    options.canUseTool = onlyTestTool(options.canUseTool);
+    // The CLI's own MCP call limit sits above the tool's 10-minute run limit.
+    if (env) env = { ...env, MCP_TOOL_TIMEOUT: String(RUN_TESTS_TIMEOUT_MS + 60_000) };
+  }
   if (local) {
     options.settingSources = ["project"];
     options.skills = "all";
@@ -303,6 +316,17 @@ export function buildSessionOptions({
   }
   if (Object.keys(hooks).length) options.hooks = hooks;
   return deepFreeze(assertNeverBypass(options));
+}
+
+const TESTS_SERVER = fileURLToPath(new URL("../local-tests-mcp.mjs", import.meta.url));
+
+/** DLV-179: the only MCP tool a shell-less Local build may call. */
+export function onlyTestTool(canUseTool) {
+  return async function canUseToolWithTests(toolName, input, context) {
+    if (toolName === RUN_TESTS_TOOL_NAME) return { behavior: "allow" };
+    if (String(toolName).startsWith("mcp__")) return { behavior: "deny", message: "Only the era_checks run_tests tool is available in this session." };
+    return canUseTool(toolName, input, context);
+  };
 }
 
 export const ASK_TOOL = "AskUserQuestion";

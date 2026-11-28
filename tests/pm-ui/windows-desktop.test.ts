@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { rm } from "node:fs/promises";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,10 +8,12 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const lifecycle = pathToFileURL(resolve("scripts/pm/desktop-lifecycle.mjs")).href;
+const serverCode = pathToFileURL(resolve("scripts/pm/server-code.mjs")).href;
 const pmServer = `
 import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createDesktopLifecycle } from ${JSON.stringify(lifecycle)};
+import { newestServerCode } from ${JSON.stringify(serverCode)};
 
 const port = Number(process.env.PM_PORT);
 const instance = process.env.PM_DESKTOP_INSTANCE;
@@ -25,7 +27,9 @@ server.listen(port, '127.0.0.1', () => {
   const lifecycle = createDesktopLifecycle({
     dir: '.pm/desktop', instance, port, intervalMs: 25,
     blocker: () => existsSync('busy') ? 'Fixture delivery is busy.' : null,
-    shutdown: () => close()
+    shutdown: () => close(),
+    describe: () => ({ started_at: '2026-11-28T09:00:00.000Z', code: newestServerCode(process.cwd()), app: { build: 'aaaaaaaaaaaa', error: null }, tabs: [{ build: 'bbbbbbbbbbbb' }] }),
+    reloadTabs: () => appendFileSync('reloads.txt', instance + '\\n'),
   });
   const timer = setInterval(() => { if (existsSync('end-fixture')) close(); }, 50);
   function close() {
@@ -59,6 +63,7 @@ function fixture(port: number) {
   const desktop = join(root, ".pm", "desktop");
   mkdirSync(directory, { recursive: true });
   copyFileSync(resolve("scripts/pm/windows/desktop.mjs"), script);
+  for (const name of ["server-code.mjs", "desktop-version.mjs"]) copyFileSync(resolve("scripts/pm", name), join(root, "scripts", "pm", name));
   writeFileSync(join(root, "package.json"), JSON.stringify({
     private: true, scripts: { pm: "node server.mjs", "pm:build-app": "node build.mjs" },
   }));
@@ -69,7 +74,7 @@ function fixture(port: number) {
     if (existsSync('broken-build')) process.exitCode = 1;
   `);
   // Only the executable search path and local OS variables reach the test runner.
-  const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PM_PORT: String(port), COREPACK_ENABLE_NETWORK: "0", npm_config_offline: "true" };
+  const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PM_PORT: String(port), PM_BRIDGE: "1", COREPACK_ENABLE_NETWORK: "0", npm_config_offline: "true" };
   for (const key of ["PATH", "PATHEXT", "SystemRoot", "ComSpec", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
@@ -125,9 +130,23 @@ describe("Windows PM desktop controller", () => {
       const [first] = f.starts();
       expect(f.starts()).toHaveLength(1);
       expect(first.cwd).toBe(f.root);
-      expect(first.args).toEqual(["--bridge", "--no-open", "--host=127.0.0.1", "--port=" + port]);
+      expect(first.args).toEqual(["--no-bridge", "--no-open", "--host=127.0.0.1", "--port=" + port]);
       expect(first.instance).toMatch(/^[a-f0-9]{32}$/);
-      expect((await f.command("status")).message).toContain("Phone bridge is running");
+      // R142: the panel sees a current server and one tab on an older build, and can reload it.
+      expect(await f.command("status")).toMatchObject({ phone: false, versions: { server: "current", chrome: "older", tabs: 1, older: 1, build: "aaaaaaaaaaaa" } });
+      // A server started before the shutdown does not attest to its relay state.
+      const readyPath = join(f.desktop, "ready-" + first.instance + ".json");
+      const ready = JSON.parse(readFileSync(readyPath, "utf8"));
+      delete ready.phone;
+      writeFileSync(readyPath, JSON.stringify(ready));
+      expect(await f.command("status")).toMatchObject({ state: "running", phone: null });
+      expect(await f.command("reload")).toMatchObject({ state: "running", code: 0 });
+      await expect.poll(() => existsSync(join(f.root, "reloads.txt")), { timeout: 5000 }).toBe(true);
+      expect(readFileSync(join(f.root, "reloads.txt"), "utf8").trim()).toBe(first.instance);
+      const later = new Date(Date.now() + 60_000);
+      writeFileSync(join(f.root, "scripts", "pm", "fresh-fix.mjs"), "export {};\n");
+      utimesSync(join(f.root, "scripts", "pm", "fresh-fix.mjs"), later, later);
+      expect(await f.command("status")).toMatchObject({ versions: { server: "restart", file: "scripts/pm/fresh-fix.mjs" } });
 
       writeFileSync(join(f.root, "busy"), "");
       expect(await f.command("restart")).toMatchObject({ state: "refused", code: 1, message: "Fixture delivery is busy." });

@@ -26,7 +26,7 @@ export { LocalActions } from "./LocalWorkflow";
 
 export const offersLocalLane = () =>
   transport().capabilities.kind === "local" &&
-  isLoopbackOrigin(location.origin);
+  (transport().capabilities.tailscale || isLoopbackOrigin(location.origin));
 export interface LocalReadiness {
   ready: boolean;
   facts: Record<string, { state: string; code: string; detail?: string }>;
@@ -248,6 +248,7 @@ export function LocalLaunch({ work }: { work: Work }) {
   const route = useRoute();
   const game = useGameLayer();
   const library = game.enabled && route.query.get("library") === "1";
+  const durableStart = library || !!transport().capabilities.tailscale;
   const [arrival, setArrival] = useState<string | null>(null);
   const starting = useRef(false);
   const session = useV2Session();
@@ -256,9 +257,9 @@ export function LocalLaunch({ work }: { work: Work }) {
   const previous = useQuery({
     queryKey: pmKeys.v2intent(scope, intent),
     queryFn: () => storedIntent(scope, intent, localStorage),
-    enabled: library && connected && !!session.data?.paired,
+    enabled: durableStart && connected && !!session.data?.paired,
   });
-  const pendingBody = library ? previous.data?.body : null;
+  const pendingBody = durableStart ? previous.data?.body : null;
   const workId = work.idChip || work.id;
   const preview = useQuery({
     queryKey: pmKeys.localStartPlan(work.file, workId),
@@ -306,7 +307,7 @@ export function LocalLaunch({ work }: { work: Work }) {
         model: model || null,
         effort: effort || null,
       };
-      const result = library
+      const result = durableStart
         ? await durableV2Command<{ run_id: string }>("local", intent, body, 120_000)
         : await v2Post<{ run_id: string }>("local", { ...body, command_id: crypto.randomUUID() }, 120_000);
       if (!result.run_id?.startsWith("local-")) throw new Error("Session ID unavailable");
@@ -345,6 +346,7 @@ export function LocalLaunch({ work }: { work: Work }) {
       {!library && <label>
         Executor
         <select
+          aria-label="Executor"
           value={executor}
           disabled={locked}
           onChange={(event) => selectExecutor(event.target.value)}
@@ -393,7 +395,7 @@ export function LocalLaunch({ work }: { work: Work }) {
       <div className="gate-actions">
         <button
           className="primary"
-          disabled={!connected || !session.data?.paired || busy || (!pendingBody && !preview.data) || (library && (!previous.isSuccess || (!pendingBody && !chosen)))}
+          disabled={!connected || !session.data?.paired || busy || (!pendingBody && !preview.data) || (durableStart && (!previous.isSuccess || (!pendingBody && !chosen)))}
           onClick={() => {
             if (starting.current) return;
             selectionTouched.current = true;
@@ -453,7 +455,9 @@ function HostLimits() {
 
 export function LocalRun({ id }: { id: string }) {
   const session = useV2Session();
+  const readOnly = !!transport().capabilities.tailscale;
   const game = useGameLayer();
+  const gameView = game.enabled && !readOnly;
   const route = useRoute();
   const [testId, setTestId] = useState<string | null>(null);
   const [patch, setPatch] = useState<{ runId: string; head: string | null; value: string } | null>(
@@ -510,21 +514,22 @@ export function LocalRun({ id }: { id: string }) {
   if (!offersLocalLane()) return <p>Open on the laptop</p>;
   if (testId && run?.handover?.handover_id === testId) return <UatPage id={testId} onReturn={closeTests} />;
   return (
-    <LibraryArrival key={id} active={game.enabled && route.query.get("arrival") === "library"}
+    <LibraryArrival key={id} active={gameView && route.query.get("arrival") === "library"}
       error={!!(session.error || detail.error)}>
     <div
-      className={`run-page local-run-page${game.enabled ? " local-run-game-page" : ""}`}
+      className={`run-page local-run-page${gameView ? " local-run-game-page" : ""}`}
     >
-      {!game.enabled && <Back fallback="/delivery" />}
-      {(!game.enabled || run) && <ErrorNotice
-        error={session.error || (game.enabled && run ? null : detail.error) || command.error}
+      {!gameView && <Back fallback="/delivery" />}
+      {(!gameView || run) && <ErrorNotice
+        error={session.error || (gameView && run ? null : detail.error) || command.error}
         retry={() => void detail.refetch()}
       />}
-      {!run && (game.enabled ? <FoundryStandby error={session.error || detail.error || command.error} retry={() => void detail.refetch()} /> : detail.isPending && <p role="status">Loading session…</p>)}
+      {!run && (gameView ? <FoundryStandby error={session.error || detail.error || command.error} retry={() => void detail.refetch()} /> : detail.isPending && <p role="status">Loading session…</p>)}
       {run && (
         <>
           <LocalRunReview
             run={run}
+            readOnly={readOnly}
             busy={command.isPending || !!run.activeCommand}
             act={act}
             patch={patch?.runId === id && patch.head === run.head ? patch.value : null}

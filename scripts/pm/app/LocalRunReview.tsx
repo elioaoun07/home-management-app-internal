@@ -15,6 +15,7 @@ import { buildTimeline, sceneAt } from "./localRunScene";
 
 export function LocalRunReview({
   run,
+  readOnly = false,
   busy,
   act,
   patch,
@@ -22,6 +23,7 @@ export function LocalRunReview({
   retry,
 }: {
   run: LocalRunView;
+  readOnly?: boolean;
   busy: boolean;
   act: LocalAct;
   patch: string | null;
@@ -29,6 +31,7 @@ export function LocalRunReview({
   retry?: () => void;
 }) {
   const game = useGameLayer();
+  const gameView = game.enabled && !readOnly;
   const [now, setNow] = useState(Date.now);
   const [tool, setTool] = useState<Tool>("activity");
   const [file, setFile] = useState<string | null>(null);
@@ -36,11 +39,11 @@ export function LocalRunReview({
   const panel = useRef<HTMLElement>(null);
   const timeline = useMemo(() => buildTimeline(run), [run]);
   useEffect(() => {
-    if (game.enabled) return;
+    if (gameView) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [game.enabled]);
-  if (game.enabled)
+  }, [gameView]);
+  if (gameView)
     return (
       <LocalRunGame
         key={run.run_id}
@@ -104,7 +107,7 @@ export function LocalRunReview({
           )}
         </div>
       </section>
-      {["preparing", "building", "checking", "accepting"].includes(run.phase) &&
+      {!readOnly && ["preparing", "building", "checking", "accepting"].includes(run.phase) &&
         <LocalActions run={run} busy={busy} act={act} station="session" />}
       {(run.error || run.failure || run.interrupted) && (
         <section className="local-run-failure" aria-label="Session issue">
@@ -130,8 +133,8 @@ export function LocalRunReview({
           <a className="primary" href={attempt}>New attempt</a>
         </section>
       )}
-      {run.parked && <LocalChat run={run} compact limit={1} composer={false} />}
-      <OwnerWorkspace key={run.run_id} calm run={run} busy={busy} act={act} patch={patch} />
+      {(readOnly || run.parked) && <LocalChat run={run} compact limit={readOnly ? 40 : 1} composer={false} readOnly={readOnly} />}
+      {!readOnly && <OwnerWorkspace key={run.run_id} calm run={run} busy={busy} act={act} patch={patch} />}
       <details className="calm-evidence" open={evidenceOpen} onToggle={event => setEvidenceOpen(event.currentTarget.open)}>
         <summary><FolderOpen size={17} />Session evidence<ChevronDown size={16} /></summary>
         {evidenceOpen && <LocalRunConsole run={run} snapshot={snapshot} timeline={timeline} replay={false} patch={patch}

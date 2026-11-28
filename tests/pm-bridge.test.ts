@@ -29,6 +29,14 @@ import { textHash } from "../scripts/delivery/packet.mjs";
 import { createDeliveryContext } from "../scripts/delivery/server-routes.mjs";
 
 const cleanupDirs: string[] = [];
+
+it("keeps the Supabase publisher disconnected from local PM startup and file watchers", () => {
+  const server = readFileSync("scripts/pm-server.mjs", "utf8");
+  expect(server).not.toMatch(/\bcreateBridge\b/);
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  expect(scripts["pm:bridge"]).toBe(scripts.pm + " --no-bridge");
+});
+
 it("keeps local cockpit, library and delivery notifications usable with an unconfigured bridge", () => {
   const bridge = createBridge({ PM_DIR: "", deliveryCtx: {}, env: {},
     createClientImpl: () => { throw new Error("Unexpected relay client"); } });

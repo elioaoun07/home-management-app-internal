@@ -1,6 +1,7 @@
 // The Delivery runtime runs inside the PM server. A blocking child process there
 // froze the server, every health probe timed out and the Command Center showed
 // Offline during a live run (2026-09-26).
+import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { runProcess } from "../../scripts/delivery-v2/process.mjs";
 import { createDockerCli } from "../../scripts/delivery-v2/worker-boundary.mjs";
@@ -43,6 +44,15 @@ describe("runProcess", () => {
     const early = await runProcess(node, ["-e", "setTimeout(() => {}, 30000)"], { signal: AbortSignal.abort() });
     expect(early.error?.code).toBe("ABORT_ERR");
   }, 60_000);
+
+  it("reports a child's close signal while the caller's AbortSignal stays attached", async () => {
+    // A POSIX kill closes with a signal name; it must not be mistaken for the AbortSignal.
+    const controller = new AbortController();
+    const child = Object.assign(new EventEmitter(), { pid: 4242, kill: () => true, stdin: null, stdout: null, stderr: null });
+    const spawnFn = (() => { setTimeout(() => child.emit("close", null, "SIGTERM"), 10); return child; }) as never;
+    const result = await runProcess("fixture", [], { spawnFn, signal: controller.signal });
+    expect(result).toMatchObject({ status: null, signal: "SIGTERM", error: null });
+  }, 10_000);
 
   it("stops a child whose output overflows the buffer", async () => {
     const result = await runProcess(node, ["-e", "process.stdout.write('x'.repeat(4096))"], { maxBuffer: 1024 });

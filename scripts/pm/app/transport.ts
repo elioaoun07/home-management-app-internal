@@ -45,6 +45,8 @@ export class PendingCommand extends Error {
 
 export interface TransportCapabilities {
   kind: "local" | "relay";
+  /** The local server's private phone mount has a narrower command set than the desktop. */
+  tailscale?: boolean;
   /** Checklist writes: complete, move, ship, discard, restore. */
   planWrites: boolean;
   /** Revision-checked sprint planning, independently of checklist writes. */

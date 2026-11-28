@@ -9,11 +9,11 @@ const instance = "aa".repeat(16);
 const first = "bb".repeat(16);
 const second = "cc".repeat(16);
 const directories: string[] = [];
-function fixture(blocker: () => string | null = () => null) {
+function fixture(blocker: () => string | null = () => null, phone = false) {
   const dir = mkdtempSync(join(tmpdir(), "pm-desktop-"));
   directories.push(dir);
   const shutdown = vi.fn();
-  const controller = createDesktopLifecycle({ dir, instance, port: 4317, blocker, shutdown, intervalMs: 0 });
+  const controller = createDesktopLifecycle({ dir, instance, port: 4317, blocker, shutdown, intervalMs: 0, phone });
   const request = join(dir, "restart-" + instance + ".json");
   const result = (id: string) => JSON.parse(readFileSync(join(dir, "result-" + id + ".json"), "utf8"));
   return { dir, shutdown, controller, request, result };
@@ -23,10 +23,17 @@ afterEach(() => {
 });
 
 describe("desktop restart mailbox", () => {
+  it("reports the private phone configuration of the running server", () => {
+    const { dir, controller } = fixture(undefined, true);
+    const ready = JSON.parse(readFileSync(join(dir, "ready-" + instance + ".json"), "utf8"));
+    expect(ready.phone).toBe(true);
+    controller.stop();
+  });
+
   it("acknowledges only this instance, after a successful idle check", () => {
     const { dir, shutdown, controller, request, result } = fixture();
     const ready = join(dir, "ready-" + instance + ".json");
-    expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({ pid: process.pid, instance, port: 4317 });
+    expect(JSON.parse(readFileSync(ready, "utf8"))).toEqual({ pid: process.pid, instance, port: 4317, phone: false });
     writeFileSync(join(dir, "restart-" + second + ".json"), JSON.stringify({ id: first }));
     controller.poll();
     expect(shutdown).not.toHaveBeenCalled();

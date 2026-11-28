@@ -51,15 +51,17 @@ NEXT_PUBLIC_ENABLE_SW=             # set to "false" to disable service worker du
 DEV_USER_ID=                       # override auth user in local development
 ```
 
-## PM Mobile Relay (`pnpm pm` bridge, optional)
+## PM Command Center
 
 ```env
-PM_BRIDGE=                         # set to "1" to start the laptop bridge alongside `pnpm pm` (also: --no-bridge flag)
-PM_SPRINT_RELAY=                   # set to "1" only after owner applies 2026-10-03_pm-sprint-planning-relay.sql; enables phone sprint edits
+PM_TAILSCALE_URL=                  # private HTTPS origin, e.g. https://<laptop>.<tailnet>.ts.net:8443; laptop and hosted /pm/live
+PM_TAILSCALE_LOGIN=                # laptop only; exact Tailscale account allowed to use PM through Serve
+PM_BRIDGE=                         # retired Supabase publisher
+PM_SPRINT_RELAY=                   # retired Supabase sprint relay
 PM_STEWARD_STALE_MS=               # coordinator silence interval; default 180000, integer 1000–86400000 ms; observation only, never retries jobs
 PM_STEWARD_URL=                    # base URL the Steward tool server (`pnpm pm:steward`) and `pnpm pm:support` call; default http://127.0.0.1:4317
-PM_OWNER_USER_ID=                  # the Supabase auth user id /pm/live commands and snapshots are scoped to (RLS: user_id = auth.uid())
+PM_OWNER_USER_ID=                  # historical Supabase relay owner ID
 PM_NOTIFY_URL=                     # optional override for the push endpoint; defaults to `${NEXT_PUBLIC_SITE_URL}/api/pm/notify`
 ```
 
-Reuses `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_SUPABASE_SERVICE_ROLE_KEY` / `CRON_SECRET` already above. Outbound-only: the bridge makes calls out to Supabase and to `/api/pm/notify`; it never opens a listening port, so `pnpm pm`'s `127.0.0.1` binding is unaffected. See `migrations/2026-07-25_pm-mobile-relay.sql`.
+Run `pnpm pm` on the laptop. Tailscale Serve forwards the private phone address to the same loopback server. Phone sessions use the laptop's Delivery pairing. [Phone setup](<../ERA Notes/06 - Setup & Onboarding/PM Relay Setup.md>)

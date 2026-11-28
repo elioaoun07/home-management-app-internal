@@ -10,11 +10,15 @@
 // PM writeback that retries alone.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createJourney } from "../../scripts/delivery-v2/journey.mjs";
+import { routeDeliveryV2, setDispatchMode } from "../../scripts/delivery-v2/entry.mjs";
+import { issuePairingCode } from "../../scripts/delivery-v2/local-auth.mjs";
+import { pmRequestAccess, phoneRouteAllowed, tailscaleConfig } from "../../scripts/pm/net.mjs";
 import { openStore } from "../../scripts/delivery-v2/store.mjs";
 import { policyTemplate } from "../../scripts/delivery-v2/policy.mjs";
 import { provisionScratch } from "../../scripts/delivery-v2/scratch.mjs";
@@ -361,6 +365,46 @@ afterEach(() => {
   }
   rmSync(ROOT, { recursive: true, force: true });
   rmSync(GENERATIONS, { recursive: true, force: true });
+});
+
+it("starts one witnessed Confined run from the paired phone and requires the displayed plan revision for approval", async () => {
+  const url = "https://laptop.example.ts.net:8443";
+  const host = new URL(url).host;
+  const login = "owner@example.com";
+  const config = tailscaleConfig({ url, login, host: "127.0.0.1" });
+  const h = makeHarness();
+  const journey = journeyWith(h);
+  setDispatchMode({ root: ROOT, mode: "v2", actor: "owner" });
+  const headers: Record<string, string> = { host, origin: url, "sec-fetch-site": "same-origin",
+    "x-forwarded-host": host, "x-forwarded-proto": "https", "tailscale-user-login": login };
+  const post = async (route: string, body: Record<string, unknown>) => {
+    const path = "/api/delivery/v2/" + route;
+    const access = pmRequestAccess({ headers, peer: "127.0.0.1", method: "POST", tailscale: config });
+    expect(access).toBe("tailscale");
+    expect(phoneRouteAllowed("POST", path)).toBe(true);
+    return routeDeliveryV2({ method: "POST", path, body, headers, privatePhone: access === "tailscale" },
+      { root: ROOT, store, journey, allowedOrigins: [url] });
+  };
+  const paired = await post("session/pair", { code: issuePairingCode({ root: ROOT }).code });
+  headers.cookie = String(paired?.headers?.["Set-Cookie"]).split(";")[0];
+  headers["x-era-csrf"] = paired?.json.csrf;
+  const selection = { ...SELECT_14, ...SETTINGS.codex, command_id: randomUUID() };
+  const staleSelection = await post("deliver", { ...selection, expectLine: OTHER_ROW, command_id: randomUUID() });
+  expect(staleSelection?.status).toBe(409);
+  expect(h.calls).toHaveLength(0);
+  const started = await post("deliver", selection);
+  expect(started?.status).toBe(200);
+  const run_id = String(started?.json.run_id);
+  expect((await post("deliver", selection))?.json.run_id).toBe(run_id);
+  await journey.idle();
+  expect(h.calls).toHaveLength(1);
+  const plan = latestPlanOf(journey, run_id);
+  const approval = { run_id, plan_id: plan.plan_id, plan_revision: plan.revision, decision: "approve", command_id: randomUUID() };
+  expect((await post("decision", { ...approval, plan_revision: plan.revision + 1, command_id: randomUUID() }))?.status).toBe(409);
+  expect((await post("decision", approval))?.status).toBe(200);
+  expect((await post("decision", approval))?.status).toBe(200);
+  await journey.idle();
+  expect(h.calls.filter(call => call.access === "write")).toHaveLength(1);
 });
 
 describe("native model evidence immediately before dispatch", () => {

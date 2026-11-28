@@ -23,7 +23,9 @@ function Get-LaunchArguments([string] $root, [string] $action) {
 # command agree. A previous checkout can be moved because its own working
 # directory must still account for the entire recorded launcher path.
 function Test-OwnedLink($link, $entry) {
-    if ($link.Description -cne $entry.Description -or $link.TargetPath -ine $powershell) { return $false }
+    $descriptions = @($entry.Description)
+    if ($entry.LegacyDescription) { $descriptions += $entry.LegacyDescription }
+    if ($link.Description -cnotin $descriptions -or $link.TargetPath -ine $powershell) { return $false }
     if ([string]::IsNullOrWhiteSpace($link.WorkingDirectory) -or
         -not [IO.Path]::IsPathRooted($link.WorkingDirectory)) { return $false }
     return $link.Arguments -ceq (Get-LaunchArguments $link.WorkingDirectory $entry.Action)
@@ -33,7 +35,7 @@ if (-not $Uninstall -and -not (Test-Path -LiteralPath $launcher -PathType Leaf))
     throw "The PM desktop launcher is missing from $repo."
 }
 $entries = @(
-    @{ Directory = $StartupDirectory; Name = 'ERA PM Bridge.lnk'; Action = 'Start'; Description = 'ERA PM Desktop | Start bridge at sign-in' },
+    @{ Directory = $StartupDirectory; Name = 'ERA PM Bridge.lnk'; Action = 'Start'; Description = 'ERA PM Desktop | Start local Command Center at sign-in'; LegacyDescription = 'ERA PM Desktop | Start bridge at sign-in' },
     @{ Directory = $DesktopDirectory; Name = 'ERA PM Command Center.lnk'; Action = 'Menu'; Description = 'ERA PM Desktop | Command Center controls' }
 )
 
@@ -71,7 +73,7 @@ foreach ($entry in $entries) {
     $link.Save()
 
     $saved = $shell.CreateShortcut($entry.Path)
-    if (-not (Test-OwnedLink $saved $entry) -or $saved.WorkingDirectory -ine $repo -or
+    if (-not (Test-OwnedLink $saved $entry) -or $saved.Description -cne $entry.Description -or $saved.WorkingDirectory -ine $repo -or
         $saved.WindowStyle -ne $link.WindowStyle -or $saved.IconLocation -ine $link.IconLocation) {
         throw "Windows did not retain the expected shortcut settings for $($entry.Path)."
     }

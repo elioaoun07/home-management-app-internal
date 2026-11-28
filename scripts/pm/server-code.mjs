@@ -7,7 +7,8 @@ import { join, relative } from "node:path";
 
 const SKIP = new Set(["node_modules", "app"]);
 
-function newest(root) {
+/** The newest server module on disk: what a PM started now would load. */
+export function newestServerCode(root) {
   let found = { at: 0, path: null };
   const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -25,7 +26,7 @@ function newest(root) {
 }
 
 /** @param {{root:string, pid?:number, now?:()=>string, scan?:(root:string)=>{at:number, path:string|null}}} options */
-export function createServerCodeWatch({ root, pid = process.pid, now = () => new Date().toISOString(), scan = newest }) {
+export function createServerCodeWatch({ root, pid = process.pid, now = () => new Date().toISOString(), scan = newestServerCode }) {
   const started_at = now();
   let loaded = null;
   try { loaded = scan(root); } catch { loaded = null; }

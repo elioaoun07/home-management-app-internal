@@ -192,12 +192,12 @@ export function csrfToken({ secret, session_hash }) {
 }
 
 /** Cookie attributes for a browser session. Scoped to the V2 routes only. */
-export function sessionCookie(token, { maxAgeSeconds = 60 * 60 * 24 * 365 } = {}) {
-  return SESSION_COOKIE + "=" + token + "; HttpOnly; SameSite=Strict; Path=/api/delivery/v2; Max-Age=" + maxAgeSeconds;
+export function sessionCookie(token, { maxAgeSeconds = 60 * 60 * 24 * 365, secure = false } = {}) {
+  return SESSION_COOKIE + "=" + token + "; HttpOnly; SameSite=Strict; Path=/api/delivery/v2; Max-Age=" + maxAgeSeconds + (secure ? "; Secure" : "");
 }
 
-export function clearedSessionCookie() {
-  return SESSION_COOKIE + "=; HttpOnly; SameSite=Strict; Path=/api/delivery/v2; Max-Age=0";
+export function clearedSessionCookie({ secure = false } = {}) {
+  return sessionCookie("", { maxAgeSeconds: 0, secure });
 }
 
 /** Is this origin a loopback address? Parsed, not prefix-matched. */

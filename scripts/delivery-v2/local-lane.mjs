@@ -39,6 +39,8 @@ const HOOK_STAGES = new Map([
   ["Checking PWA manifests...", "manifests"],
   ["Running TypeScript check...", "typecheck"],
   ["Running unit tests...", "tests"],
+  // DLV-181: the Seal commit's related-tests mode is the same station.
+  ["Running related unit tests...", "tests"],
   ["Running ESLint on staged files...", "lint"],
 ]);
 /** The hook step that refused a commit, and that step's own output (Git runs hooks on stderr). */
@@ -48,10 +50,17 @@ export function sealRefusal(text) {
   lines.forEach((line, index) => { const found = HOOK_STAGES.get(line.trim()); if (found) { start = index; stage = found; } });
   return { stage, detail: decisiveLines(lines.slice(start + 1).join("\n")) };
 }
+/** DLV-181: the Seal commit runs only tests related to the staged files (.claude/hooks/pre-commit.sh). */
+export const SEAL_TEST_ENV = Object.freeze({ ERA_SEAL_TESTS: "related" });
+const FULL_PROOF = /^\s*Test Files\s+\d+ passed/mu;
+const RELATED_PROOF = /^\s*Test Files\s+\d+ passed|No test files found|^Related tests: none/mu;
+const RELATED_NOTE = "Passed in the Seal commit hook on this commit: tests related to the changed files only. The full suite runs when the merge is committed on main.\n";
 /** DLV-177: host checks a successful Seal hook already ran on the sealed tree.
  * The hook stops at the first failing step, so a commit that succeeded passed every
  * step it printed. Tests also need Vitest's own pass summary as proof they ran.
- * @param {{stage:string, at:string, lines:string[]}[]} stages @param {string} finishedAt */
+ * DLV-181: a related-tests Seal also counts when nothing was related; Verify then
+ * reuses it, and the full suite runs when the merge is committed on main.
+ * @param {{stage:string, at:string, lines:string[], related?:boolean}[]} stages @param {string} finishedAt */
 export function sealedChecks(stages, finishedAt) {
   /** @type {Record<string, import("./local-process.mjs").HostCheck>} */
   const reuse = {};
@@ -59,9 +68,11 @@ export function sealedChecks(stages, finishedAt) {
     const name = entry.stage === "typecheck" ? "typecheck" : entry.stage === "tests" ? "test" : null;
     if (!name) return;
     const output = entry.lines.join("\n").replace(/\u001b\[[\d;]*m/gu, "");
-    if (name === "test" && !/^\s*Test Files\s+\d+ passed/mu.test(output)) return;
+    const related = name === "test" && entry.related === true;
+    if (name === "test" && !(related ? RELATED_PROOF : FULL_PROOF).test(output)) return;
     reuse[name] = { name, started_at: entry.at, finished_at: stages[index + 1]?.at ?? finishedAt, exit: 0,
-      stdout: "Passed in the Seal commit hook on this commit.\n" + trimTail(output), stderr: "", error: null, reused: "seal-hook" };
+      stdout: (related ? RELATED_NOTE : "Passed in the Seal commit hook on this commit.\n") + trimTail(output), stderr: "", error: null,
+      reused: related ? "seal-hook-related" : "seal-hook" };
   });
   return reuse;
 }
@@ -140,10 +151,10 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
   }
 
   /** `signal` (the run's Cancel) kills git and its hook tree mid-command. */
-  async function buildGit(id, cwd, args, timeout, onStderrLine = undefined, signal = null) {
+  async function buildGit(id, cwd, args, timeout, onStderrLine = undefined, signal = null, extraEnv = null) {
     const argv = ["git", "--no-optional-locks", ...args];
     event(id, JSON.stringify(argv));
-    const result = await run("git", argv.slice(1), { cwd, env: env(), timeout, onStderrLine, signal });
+    const result = await run("git", argv.slice(1), { cwd, env: { ...env(), ...extraEnv }, timeout, onStderrLine, signal });
     const tail = [result.stdout, result.stderr, result.error?.message].filter(Boolean).join("\n").trim().slice(-1800);
     event(id, `Git exit ${result.status ?? "unknown"} · ${JSON.stringify(argv)}\n${tail}`);
     if (result.error?.code === "ETIMEDOUT") throw new Error(`git ${args[0]}: timed out after ${timeout / 1000} s`);
@@ -870,7 +881,8 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
   }
 
   const checkInstructionFor = d => d.settings.executor === "claude" && process.platform === "win32"
-    ? "You have no shell. The supervisor runs the checks after you finish."
+    // DLV-179: a test that fails here costs seconds; at Seal it costs a full-suite run.
+    ? "You have no shell. Before you finish, run every test file you added or changed with the era_checks run_tests tool and fix what fails. The supervisor runs the full checks after you finish."
     : "Finish with checks.";
   /** The worker's standing limits, for the build and for the Seal fix turn alike. */
   const workerRules = d => `Implement only ${d.work.id}. Work only in this worktree. Never push, merge, read the main checkout's secrets or write any database. ` +
@@ -1055,9 +1067,13 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
           try {
             await buildGit(id, d.workspace, ["commit", "-m", commitMessage], hookMs, line => {
               const stage = HOOK_STAGES.get(line.trim());
-              if (stage && !seen.has(stage)) { seen.add(stage); stages.push({ stage, at: at(), lines: [] }); event(id, `Hook: ${stage}`); }
+              if (stage && !seen.has(stage)) {
+                seen.add(stage);
+                stages.push({ stage, at: at(), lines: [], related: line.trim() === "Running related unit tests..." });
+                event(id, `Hook: ${stage}`);
+              }
               else stages.at(-1)?.lines.push(line);
-            }, controller.signal);
+            }, controller.signal, SEAL_TEST_ENV);
             sealed = sealedChecks(stages, at());
           } catch (error) {
             // Record the refusing step and its own lines; a timeout keeps its own code.

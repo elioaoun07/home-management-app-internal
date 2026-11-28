@@ -14,6 +14,7 @@ import {
 import { ERAMark } from "@/components/shared/ERAMark";
 import { setupAttention } from "./setupAttention";
 import { SettingsSheet } from "./Settings";
+import { useV2Session } from "./BrowserSession";
 import { GameProvider, GameToggle } from "./GameLayer";
 import { client, pmKeys, useRoute, useWorld } from "./state";
 import { transport } from "./transport";
@@ -68,6 +69,7 @@ export function App() {
   const { world, runs, connected, readError, runError, connection, reconnect } =
     useWorld();
   const v2 = useV2Runs();
+  const session = useV2Session();
   const capabilities = transport().capabilities;
   const [reconnecting, setReconnecting] = useState(false);
   async function reconnectLocal() {
@@ -292,6 +294,11 @@ export function App() {
             <MoreNavigation referenceTools={capabilities.referenceTools} />
           </div>
         </header>
+        {connected && capabilities.tailscale && session.data?.paired === false && (
+          <div className="offline-banner">
+            <button onClick={() => setSettings(true)}>Pair this phone</button>
+          </div>
+        )}
         {!connected && (
           <div className="offline-banner" role="status">
             {readError ? "Refresh unavailable" : "Offline"} · viewing{" "}

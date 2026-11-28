@@ -1,6 +1,6 @@
 ---
 created: 2026-11-11
-updated: 2026-11-22
+updated: 2026-11-28
 type: archive
 status: superseded
 owner: Elio
@@ -721,6 +721,18 @@ The local Chrome fixture covered live preparation, Build, Bench, Verify, settled
 ### R141
 
 - ✅ 2026-11-22 — **R141** Mirror the whole ERA Notes vault to the Drive folder — [criteria](<../../PM Tooling/PM Tooling — Master Book.md#r141>) (tests/pm-drive-publish.test.ts 30/30 (+8 vault cases); pnpm pm:drive --dry-run on the real Drive folder: 1018 vault files to write, 61 PM docs unchanged, 0 skipped. Real publish pending owner restart of pnpm pm.)
+
+### R142
+
+- ✅ 2026-11-28 — **R142** Restyle the Windows Command Center panel and show whether the server and open Chrome tabs run current code — [criteria](<../../PM Tooling/PM Tooling — Master Book.md#r142>) (WPF panel with Server/Chrome/Phone bridge tiles and Reload older tabs. tests/pm-ui 117 files 1100 tests passed (desktop-version, windows-desktop, windows-panel, react-app-build); typecheck and eslint clean; real panel opened against the running server and showed Restart needed. Owner UAT pending.)
+
+### R143
+
+- ✅ 2026-11-28 — **R143** Suspend PM phone sync to protect household database writes — [criteria](#r143) (Suspended the production PM phone publisher and command drainer. The local dashboard returned HTTP 200 after a desktop restart, with phone relay off. Supabase recorded 20 PM POSTs returning 504 from 13:45 to 13:55 Beirut and zero PM POSTs from 13:58 to 14:02 on November 28. Typecheck, targeted lint and 65 regression tests passed.)
+
+**Outcome:** The local Command Center can run throughout the day without publishing PM data to the household Supabase project.
+
+**Acceptance:** The running publisher is stopped. Starting the local server on its own, from Windows sign-in, or with an old `--bridge` or `PM_BRIDGE=1` setting leaves the relay disabled. The local dashboard loads; file changes and cockpit refreshes cannot publish snapshots, and phone commands are not drained.
 
 ## State log
 

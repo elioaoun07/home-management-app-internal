@@ -18,6 +18,8 @@ const firstRefusal = (payload: Record<string, unknown>) =>
   Array.isArray(payload.refusals) ? String((payload.refusals[0] as Record<string, unknown> | undefined)?.code ?? "") : String(payload.error ?? "");
 
 export function createLocalTransport(): Transport {
+  const tailscale = typeof document !== "undefined" &&
+    document.querySelector('meta[name="pm-access"]')?.getAttribute("content") === "tailscale";
   // Every V2 read and command carries the session cookie (HttpOnly, set by the
   // server) and the CSRF token the server derives from it.
   let csrf: string | null = null;
@@ -47,15 +49,18 @@ export function createLocalTransport(): Transport {
   }
 
   async function post<T>(path: string, body: unknown, timeoutMs = 60000): Promise<T> {
-    if (path === "planning" && !csrf) await v2Session();
+    const phoneEdit = tailscale && ["toggle", "move-task", "ship", "discard", "restore", "append"].includes(path);
+    const pairedWrite = path === "planning" || phoneEdit;
+    if (pairedWrite && !csrf) await v2Session();
     const sentCsrf = csrf;
     let response: Response;
     try {
       // The paired browser cookie is scoped to /api/delivery/v2. Keep sprint
       // writes under that prefix so the browser sends it with the CSRF token.
-      response = await safeFetch(path === "planning" ? "/api/delivery/v2/planning" : `/api/${path}`, {
+      const url = phoneEdit ? `/api/delivery/v2/pm/${path}` : path === "planning" ? "/api/delivery/v2/planning" : `/api/${path}`;
+      response = await safeFetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json", ...(path === "planning" && csrf ? { "x-era-csrf": csrf } : {}) },
+        headers: { "Content-Type": "application/json", Accept: "application/json", ...(pairedWrite && csrf ? { "x-era-csrf": csrf } : {}) },
         body: JSON.stringify(body),
         timeoutMs,
       });
@@ -65,7 +70,7 @@ export function createLocalTransport(): Transport {
       throw error;
     }
     const payload = await response.json();
-    if (path === "planning" && !response.ok) throw authFailure(payload, response.status, sentCsrf);
+    if (pairedWrite && !response.ok) throw authFailure(payload, response.status, sentCsrf);
     if (!response.ok) throw new PmError(payload.error || payload.refusals?.[0]?.detail || `Request failed (${response.status})`, response.status);
     return payload;
   }
@@ -96,13 +101,15 @@ export function createLocalTransport(): Transport {
   }
 
   return {
-    capabilities: { kind: "local", planWrites: true, sprintWrites: true, eraSync: true, capture: true, v1Launch: true, v1Detail: true, v2: true, pairing: true, apply: true, referenceTools: false },
+    capabilities: { kind: "local", tailscale, planWrites: true, sprintWrites: true, eraSync: !tailscale, capture: true, v1Launch: !tailscale, v1Detail: !tailscale, v2: true, pairing: true, apply: true, referenceTools: false },
 
     start() {
       startProbing();
       const connectivity = () => emit({ type: "connection" });
       window.addEventListener("connectivity-changed", connectivity);
-      const source = new EventSource("/api/events");
+      // The served pm.js names its build; the desktop panel compares it with the server's (R142).
+      const build = (globalThis as { __PM_BUILD__?: unknown }).__PM_BUILD__;
+      const source = new EventSource("/api/events" + (typeof build === "string" ? "?build=" + encodeURIComponent(build) : ""));
       let interrupted = false;
       source.onerror = () => {
         if (!interrupted) void probeNow();
@@ -233,6 +240,6 @@ export function createLocalTransport(): Transport {
       return payload;
     },
 
-    v1SessionHref: (sessionId) => `#/delivery/session/${encodeURIComponent(sessionId)}`,
+    v1SessionHref: (sessionId) => tailscale ? null : `#/delivery/session/${encodeURIComponent(sessionId)}`,
   };
 }

@@ -20,9 +20,8 @@
 // "remote decision controls" idea: gate approval (spec/plan/uat/blocked) is
 // never reachable from this module.
 //
-// Started from pm-server.mjs only when PM_BRIDGE=1 is set (env) and
-// --no-bridge was not passed. Requires PM_OWNER_USER_ID plus the existing
-// NEXT_PUBLIC_SUPABASE_URL / NEXT_SUPABASE_SERVICE_ROLE_KEY from .env.
+// The production PM server no longer starts this relay. The Google Drive
+// mirror continues to use the pure rollup builder below.
 //
 // Split into four pure, Supabase-free cores (`createTasksSnapshotBuilder`,
 // `createRollupsSnapshotBuilder`, `createHistorySnapshotBuilder`,

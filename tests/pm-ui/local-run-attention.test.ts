@@ -71,6 +71,21 @@ describe("Local attention evidence", () => {
       attention({ ...run, head: null }).some((item) => item.kind === "summary"),
     ).toBe(false);
   });
+  it("summarizes the candidate from its handover, not the Seal fix turn's last aside", () => {
+    const run = boardRun({
+      head: "candidate-a",
+      phase: "uat-ready",
+      handover: { ...handover(), summary: "Add Mop Chores today opens Chores on today", created_at: at(5) },
+      activity: [
+        row(1, "message", "This edit needs no PM change.", 1),
+        row(2, "status", "Host checks started", 2),
+      ],
+    });
+    const item = attention(run).find((item) => item.kind === "summary")!;
+    expect(item).toMatchObject({ detail: "Add Mop Chores today opens Chores on today", since: Date.parse(at(5)) });
+    expect(attention({ ...run, handover: { ...handover(), summary: "  " } }).find((item) => item.kind === "summary")?.detail)
+      .toBe("This edit needs no PM change.");
+  });
   it("Changes requires a head and exact reviewed head, never a local seen acknowledgement", () => {
     const run = boardRun({
       head: "candidate-a",

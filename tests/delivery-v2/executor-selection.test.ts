@@ -208,13 +208,26 @@ describe("claude adapter — interface findings are re-read, not asserted", () =
     Object.defineProperty(process, "platform", { value: platform });
     try {
       const workspaceRoot = join(tmpdir(), "claude-options-fixture");
-      const options = buildSessionOptions({ workspaceRoot, local: true, forbiddenPaths: ["protected.txt"] });
+      const options = buildSessionOptions({ workspaceRoot, local: true, forbiddenPaths: ["protected.txt"], env: { PATH: "fixture" } });
       const noShell = platform === "win32";
       expect(options.permissionMode).toBe("acceptEdits");
       expect(options.tools.includes("Bash")).toBe(!noShell);
       expect(options.disallowedTools.includes("Bash")).toBe(noShell);
       expect(options.sandbox).toEqual(noShell ? { enabled: false } : { enabled: true, failIfUnavailable: true });
-      expect(options.disallowedTools).toContain("mcp__*");
+      expect(options.strictMcpConfig).toBe(true);
+      // DLV-179: a shell-less build gets exactly one MCP tool, the worktree's test runner.
+      if (noShell) {
+        expect(Object.keys(options.mcpServers!)).toEqual(["era_checks"]);
+        expect(options.mcpServers!.era_checks).toMatchObject({ type: "stdio", command: process.execPath, args: [expect.stringMatching(/local-tests-mcp\.mjs$/u), workspaceRoot] });
+        expect(options.disallowedTools).not.toContain("mcp__*");
+        expect(options.env).toMatchObject({ PATH: "fixture", MCP_TOOL_TIMEOUT: "660000" });
+        expect((await options.canUseTool("mcp__era_checks__run_tests", { files: ["a.test.ts"] })).behavior).toBe("allow");
+        expect((await options.canUseTool("mcp__other__run", {})).behavior).toBe("deny");
+      } else {
+        expect(options.mcpServers).toBeUndefined();
+        expect(options.disallowedTools).toContain("mcp__*");
+        expect(options.env).toEqual({ PATH: "fixture" });
+      }
       expect(options.tools).not.toContain("WebFetch");
       expect(options.tools).not.toContain("WebSearch");
       const guard = options.canUseTool;
@@ -235,6 +248,8 @@ describe("claude adapter — interface findings are re-read, not asserted", () =
       const review = buildSessionOptions({ workspaceRoot, local: true, mode: "review" });
       expect(review.tools).toEqual(["Read", "Grep", "Glob"]);
       expect(review.disallowedTools).toContain("Bash");
+      expect(review.disallowedTools).toContain("mcp__*");
+      expect(review.mcpServers).toBeUndefined();
     } finally {
       Object.defineProperty(process, "platform", descriptor);
     }

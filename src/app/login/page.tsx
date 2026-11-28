@@ -65,7 +65,9 @@ function LoginContent() {
 
     saveCredentials(email, rememberMe);
 
-    const result = await loginAction(formData, redirectTo);
+    // The browser carries a PM shortcut's fragment to login; fragments never reach middleware.
+    const pmTarget = redirectTo?.split("?")[0] === "/pm/live" && window.location.hash.startsWith("#/");
+    const result = await loginAction(formData, pmTarget ? redirectTo + window.location.hash : redirectTo);
     if (result?.error) {
       toast.error(result.error);
       setIsLoading(false);

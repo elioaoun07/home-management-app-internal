@@ -2,7 +2,7 @@
 // Shared filesystem scanning for the PM dashboard (static build + live server).
 // Zero dependencies — Node built-ins only.
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 
 // Directories never walked (trash, anything hidden, and the PM archive).
@@ -22,8 +22,8 @@ export function walkDirectories(dir, base = "") {
 // Explicit read-only history projection. The archive is never traversed or
 // added to files/tasks/search; this one canonical receipt feeds Outcomes only.
 export function readCancelledLog(pmDir) {
-  const path = join(pmDir, "_Archive", "Cancelled Log.md");
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
+  const path = join(realpathSync(pmDir), "_Archive", "Cancelled Log.md");
+  return existsSync(path) && realpathSync(path) === path ? readFileSync(path, "utf8") : "";
 }
 
 /**
@@ -36,14 +36,14 @@ export function walk(dir, base = "") {
     const full = join(dir, entry);
     let st;
     try {
-      st = statSync(full);
+      st = lstatSync(full);
     } catch {
       continue;
     }
     if (st.isDirectory()) {
       if (SKIP_DIR.test(entry)) continue; // skip .trash, .git, _Archive, etc.
       out.push(...walk(full, base + entry + "/"));
-    } else if (/\.md$/i.test(entry)) {
+    } else if (st.isFile() && /\.md$/i.test(entry)) {
       out.push({
         relPath: base + entry,
         raw: readFileSync(full, "utf8"),

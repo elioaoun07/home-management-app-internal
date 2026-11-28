@@ -788,14 +788,14 @@ const json = (status, body) => ({ status, json: body });
  * credential, never from the body. The executor is chosen per run.
  *
  * @param {{method:string, path:string, query?:URLSearchParams, body?:any,
- *   headers?:Record<string, any>, loopbackPeer?:boolean}} req
+ *   headers?:Record<string, any>, loopbackPeer?:boolean, privatePhone?:boolean}} req
  * @param {{root:string, store?:any, allowedOrigins?:string[], deliver?:any, journey?:any,
  *   describeExecutors?:any, readiness?:any, hasStore?:any, listExecutors?:any,
  *   activeV1Writers?:any, unreconciledV2Jobs?:any, now?:any,
  *   local?:ReturnType<typeof import("./local-lane.mjs").createLocalLane>}} ctx
  * @returns {Promise<({status:number, json:any, headers?:Record<string, string>}|null)>}
  */
-export async function routeDeliveryV2({ method, path, query, body = {}, headers = {}, loopbackPeer = false }, ctx) {
+export async function routeDeliveryV2({ method, path, query, body = {}, headers = {}, loopbackPeer = false, privatePhone = false }, ctx) {
   if (!path.startsWith("/api/delivery/v2/")) return null;
 
   if (method === "GET" && path === "/api/delivery/v2/mode") {
@@ -804,7 +804,7 @@ export async function routeDeliveryV2({ method, path, query, body = {}, headers 
 
   // Whether this browser is paired, and its CSRF token. Readable only same-origin.
   if (method === "GET" && path === "/api/delivery/v2/session") {
-    const local = loopbackBrowserSession({ root: ctx.root, headers, loopbackPeer });
+    const local = loopbackBrowserSession({ root: ctx.root, headers, loopbackPeer: loopbackPeer && !privatePhone });
     if (local) return { status: 200, json: { ...local.view, scope: fingerprint(ctx.root) }, headers: local.cookie ? { "Set-Cookie": local.cookie } : {} };
     return json(200, { ...sessionView({ root: ctx.root, headers }), scope: fingerprint(ctx.root) });
   }
@@ -819,6 +819,7 @@ export async function routeDeliveryV2({ method, path, query, body = {}, headers 
   }
 
   if (method === "POST" && path === "/api/delivery/v2/session/pair") {
+    if (privatePhone && body?.kind && body.kind !== "browser") return json(403, { error: "owner-browser-required" });
     const origin = checkOrigin({ headers, allowedOrigins: ctx.allowedOrigins || [] });
     if (!origin.ok) {
       return json(403, { error: origin.refusal ? origin.refusal.code : ENTRY_REFUSALS.CROSS_ORIGIN, detail: origin.refusal ? origin.refusal.detail : null });
@@ -829,7 +830,7 @@ export async function routeDeliveryV2({ method, path, query, body = {}, headers 
       return json(403, { error: paired.refusal ? paired.refusal.code : "pairing-code-invalid", detail: paired.refusal ? paired.refusal.detail : null });
     }
     const view = sessionView({ root: ctx.root, headers: { cookie: SESSION_COOKIE + "=" + paired.token } });
-    return { status: 200, json: view, headers: { "Set-Cookie": sessionCookie(paired.token) } };
+    return { status: 200, json: view, headers: { "Set-Cookie": sessionCookie(paired.token, { secure: privatePhone }) } };
   }
 
   // Passive inspection reads no local-auth credential and never evaluates the
@@ -861,7 +862,7 @@ export async function routeDeliveryV2({ method, path, query, body = {}, headers 
     if (path === "/api/delivery/v2/deliver") body = { ...body, initiatedBy: "era-steward" };
   }
 
-  if (path.startsWith("/api/delivery/v2/local")) return routeLocal({ method, path, query, body, loopbackPeer }, auth, ctx);
+  if (path.startsWith("/api/delivery/v2/local")) return routeLocal({ method, path, query, body, loopbackPeer, privatePhone }, auth, ctx);
 
   // Accounting: Delivery / Support / Chat overhead, kept apart (read-only).
   if (method === "GET" && path === "/api/delivery/v2/accounting") {
@@ -920,7 +921,7 @@ export async function routeDeliveryV2({ method, path, query, body = {}, headers 
     const lower = {};
     for (const [key, value] of Object.entries(headers || {})) lower[String(key).toLowerCase()] = value;
     revokeSession({ root: ctx.root, token: parseCookies(lower.cookie)[SESSION_COOKIE] });
-    return { status: 200, json: { paired: false, actor: null, csrf: null }, headers: { "Set-Cookie": clearedSessionCookie() } };
+    return { status: 200, json: { paired: false, actor: null, csrf: null }, headers: { "Set-Cookie": clearedSessionCookie({ secure: privatePhone }) } };
   }
 
   if (method === "GET" && path === "/api/delivery/v2/runs") {

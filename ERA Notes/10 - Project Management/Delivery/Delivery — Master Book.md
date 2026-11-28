@@ -353,6 +353,44 @@ No live provider run.
 - **Implementation:** done. The selected item's PM receipt and exact file changes are computed before Merge. Commit preserves unrelated staging. Push previews every outgoing commit and pins the expected remote tip. A remote read can verify an external push. The authenticated fixture exercised separate merge, commit and publication with two remotes and parallel owner work.
 - **UAT:** pending. [Real publication witness](<../../../docs/Delivery-UAT.md#local-delivery-from-start-to-push--dlv-168>).
 
+### DLV-181
+
+**Outcome:** A Local delivery's Seal commit runs only the tests related to its staged files. The full suite runs when the merge is committed on main.
+**Kind:** friction
+**Source:** owner, 2026-11-28: "yes, run only related tests at Seal". Before this, every Seal ran the full suite (≈12 min, 1,491 files), and Verify reused it (DLV-177). For HUB-87's files, `vitest related` selected 14 files and took 28 s.
+**Touches:** `.claude/hooks/pre-commit.sh`, `scripts/delivery-v2/local-lane.mjs`, `tests/delivery-v2/seal-hook-scope.test.ts`, `tests/delivery-v2/local-seal.test.ts`
+
+- **Acceptance:** Only the Seal commit sets `ERA_SEAL_TESTS=related` (`SEAL_TEST_ENV`). The hook then prints `Running related unit tests...` and runs `pnpm vitest related --run --passWithNoTests` on the staged code files (`.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts`, ACMR). With no code staged it prints `Related tests: none (no code files staged).` Staging `package.json`, `pnpm-lock.yaml`, `vitest.config.*`, `tsconfig*.json` or `tests/setup/*` runs the full suite. Every other commit runs the full suite unchanged, including the owner's own commits and the Ship Commit in the main checkout. The local environment allowlist drops the variable there.
+- **Acceptance:** The Seal station still reads `Hook: tests`. Verify reuses a related run as its TEST check (`reused: "seal-hook-related"`, stdout "tests related to the changed files only"), but only with that run's own proof: a Vitest pass summary, `No test files found`, or the hook's "none" line. A full-suite stage never accepts the related-only proofs.
+- **Trade-off (owner's choice):** a break in an unrelated test surfaces at the merge commit on main instead of at Seal. `vitest related` follows static imports, so tests that only spawn a script are not selected.
+- **Implementation:** done (2026-11-28). `seal-hook-scope.test.ts` runs the real hook through Git with a stand-in `pnpm`: related selection, the full-suite triggers, owner commits and no code staged. `local-seal.test.ts` covers the lane passing the variable and Verify's reuse of a related run, plus `sealedChecks` proof rules.
+- **UAT:** pending. Owner: on the next Local run, Seal's TEST finishes in well under a minute for a small change. When you commit the merge on main, the full suite runs.
+
+### DLV-180
+
+**Outcome:** The run page says what the candidate does and its Discard reads as a button.
+**Kind:** bug
+**Source:** owner, 2026-11-28, on HUB-87 attempt 3 (`local-54a64013`): "things on the page are not always that clear still". The Summary card showed the Seal fix turn's aside ("This edit needs no PM change…") instead of the candidate summary, and the AI room's Discard rendered as a grey icon stacked over its label because `.board-top-controls button` (40 px grid, muted, borderless) outranked `.local-stop`.
+**Touches:** `scripts/pm/app/localRunAttention.ts`, `scripts/pm/app/local-run-game.css`, `tests/pm-ui/local-run-attention.test.ts`
+
+- **Acceptance:** With a handover, Summary shows its summary and time; without one (or a blank one) it keeps the last message before the candidate. Stop/Discard keep their danger outline and icon-beside-label layout in both room headers.
+- **Implementation:** done (2026-11-28). Test: `local-run-attention.test.ts` "summarizes the candidate from its handover…".
+- **UAT:** pending. Owner: reload a ready run; Summary reads the candidate summary and Discard is a red-outlined button.
+
+### DLV-179
+
+**Outcome:** A Local Claude session on Windows runs the test files it changed during the build, so a broken test costs seconds instead of a full Seal suite and a fix turn.
+**Kind:** friction
+**Source:** owner, 2026-11-28, on HUB-87 attempt 3 (`local-54a64013`). Seal's first hook run spent 14 min on the full suite and failed on the session's own new test; the session had said "I haven't run the tests, since I have no shell". The fix turn and the second suite took another 17 min.
+**Touches:** `scripts/delivery-v2/local-tests-mcp.mjs`, `scripts/delivery-v2/adapters/claude.mjs`, `scripts/delivery-v2/local-lane.mjs`, `scripts/delivery-v2/process.mjs`, `tests/delivery-v2/local-tests-mcp.test.ts`, `tests/delivery-v2/executor-selection.test.ts`, `tests/delivery-v2/process.test.ts`, `tests/delivery-v2/local-lane.test.ts`
+
+- **Acceptance:** A shell-less Local build (Claude on Windows) gets one stdio MCP server, `era_checks`, with one tool, `run_tests`. It runs `pnpm vitest run [-t name] <files>` in the worktree only, for 1–20 existing `*.test|spec.*` files inside it (no `..`, absolute, `node_modules` or dash-led paths). Runs are serialized, capped at 10 minutes and killed with their tree when the session ends. `strictMcpConfig` stays on and every other `mcp__*` tool is refused. Review dispatches, Codex and shell-capable platforms are unchanged. The instruction and the Seal fix turn tell the session to run the test files it added or changed before finishing.
+- **Not a new trust boundary:** the Seal commit hook already runs the session's tests on this host; this runs them earlier. `tests/setup/blockPaidApis.ts` still applies.
+- **Also fixed:** `runProcess`'s `finish` parameter shadowed the caller's AbortSignal (from DLV-178), so a child closing with a POSIX signal name threw and never resolved. Regression: `process.test.ts` "reports a child's close signal…".
+- **Measured, not shipped:** splitting `local-lane.test.ts` into four files made the full suite slower (12.2 → 14.5 min at `maxWorkers: 2`; 9.4 min with 4 timeouts at `maxWorkers: 4`). The lane tests contend for Git and process spawns, so the split was reverted.
+- **Implementation:** done (2026-11-28). `local-tests-mcp.test.ts` covers target validation, argv/env, pass/fail/timeout text, serialized calls and a real stdio run of a fixture test. `executor-selection.test.ts` covers the options on win32/linux/darwin.
+- **UAT:** pending. Owner: on the next Local run, the activity shows `mcp__era_checks__run_tests` before Seal, and Seal's hook passes the first time.
+
 ### DLV-178
 
 **Outcome:** A Local run has a visible Stop (or Discard) in its page header, Stop takes effect within seconds at any step, and stopping or discarding deletes the run's worktree, branch and run folder after one confirm.
@@ -2140,6 +2178,9 @@ Read-only preview: `node scripts/delivery-v2/setup-checker-deps.mjs --recipe <re
 - ✅ 2026-11-25 — **DLV-176** Merge a candidate whose files collide with your checkout, by hand → [record](<../_Archive/Shipped/Delivery.md#dlv-176>)
 - ✅ 2026-11-25 — **DLV-177** Stop rerunning the Seal hook's typecheck and tests in Verify → [record](<../_Archive/Shipped/Delivery.md#dlv-177>)
 - ✅ 2026-11-28 — **DLV-178** Stop and discard a Local run from its page header, with cleanup → [record](<../_Archive/Shipped/Delivery.md#dlv-178>)
+- ✅ 2026-11-28 — **DLV-179** Let a shell-less Local session run its own tests before Seal → [record](<../_Archive/Shipped/Delivery.md#dlv-179>)
+- ✅ 2026-11-28 — **DLV-180** Show the candidate's handover summary and a readable Discard on the run page → [record](<../_Archive/Shipped/Delivery.md#dlv-180>)
+- ✅ 2026-11-28 — **DLV-181** Run only the tests related to a delivery's changes at Seal → [record](<../_Archive/Shipped/Delivery.md#dlv-181>)
 
 DW-3 conversation search/highlighting shipped 2026-07-16; removed the stale DLV-71 duplicate on 2026-09-10. This is a reconciliation, not a second implementation.
 

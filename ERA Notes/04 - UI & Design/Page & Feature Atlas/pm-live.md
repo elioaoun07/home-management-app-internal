@@ -1,6 +1,6 @@
 ---
 slug: pm-live
-title: PM Live (phone Command Center over the relay)
+title: PM Live (phone Command Center over Tailscale)
 category: utility
 route: /pm/live
 type: page
@@ -13,7 +13,12 @@ tags:
   - pwa
 ---
 
-# PM Live (phone Command Center over the relay)
+# PM Live (phone Command Center over Tailscale)
+
+Open `/pm/live` to reach the laptop’s private Tailscale address. The phone uses the shared Command Center to read live PM files and launch Delivery after pairing. The laptop must be awake and running PM. [Phone setup](<../../06 - Setup & Onboarding/PM Relay Setup.md>)
+
+<details>
+<summary>Historical Supabase relay implementation and acceptance notes</summary>
 
 > **Command Center Phase 4 (2026-09-12, PM Tooling R63 / Delivery DLV-104, DLV-105).** `/pm/live` mounts the **same React views as `pnpm pm`** (Home, Work, Delivery, Run, Apply) through a transport seam: locally they talk to the Node server, here to the authenticated Supabase relay the laptop bridge publishes and drains. No third UI. The earlier phone app stays reachable at `/pm/live?ui=legacy` as the rollback (and still opens V1 session links from older notifications) until real phone acceptance. Code, fixtures and a synthetic render check exist; the owner's relay migration and phone acceptance are outstanding — see [PM Relay Setup](<../../06 - Setup & Onboarding/PM Relay Setup.md>).
 
@@ -97,7 +102,7 @@ Checklist writes (complete, move, ship, discard), V1 launch and V1 session detai
 ## How to get here
 
 - `/pm/live` on the deployed app, signed in (middleware gate). Install from the phone browser; separate identity from `/pm`.
-- Requires `pnpm pm --bridge` on the laptop and the owner-run relay migration for V2 commands.
+- Open `pnpm pm` on the laptop to manage work while phone sync is suspended.
 
 ## Related vault doc
 
@@ -116,3 +121,5 @@ Checklist writes (complete, move, ship, discard), V1 launch and V1 session detai
 **Live readiness timing correction (2026-10-18, 10:49 UTC reload):** The qualified 0.156.1 environment and R44-only policy remain unchanged. Current-walk hash reuse and independent observation ages prevent redundant blocking reads without extending freshness. Desktop and service CLI demonstrated Ready for the exact same R44 selection; the selected executor badge uses that same projection. One bridge (PID 27284) reloaded with pairing/journals preserved. Physical-phone confirmation after this reload and the real Dot/mobile-plan pilot remain pending. Final verification: 316 affected recovery tests plus 9 existing UI/recovery tests, zero skipped; typecheck/scoped lint pass.
 
 **Responsive readiness closure (2026-10-18):** Passive compiler inspection now uses a bounded worker thread so the unchanged health deadline remains responsive. Final 327 recovery/UI tests pass, zero skipped; typecheck/scoped lint pass. Exact R44 CLI Ready and 12 concurrent health probes passed after the single idle reload at 2026-10-18T11:02:37.2361757Z. Policy 8, pairing and history preserved. Actual-phone confirmation and the Dot/mobile-approved candidate remain pending.
+
+</details>

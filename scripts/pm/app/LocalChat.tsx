@@ -117,7 +117,7 @@ function AskedQuestion({ question }: { question: LocalQuestion }) {
 }
 
 /** The session as a conversation: ERA's narration, its questions, the owner's answers and messages. */
-export function LocalChat({ run, limit = 40, compact = false, composer = true }: { run: ChatRun; limit?: number; compact?: boolean; composer?: boolean }) {
+export function LocalChat({ run, limit = 40, compact = false, composer = true, readOnly = false }: { run: ChatRun; limit?: number; compact?: boolean; composer?: boolean; readOnly?: boolean }) {
   const thread = chatThread(run, limit);
   const open = openQuestion(run);
   const list = useRef<HTMLOListElement>(null);
@@ -126,7 +126,7 @@ export function LocalChat({ run, limit = 40, compact = false, composer = true }:
     const node = list.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [last]);
-  const writable = composer && !!run.canMessage;
+  const writable = !readOnly && composer && !!run.canMessage;
   if (!thread.length && !writable) return null;
   return (
     <section className="local-chat" data-compact={compact || undefined} data-open={!!open || undefined} aria-label="Chat">
@@ -161,7 +161,7 @@ export function LocalChat({ run, limit = 40, compact = false, composer = true }:
             );
           return (
             <li key={entry.key} className="chat-agent chat-ask">
-              {open?.id === entry.question.id
+              {!readOnly && open?.id === entry.question.id
                 ? <LocalQuestionCard key={entry.question.id} runId={run.run_id} question={entry.question} />
                 : <AskedQuestion question={entry.question} />}
               <time dateTime={entry.at}>{hhmm(entry.at)}</time>

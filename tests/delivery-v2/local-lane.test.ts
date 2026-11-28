@@ -89,7 +89,7 @@ async function fixture(risk = false, red = false, failFirst = false, executor = 
         else expect(config).not.toContain("[windows]");
       }
       if (executor === "claude" && process.platform === "win32") {
-        expect(request.instruction).toContain("You have no shell. The supervisor runs the checks after you finish.");
+        expect(request.instruction).toContain("You have no shell. Before you finish, run every test file you added or changed with the era_checks run_tests tool and fix what fails.");
         expect(request.instruction).not.toContain("Finish with checks");
       } else expect(request.instruction).not.toContain("You have no shell");
       put(workspace, risk ? "src/features/accounts/change.ts" : "greeting.txt", "after\n");
@@ -781,7 +781,8 @@ describe("versioned Local guardrails", () => {
     expect(options.sandbox).toEqual(process.platform === "win32" ? { enabled: false } : { enabled: true, failIfUnavailable: true });
     expect(options.tools.includes("Bash")).toBe(options.sandbox.enabled);
     if (!options.sandbox.enabled) expect(options.disallowedTools).toContain("Bash");
-    expect(options.env).toEqual({ PATH: "fixture" });
+    // DLV-179: a shell-less session also raises the CLI's MCP call limit above the test tool's.
+    expect(options.env).toEqual(options.sandbox.enabled ? { PATH: "fixture" } : { PATH: "fixture", MCP_TOOL_TIMEOUT: "660000" });
   });
   it("snapshots the real Node environment without attempting to freeze the host object", () => {
     const options = buildSessionOptions({ workspaceRoot: temp(), local: true, env: process.env });

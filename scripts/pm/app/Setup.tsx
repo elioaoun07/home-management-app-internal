@@ -473,7 +473,7 @@ export function Setup() {
         eyebrow="Agent instructions & safeguards"
         action={
           <div className="cockpit-tools">
-            <button className="secondary" disabled={rescan.isPending || transport().capabilities.kind !== "local" || !session.data?.paired} onClick={() => rescan.mutate()}>{rescan.isPending ? "Scanning" : "Rescan"}</button>
+            {!transport().capabilities.tailscale && <button className="secondary" disabled={rescan.isPending || transport().capabilities.kind !== "local" || !session.data?.paired} onClick={() => rescan.mutate()}>{rescan.isPending ? "Scanning" : "Rescan"}</button>}
           </div>
         }
       />
@@ -583,7 +583,7 @@ export function Setup() {
               })}
             </section>
           )}
-          {transport().capabilities.kind === "local" && session.data?.paired && <div className="setup-overview-grid">
+          {transport().capabilities.kind === "local" && !transport().capabilities.tailscale && session.data?.paired && <div className="setup-overview-grid">
             <SetupDeliveryStorage />
             <SetupDeliveryPush />
           </div>}

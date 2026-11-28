@@ -590,6 +590,18 @@ owner: Elio
 
 - ✅ 2026-11-28 — **DLV-178** Stop and discard a Local run from its page header, with cleanup — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-178>) (Header Stop/Discard in both rooms (LocalStopControl); Stop kills hook/checks via runProcess signal; cleanup removes worktree, branch, run folder. local-seal 4/4, process, local-stop-control, local-lane + local-storage + tests/pm-ui 1204/1204, typecheck + eslint clean. Needs PM server restart.)
 
+### DLV-179
+
+- ✅ 2026-11-28 — **DLV-179** Let a shell-less Local session run its own tests before Seal — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-179>) (era_checks run_tests stdio tool for shell-less Local Claude builds; runProcess close-signal fix. local-tests-mcp (incl. real stdio run), executor-selection, process, local-lane 103/103 passed; typecheck and eslint clean. Test-file split measured slower (12.2 -> 14.5 min) and reverted. Owner UAT pending.)
+
+### DLV-180
+
+- ✅ 2026-11-28 — **DLV-180** Show the candidate's handover summary and a readable Discard on the run page — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-180>) (Summary card uses the handover summary; Stop/Discard styles outrank the top-bar icon rule. local-run-attention, local-attention-provenance, local-stop-control passed; typecheck and eslint clean. Owner UAT pending.)
+
+### DLV-181
+
+- ✅ 2026-11-28 — **DLV-181** Run only the tests related to a delivery's changes at Seal; the full suite runs at the merge commit — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-181>) (Seal commit sets ERA_SEAL_TESTS=related; pre-commit.sh runs vitest related on staged code (full suite for config/deps/test setup and all other commits); Verify reuses it. seal-hook-scope (real hook via git), local-seal, local-lane + local-storage 113/113 passed; typecheck, eslint, sync:ai:check, docs:check clean. Owner UAT pending.)
+
 ## State log
 
 _Moved from the Master Book on 2026-11-11._

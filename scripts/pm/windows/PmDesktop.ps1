@@ -42,7 +42,7 @@ function Read-DesktopResult($operation) {
         try { $result = $output | ConvertFrom-Json -ErrorAction Stop } catch { $result = $null }
         if ($null -eq $result -or $result.ok -isnot [bool] -or [string]::IsNullOrWhiteSpace($result.message)) {
             if (-not [string]::IsNullOrWhiteSpace($errors)) { throw $errors.Trim() }
-            throw 'The desktop controller returned no usable status. Open View log for details.'
+            throw 'The desktop controller returned no usable status. See Log for details.'
         }
         if ($operation.Process.ExitCode -ne 0) { $result.ok = $false }
         return $result
@@ -68,129 +68,122 @@ if ($Action -ne 'Menu') {
     if ($result.ok) { exit 0 } else { exit 1 }
 }
 
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-[Windows.Forms.Application]::EnableVisualStyles()
-$form = New-Object Windows.Forms.Form
-$form.Text = 'ERA PM Command Center'
-$form.AutoScaleMode = 'Font'
-$form.Font = New-Object Drawing.Font('Segoe UI', 10)
-$form.ClientSize = New-Object Drawing.Size(575, 210)
-$form.StartPosition = 'CenterScreen'
-$form.FormBorderStyle = 'FixedDialog'
-$form.MaximizeBox = $false
-$iconPath = Join-Path $repo 'public\favicon.ico'
-if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
-    try { $form.Icon = New-Object Drawing.Icon($iconPath) } catch { }
+try {
+    . (Join-Path $PSScriptRoot 'PmDesktopWindow.ps1')
+    $ui = New-PmPanel $repo
+} catch {
+    # The shortcut runs hidden: show why the panel could not open.
+    Add-Type -AssemblyName PresentationFramework
+    $null = [Windows.MessageBox]::Show('The Command Center panel could not open. ' + $_.Exception.Message, 'ERA PM Command Center', 'OK', 'Error')
+    exit 1
 }
 
-$layout = New-Object Windows.Forms.TableLayoutPanel
-$layout.Dock = 'Fill'
-$layout.Padding = New-Object Windows.Forms.Padding(14)
-$layout.ColumnCount = 1
-$layout.RowCount = 3
-$null = $layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
-$null = $layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent', 100)))
-$null = $layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
-$form.Controls.Add($layout)
-
-$locationLabel = New-Object Windows.Forms.Label
-$locationLabel.Text = $repo
-$locationLabel.AutoEllipsis = $true
-$locationLabel.Dock = 'Top'
-$layout.Controls.Add($locationLabel, 0, 0)
-
-$statusText = New-Object Windows.Forms.TextBox
-$statusText.AccessibleName = 'Command Center status'
-$statusText.ReadOnly = $true
-$statusText.Multiline = $true
-$statusText.ScrollBars = 'Vertical'
-$statusText.Dock = 'Fill'
-$statusText.BackColor = [Drawing.SystemColors]::Window
-$layout.Controls.Add($statusText, 0, 1)
-
-$buttons = New-Object Windows.Forms.FlowLayoutPanel
-$buttons.Dock = 'Fill'
-$buttons.AutoSize = $true
-$buttons.WrapContents = $true
-$layout.Controls.Add($buttons, 0, 2)
-
-function Add-PanelButton([string] $label) {
-    $button = New-Object Windows.Forms.Button
-    $button.Text = $label
-    $button.AutoSize = $true
-    $button.Padding = New-Object Windows.Forms.Padding(6, 2, 6, 2)
-    $buttons.Controls.Add($button)
-    return $button
-}
-
-$openButton = Add-PanelButton 'Open'
-$restartButton = Add-PanelButton 'Restart'
-$rebuildButton = Add-PanelButton 'Rebuild + restart'
-$logButton = Add-PanelButton 'View log'
-$form.AcceptButton = $openButton
-$timer = New-Object Windows.Forms.Timer
-$timer.Interval = 150
+# R142: the panel polls the controller's status so the Server, Chrome and Phone
+# tiles stay current. A command and a poll can run side by side; status takes no lock.
+$pollEvery = [TimeSpan]::FromSeconds(3)
 $script:pending = $null
+$script:probe = $null
+$script:nextPoll = [DateTime]::MinValue
+$script:status = [pscustomobject]@{ ok = $true; state = 'checking'; message = '' }
+$script:notice = $null
+$timer = New-Object Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromMilliseconds(150)
 
-function Set-CommandButtons([bool] $enabled) {
-    foreach ($button in @($openButton, $restartButton, $rebuildButton)) { $button.Enabled = $enabled }
+function Test-OperationDone($operation) {
+    return $null -ne $operation -and $operation.Process.HasExited -and $operation.Output.IsCompleted -and $operation.Errors.IsCompleted
+}
+
+function New-PanelNotice([bool] $ok, [string] $text) {
+    return [pscustomobject]@{ ok = $ok; text = $text; until = [DateTime]::UtcNow.AddSeconds(15) }
+}
+
+function Update-Panel {
+    if ($null -ne $script:notice -and [DateTime]::UtcNow -gt $script:notice.until) { $script:notice = $null }
+    Set-PmPanelStatus $ui $script:status $script:notice
+    if ($null -ne $script:pending) { Set-PmPanelBusy $ui $true $script:pending.Label }
+    else { Set-PmPanelBusy $ui $false }
 }
 
 function Invoke-PanelCommand([string] $command, [string] $progressText) {
     if ($null -ne $script:pending) { return }
-    $statusText.Text = $progressText
+    $script:notice = $null
     try {
-        $script:pending = Start-DesktopCommand $command
-        Set-CommandButtons $false
-        $timer.Start()
+        $operation = Start-DesktopCommand $command
+        $operation | Add-Member -NotePropertyName Label -NotePropertyValue $progressText
+        $script:pending = $operation
     } catch {
-        $statusText.Text = $_.Exception.Message
+        $script:notice = New-PanelNotice $false ($_.Exception.Message)
     }
+    Update-Panel
 }
 
-$timer.Add_Tick({
-    $operation = $script:pending
-    if ($null -eq $operation -or -not $operation.Process.HasExited -or
-        -not $operation.Output.IsCompleted -or -not $operation.Errors.IsCompleted) { return }
-    $timer.Stop()
-    $script:pending = $null
+function Complete-PanelCommand($operation) {
     try {
         $result = Read-DesktopResult $operation
-        $statusText.Text = $result.message
         if ($operation.Command -eq 'open' -and $result.ok) {
             $address = $null
             if (-not [Uri]::TryCreate([string]$result.url, [UriKind]::Absolute, [ref]$address) -or
                 $address.Scheme -ne 'http' -or -not $address.IsLoopback) {
-                throw 'The controller did not return a local Command Center address. Open View log for details.'
+                throw 'The controller did not return a local Command Center address. See Log for details.'
             }
             Start-Process -FilePath $address.AbsoluteUri
         }
+        # A refusal or failure stays on screen; a success shows in the tiles.
+        if (-not $result.ok) { $script:notice = New-PanelNotice $false ([string]$result.message) }
+        elseif ($operation.Command -eq 'reload') { $script:notice = New-PanelNotice $true ([string]$result.message) }
+        # Refusals (busy, build-failed, refused) describe the command, not the server.
+        if ([string]$result.state -in @('running', 'starting', 'waiting', 'stopped', 'failed', 'manual', 'occupied', 'other-bridge')) { $script:status = $result }
     } catch {
-        $statusText.Text = $_.Exception.Message
-    } finally {
-        Set-CommandButtons $true
+        $script:notice = New-PanelNotice $false ($_.Exception.Message)
+    }
+}
+
+$timer.Add_Tick({
+    if (Test-OperationDone $script:pending) {
+        $operation = $script:pending
+        $script:pending = $null
+        Complete-PanelCommand $operation
+        $script:nextPoll = [DateTime]::MinValue
+        Update-Panel
+    }
+    if (Test-OperationDone $script:probe) {
+        $probe = $script:probe
+        $script:probe = $null
+        try { $script:status = Read-DesktopResult $probe }
+        catch { $script:status = [pscustomobject]@{ ok = $false; state = 'error'; message = $_.Exception.Message } }
+        Update-Panel
+    }
+    if ($null -eq $script:probe -and [DateTime]::UtcNow -ge $script:nextPoll) {
+        $script:nextPoll = [DateTime]::UtcNow + $pollEvery
+        try { $script:probe = Start-DesktopCommand 'status' }
+        catch {
+            $script:status = [pscustomobject]@{ ok = $false; state = 'error'; message = $_.Exception.Message }
+            Update-Panel
+        }
     }
 })
 
-$openButton.Add_Click({ Invoke-PanelCommand 'open' 'Opening the Command Center...' })
-$restartButton.Add_Click({ Invoke-PanelCommand 'restart' 'Restarting the bridge...' })
-$rebuildButton.Add_Click({ Invoke-PanelCommand 'rebuild' 'Checking the build and restarting the bridge...' })
-$logButton.Add_Click({
+$ui.OpenButton.Add_Click({ Invoke-PanelCommand 'open' 'Opening' })
+$ui.RestartButton.Add_Click({ Invoke-PanelCommand 'restart' 'Restarting' })
+$ui.RebuildButton.Add_Click({ Invoke-PanelCommand 'rebuild' 'Building, then restarting' })
+$ui.ReloadButton.Add_Click({ Invoke-PanelCommand 'reload' 'Reloading Chrome' })
+$ui.LogButton.Add_Click({
     try {
         if (Test-Path -LiteralPath $logPath -PathType Leaf) {
             Start-Process -FilePath notepad.exe -ArgumentList ('"{0}"' -f $logPath)
         } else {
-            $statusText.Text = 'The desktop log has not been created yet.'
+            $script:notice = New-PanelNotice $false ('No log yet.')
+            Update-Panel
         }
-    } catch { $statusText.Text = $_.Exception.Message }
+    } catch { $script:notice = New-PanelNotice $false ($_.Exception.Message); Update-Panel }
 })
-$form.Add_Shown({ Invoke-PanelCommand 'status' 'Checking the bridge...' })
+$ui.FolderButton.Add_Click({ try { Start-Process -FilePath explorer.exe -ArgumentList ('"{0}"' -f $repo) } catch { } })
+$ui.Window.Add_ContentRendered({ $timer.Start() })
+Update-Panel
 try {
-    $null = $form.ShowDialog()
+    $null = $ui.Window.ShowDialog()
 } finally {
-    $timer.Dispose()
+    $timer.Stop()
     # Closing the panel leaves a requested rebuild or restart running.
-    if ($null -ne $script:pending) { $script:pending.Process.Dispose() }
-    $form.Dispose()
+    foreach ($operation in @($script:pending, $script:probe)) { if ($null -ne $operation) { $operation.Process.Dispose() } }
 }

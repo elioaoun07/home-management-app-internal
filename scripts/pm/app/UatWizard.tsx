@@ -218,10 +218,10 @@ export function UatPage({ id, onReturn }: { id: string; onReturn?: () => void })
         <Empty title="Not found" />
       </div>
     );
-  return <Wizard key={`${one.data.handover_id}:${one.data.revision}`} handover={one.data} refreshError={one.error} offline={!connected} onReturn={onReturn} />;
+  return <Wizard key={`${one.data.handover_id}:${one.data.revision}`} handover={one.data} refreshError={one.error} offline={!connected} readOnly={transport().capabilities.tailscale} onReturn={onReturn} />;
 }
 
-export function Wizard({ handover, refreshError, offline, onReturn }: { handover: UatHandover; refreshError: unknown; offline: boolean; onReturn?: () => void }) {
+export function Wizard({ handover, refreshError, offline, readOnly = false, onReturn }: { handover: UatHandover; refreshError: unknown; offline: boolean; readOnly?: boolean; onReturn?: () => void }) {
   const now = useClock(15000);
   const sender = useUatSender(handover.handover_id);
   const local = useMemo(() => readLocalDraft(localStorage, handover), [handover]);
@@ -240,7 +240,7 @@ export function Wizard({ handover, refreshError, offline, onReturn }: { handover
 
   const scenario = handover.scenarios.find((entry) => entry.id === position.scenario_id) ?? handover.scenarios[0];
   const usable = handover.status !== "incomplete" && handover.scenarios.length > 0;
-  const recordable = handover.status === "ready" && !handover.signoff;
+  const recordable = !readOnly && handover.status === "ready" && !handover.signoff;
   const outdated = handover.staleDraft || staleLocalDraft(localStorage, handover);
   const done = progress(handover);
   const localRun = localRunOf(handover.subject.delivery_ref);
@@ -258,9 +258,9 @@ export function Wizard({ handover, refreshError, offline, onReturn }: { handover
   // Coming back online retries what was left unconfirmed, once, under the same ids.
   const wasOffline = useRef(offline);
   useEffect(() => {
-    if (wasOffline.current && !offline) for (const entry of sender.pending) void sender.send(entry.intent, null);
+    if (!readOnly && wasOffline.current && !offline) for (const entry of sender.pending) void sender.send(entry.intent, null);
     wasOffline.current = offline;
-  }, [offline, sender]);
+  }, [offline, readOnly, sender]);
 
   const go = (next: Position | null) => next && setPosition(next);
   const note = (notes[scenario?.id ?? ""] ?? "").slice(0, 500);
@@ -320,7 +320,7 @@ export function Wizard({ handover, refreshError, offline, onReturn }: { handover
       </header>
       <ErrorNotice error={refreshError} />
 
-      {handover.status === "draft" && (
+      {!readOnly && handover.status === "draft" && (
         <div className="uat-draft">
           <button className="primary" disabled={busy || offline || hasPending("ready")} onClick={() => void markReady()}>
             <Check size={16} aria-hidden />
@@ -367,7 +367,7 @@ export function Wizard({ handover, refreshError, offline, onReturn }: { handover
             </p>
           )}
           {handover.limits && <p className="uat-pre uat-muted">{handover.limits}</p>}
-          {handover.status === "ready" && handover.environment.target !== "none" && (
+          {!readOnly && handover.status === "ready" && handover.environment.target !== "none" && (
             <div className="uat-build">
               <label>
                 <span>Build</span>
@@ -518,7 +518,7 @@ export function Wizard({ handover, refreshError, offline, onReturn }: { handover
             )}
           </section>
 
-          <div className="uat-actions">
+          {!readOnly && <div className="uat-actions">
             <button className="secondary" onClick={() => void saveDraft()} disabled={busy || offline || !!handover.signoff}>
               <Save size={16} aria-hidden />
               Save
@@ -548,7 +548,7 @@ export function Wizard({ handover, refreshError, offline, onReturn }: { handover
                 Sign off
               </button>
             )}
-          </div>
+          </div>}
 
           {handover.signoff ? (
             <p className="uat-signed" role="status">
@@ -567,7 +567,7 @@ export function Wizard({ handover, refreshError, offline, onReturn }: { handover
         </>
       )}
 
-      <StatusLine sender={sender} />
+      {!readOnly && <StatusLine sender={sender} />}
 
       {handover.feedback.length > 0 && (
         <section className="uat-feedback" aria-label="Feedback">
@@ -592,12 +592,12 @@ export function Wizard({ handover, refreshError, offline, onReturn }: { handover
                         Open work
                       </a>
                     )}
-                    {thread.state === "submitted" && (
+                    {!readOnly && thread.state === "submitted" && (
                       <button className="text-button" disabled={busy || hasPending(`withdraw:${thread.thread_id}`)} onClick={() => void sender.send(`withdraw:${thread.thread_id}`, { action: "feedback-withdraw", thread_id: thread.thread_id })}>
                         {state.undo ? "Undo" : "Withdraw"}
                       </button>
                     )}
-                    {thread.state === "submitted" && thread.classification !== "comment" && (
+                    {!readOnly && thread.state === "submitted" && thread.classification !== "comment" && (
                       <button className="text-button" onClick={() => setResolving(resolving === thread.thread_id ? null : thread.thread_id)}>
                         Resolve
                       </button>

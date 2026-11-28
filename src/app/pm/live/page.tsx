@@ -1,15 +1,16 @@
-// src/app/pm/live/page.tsx
-// Thin route wrapper. Access is gated by src/middleware.ts (matcher includes /pm/live).
-//
-// Command Center Phase 4 (R63): /pm/live mounts the same Command Center views as
-// `pnpm pm`, over the authenticated relay. The earlier relay UI stays reachable at
-// `?ui=legacy` as the rollback until real phone acceptance, and still opens the V1
-// session links older notifications carry (`?view=delivery&session=<id>`).
-import { PmLiveApp } from "@/components/pm-live/PmLiveApp";
-import { CommandCenterEntry } from "./CommandCenterEntry";
+import LaptopConnect from "./LaptopConnect";
 
-export default async function PmLivePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const params = await searchParams;
-  if (params.ui === "legacy" || typeof params.session === "string") return <PmLiveApp />;
-  return <CommandCenterEntry view={typeof params.view === "string" ? params.view : null} />;
+export const dynamic = "force-dynamic";
+
+// A configured destination is handled before render. A malformed configured URL
+// must be corrected by the operator; device setup is only for an unset value.
+export default function PmLivePage() {
+  return (
+    <main className="mx-auto max-w-md space-y-3 px-6 py-16">
+      <h1 className="text-2xl font-semibold">PM Live</h1>
+      {process.env.PM_TAILSCALE_URL ? (
+        <p>Correct <code>PM_TAILSCALE_URL</code> in the hosted app and redeploy.</p>
+      ) : <LaptopConnect />}
+    </main>
+  );
 }

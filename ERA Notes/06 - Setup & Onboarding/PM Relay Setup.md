@@ -1,14 +1,29 @@
 ---
 created: 2026-09-12
-updated: 2026-11-21
+updated: 2026-11-28
 type: runbook
 status: active
 owner: Elio
 ---
 
-# PM Relay Setup — phone Command Center
+# Phone Command Center over Tailscale
 
-Owner steps for Command Center Phase 4 ([Delivery DLV-104](<../10 - Project Management/Delivery/Delivery — Master Book.md#dlv-104>), [DLV-105](<../10 - Project Management/Delivery/Delivery — Master Book.md#dlv-105>), [PM Tooling R63](<../10 - Project Management/PM Tooling/PM Tooling — Master Book.md#r63>)). The code is in the repository; nothing below has been run by an agent.
+The phone opens the same Command Center the laptop serves. Keep the laptop awake, PM running, and both devices signed into Tailscale. Open the private HTTPS address on the phone. The Library reads the laptop's PM Markdown, and live updates travel over the same connection. A Delivery launched from the phone runs on the laptop.
+
+### Configure private phone access
+
+1. On the laptop, run `tailscale status --json`. In the checkout's ignored `.env`, set `PM_TAILSCALE_URL` to `https://<laptop>.<tailnet>.ts.net:8443` and `PM_TAILSCALE_LOGIN` to the exact Tailscale login of the owner. Remove the trailing dot from the DNS name. Keep PM bound to loopback.
+2. Start PM with the Windows shortcut or `pnpm pm`. After changing settings, choose **Restart** in the desktop panel when active Delivery work is finished.
+3. Check `tailscale serve status` for an unused HTTPS port. With PM on its usual port and 8443 available, run `tailscale serve --bg --https=8443 http://127.0.0.1:4317`. Check the reported private address. To remove only this listener, use `tailscale serve --https=8443 off`.
+4. Open that private address on the phone. For Delivery, tap **Pair this phone**, run `pnpm pm:pair` on the laptop, and enter its ten-minute code on the phone. Open a work item and select **Deliver**. Local requires a clean checkout of the configured base branch. Confined uses its existing selection, owner grant and runtime readiness checks.
+5. The updated ERA `/pm/live` shortcut can remember the private URL on this phone. Enter the address once. To change it later, use `/pm/live?connect=1`. Optionally set `PM_TAILSCALE_URL` on the hosting project and redeploy to configure the shortcut for every device. Keep `PM_TAILSCALE_LOGIN` on the laptop. The private URL also works as a direct bookmark.
+
+PM reads and commands now stay between the phone and the laptop. A disconnected phone must reconnect to see changes or issue commands. The former Supabase publisher and command processor remain disabled.
+
+<details>
+<summary>Previous phone relay setup (suspended)</summary>
+
+Former owner steps for Command Center Phase 4 ([Delivery DLV-104](<../10 - Project Management/Delivery/Delivery — Master Book.md#dlv-104>), [DLV-105](<../10 - Project Management/Delivery/Delivery — Master Book.md#dlv-105>), [PM Tooling R63](<../10 - Project Management/PM Tooling/PM Tooling — Master Book.md#r63>)).
 
 ## 1. Database (manual, once)
 
@@ -31,6 +46,8 @@ Until this runs: V2 commands from the phone are refused by the old `pm_commands.
 
 Relay state on the laptop (gitignored): `.delivery/pm-relay/installation.json`, `commands.ndjson` (claim → started → effected → reported), `attention.json`, `bridge.lock`. Apply journals and backups: `%LOCALAPPDATA%/era-delivery-v2/<hash>/applications/`.
 
+</details>
+
 ### Using the Windows shortcut
 
 Install once in PowerShell from the checkout you want to run. On this laptop:
@@ -40,19 +57,28 @@ Set-Location -LiteralPath 'C:\Users\aoune\WebApp\budget-app'
 pnpm pm:desktop:install
 ```
 
-At your next Windows sign-in, the Startup shortcut launches `pnpm pm --bridge --no-open` in that checkout. The bridge runs in the background. Double-click **ERA PM Command Center** on your desktop for the controls. The shortcuts keep pointing at the working checkout after updates. If you move the repo, run the installer from its new location.
+At Windows sign-in, the Startup shortcut launches the local PM server with that checkout's private-access settings. Double-click **ERA PM Command Center** for the desktop controls. If you move the repo, run the installer from its new location.
 
 | When | What to do |
 |---|---|
 | You want your local Library, sessions or 3D room | Choose **Open**. |
-| You edited a PM note, or changed the local cockpit screens or styles | Keep working. The running server watches PM Markdown and rebuilds the cockpit UI automatically. Refresh the browser if you still see the older screen. |
-| You updated the laptop server, bridge, build script or `.env` | Finish active delivery work, then choose **Restart**. It loads the checkout and settings again. |
-| You pulled a mix of changes or want to check that the UI compiles | Choose **Rebuild + restart**. It runs `pnpm pm:build-app` first. If compilation fails, the running server stays available. Choose **View log** for the error. |
+| You edited a PM note, or changed the local cockpit screens or styles | Keep working. The running server watches PM Markdown and rebuilds the cockpit UI automatically. If the **Chrome** tile says **Older version**, choose **Reload** on it. |
+| The **Server** tile says **Restart needed**, or you changed `.env` | Finish active delivery work, then choose **Restart** (it is outlined in amber when needed). It loads the checkout and settings again. |
+| You pulled a mix of changes or want to check that the UI compiles | Choose **Rebuild**. It runs `pnpm pm:build-app` first, then restarts. If compilation fails, the running server stays available. Choose **Log** for the error. |
 | You changed the hosted `/pm/live` interface or want the deployed `/pm` reading copy refreshed | Use your normal ERA deployment. The app build also regenerates the hosted `/pm` document snapshot. |
 
-If the panel detects a PM server you started in a terminal, open **Sessions**, wait for active work to finish, then press **Ctrl+C** in that original terminal. Choose **Open** in the desktop panel to start using the managed bridge. Run `pnpm pm:desktop:uninstall` from the checkout to remove the desktop and Startup shortcuts.
+If the panel detects a PM server you started in a terminal, open **Sessions**, wait for active work to finish, then press **Ctrl+C** in that original terminal. Choose **Open** in the desktop panel to start the managed local server. Run `pnpm pm:desktop:uninstall` from the checkout to remove the desktop and Startup shortcuts.
 
-An open laptop tab refreshes when the local server comes back. **Reconnect** checks the server and refreshes work in place. If the banner persists, check the desktop panel and **View log**.
+An open laptop tab refreshes its data when the local server comes back, but keeps the screens it loaded. **Reconnect** checks the server and refreshes work in place. If the banner persists, check the desktop panel and **Log**.
+
+The panel checks every 3 seconds (R142). **Server** compares the running PM with the server code in the checkout. **Chrome** compares each open PM tab with the UI build the server now serves; **Reload** refreshes only the older tabs. A server started before R142 shows **Restart needed** until its first restart.
+
+## ERA chat report imports
+
+The local server still checks for filed reports on startup and on explicit refresh. The bridge's five-minute polling has stopped. `pnpm pm:era-issues` previews reports and `pnpm pm:era-issues --apply` imports them into the laptop backlog.
+
+<details>
+<summary>Previous phone workflows and acceptance checks (suspended)</summary>
 
 ## 3. Phone
 
@@ -110,3 +136,5 @@ Dot starts once and retains the run/command receipt. On timeout, reconnect or ta
 The owner approves the exact plan revision on the phone. The existing runner executes that same session. Dot oversees observed state and reports results; final **Apply** stays with the owner. Proposed R44 pilot: **Codex / `CODEX_LOW` / low / Fast lane** (tier and selector: [Model Registry](<../Model-Registry.md>); effort `low` is explicit), one staged plan and implementation, no automatic repair/Apply. Do not resume the old attempt.
 
 Suggested Dot instruction after approval: “Use the existing Command Center for the authorized R44 pilot. Check readiness explicitly; start once; preserve command/run identity through reconnects. Wait for my exact plan approval on my phone. Oversee the same session and report verification. Leave Apply to me. If readiness or outcome is unknown, reconcile and stop dispatching.”
+
+</details>

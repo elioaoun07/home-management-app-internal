@@ -62,6 +62,7 @@ export function ItemUatWizard({
       <ItemUatPreview
         key={`${campaign}:${id}:${item.data.preview.revision}`}
         item={item.data}
+        readOnly={transport().capabilities.tailscale}
         offline={!connected}
         onOpen={setOpened}
       />
@@ -95,10 +96,12 @@ export function ItemUatWizard({
 
 export function ItemUatPreview({
   item,
+  readOnly = false,
   offline,
   onOpen,
 }: {
   item: ItemUatRead;
+  readOnly?: boolean;
   offline: boolean;
   onOpen: (handover: UatHandover) => void;
 }) {
@@ -216,7 +219,7 @@ export function ItemUatPreview({
       {!preview.available && (
         <p className="uat-muted">Test instructions incomplete</p>
       )}
-      <div className="uat-actions">
+      {!readOnly && <div className="uat-actions">
         <button
           className="primary"
           disabled={!preview.available || offline || busy}
@@ -225,7 +228,7 @@ export function ItemUatPreview({
           <Play size={16} />
           {busy ? "Starting…" : pending ? "Retry" : "Start test"}
         </button>
-      </div>
+      </div>}
       {pending && <p role="status">Pending sync</p>}
     </div>
   );

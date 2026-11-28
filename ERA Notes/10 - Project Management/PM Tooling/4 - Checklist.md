@@ -14,6 +14,8 @@ owner: Elio
 
 ## Now
 
+- [ ] **R144** Read live PM files and start Delivery from a paired phone over Tailscale — [criteria](<PM Tooling — Master Book.md#r144>) _(friction - M)_
+
 ## Next
 
 **Agentic OS corrections**

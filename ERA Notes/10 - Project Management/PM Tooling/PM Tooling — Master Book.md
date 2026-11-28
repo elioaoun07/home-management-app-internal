@@ -79,6 +79,8 @@ Unresolved policy choices live in the [decision register](<../_Decisions.md>); o
 
 ## Pain Inventory
 
+🔴 **R143 — PM phone sync repeatedly uploaded a large snapshot during the 2026-11-28 disk I/O incident.** The PM bridge sent the full dashboard manifest to the same `pm_live` row. From 09:31 to 12:31 Beirut time, that endpoint accounted for 2,444.37 MB of the 2,444.41 MB received by PostgREST. Database I/O wait reached 84.4% at 10:32 during six manifest write timeouts. The owner requested that production phone sync be suspended.
+
 🟠 **R139 — 2026-11-21.** The Trips screenshot shows stair-stepped outlines and fuzzy labels while walking. R138 reduced the wide software view to 911 × 394 during input. Its animation clock also stopped whenever live work stopped, leaving a failed recording with an illuminated, intact globe.
 
 🟠 **R138 — 2026-11-21.** The owner’s wide Trips capture shows stepped roof edges, unreadable panels and flat machinery. At 2,516 × 1,089 the previous software renderer settled at 644 × 279 after the walk. R138 compares the same camera and route on both graphics backends.
@@ -172,6 +174,29 @@ Unresolved policy choices live in the [decision register](<../_Decisions.md>); o
 The remaining retained defects, decisions and enhancements are indexed below and ordered once in the checklist. Historical study claims are not new production incidents.
 
 ## Acceptance Criteria Index
+
+### R144
+
+**Outcome:** Open the shared Command Center on a phone over private Tailscale HTTPS, read current PM files and launch a Delivery session on the laptop.
+
+**Acceptance:** File changes reach an open phone view. The laptop authorizes the owner's phone and enforces its existing Delivery pairing and launch checks. The hosted phone entry can open the private dashboard. PM snapshot uploads stay disabled.
+
+**Progress (2026-11-28):** The private listener is live alongside the laptop's existing Tailscale service. Mobile-width Chrome read the real checklist, saw it change over its open event stream, paired and opened the real Delivery launch plan. The temporary browser was revoked. Fixture jobs covered Local and Confined start, duplicate submission and revision-bound approval. The signed-in hosted handoff and the device address fallback passed browser tests. Hosted release and physical handset acceptance are outstanding. Local admission on this checkout reported `commit-or-stash-changes` for both executors.
+
+**Delivery readiness:** Both Local executors passed subscription and dependency checks. For R144 on Codex with the focused profile, Confined reported an expired owner grant and missing runtime qualification. A real job was not started.
+
+### R142
+
+**Outcome:** The Windows Command Center panel looks like part of ERA and always shows whether the running server and every open Chrome tab run the checkout's current code.
+**Kind:** tooling
+**Touches:** `scripts/pm/windows/`, `scripts/pm/desktop-version.mjs`, `scripts/pm/desktop-lifecycle.mjs`, `scripts/pm/app-build.mjs`, `scripts/pm/app-shell.mjs`, `scripts/pm-server.mjs`, `scripts/pm/app/localTransport.ts`, `tests/pm-ui/`
+**Implementation:** done
+**UAT:** pending — owner restarts PM from the new panel once, then checks the Server and Chrome tiles turn current and **Reload** refreshes an older tab.
+
+- **Acceptance:** A borderless dark WPF panel with a status orb, Server, Chrome and Phone bridge tiles, and Open, Restart, Rebuild and Log buttons. It polls the controller every 3 seconds, shows a busy sweep while a command runs, and keeps a refusal on screen.
+- **Acceptance:** Server reads **Restart needed** and names the newer file when a server module on disk is newer than the ones the process loaded, or when the server predates R142. Restart is outlined in amber.
+- **Acceptance:** Chrome compares each tab's build (stamped into the served `pm.js`, reported on `/api/events`) with the bundle the server serves. It reads **Current**, **Older version** with **Reload**, **Not open** or **Build failing**. Reload refreshes only the older tabs, through the desktop mailbox. There is no HTTP control.
+- **Evidence (2026-11-28):** `tests/pm-ui/desktop-version.test.ts`, `windows-desktop.test.ts` (controller status and reload against a fixture server), `windows-panel.test.ts` (WPF renders seven states), `react-app-build.test.ts` (watcher build id). `tests/pm-ui` 117 files passed, typecheck and lint clean. The real panel opened against the running server showed **Restart needed** because that server predates R142.
 
 ### R140
 
@@ -2170,6 +2195,8 @@ At a 1920 × 1080 viewport and DPR 2, the Radeon 880M recorded 16.7 ms median an
 - ✅ 2026-11-21 — **R140** Choose a campaign item in the orbital Library and enter its local delivery room → [record](<../_Archive/Shipped/PM Tooling.md#r140>)
 - ✅ 2026-11-21 — **R139** Keep Walk sharp during movement and show ERA’s rotation and recorded failure in the chamber → [record](<../_Archive/Shipped/PM Tooling.md#r139>)
 - ✅ 2026-11-22 — **R141** Mirror the whole ERA Notes vault to the Drive folder → [record](<../_Archive/Shipped/PM Tooling.md#r141>)
+- ✅ 2026-11-28 — **R142** Restyle the Windows Command Center panel and show whether the server and open Chrome tabs run current code → [record](<../_Archive/Shipped/PM Tooling.md#r142>)
+- ✅ 2026-11-28 — **R143** Suspend PM phone sync to protect household database writes → [record](<../_Archive/Shipped/PM Tooling.md#r143>)
 
 ## Delivery session log
 

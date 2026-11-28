@@ -35,19 +35,53 @@ function writeMessage(file, value) {
   renameSync(temporary, file);
 }
 
-export function createDesktopLifecycle({ dir, instance, port, blocker, shutdown, intervalMs = 500 }) {
+/**
+ * @param {{dir:string, instance:string, port:number, blocker:()=>string|null, shutdown:()=>void, intervalMs?:number, phone?:boolean,
+ *   describe?:()=>object, reloadTabs?:()=>void}} options
+ * `describe` returns the version record the panel reads; `reloadTabs` reloads tabs running an older build (R142).
+ */
+export function createDesktopLifecycle({ dir, instance, port, blocker, shutdown, intervalMs = 500, describe = null, reloadTabs = null, phone = false }) {
   if (!validDesktopId(instance)) throw new Error("Invalid PM desktop instance");
   mkdirSync(dir, { recursive: true });
   const ready = join(dir, "ready-" + instance + ".json");
   const request = join(dir, "restart-" + instance + ".json");
-  writeMessage(ready, { pid: process.pid, port, instance });
+  const version = join(dir, "version-" + instance + ".json");
+  const reload = join(dir, "reload-" + instance + ".json");
+  let versionTimer = null;
+  let stopped = false;
+  // Written before `ready`, so a ready server without a record predates R142.
+  function publishVersion() {
+    if (!describe || stopped) return;
+    clearTimeout(versionTimer);
+    versionTimer = null;
+    try { writeMessage(version, { instance, pid: process.pid, ...describe() }); }
+    catch { versionTimer = setTimeout(publishVersion, 1000); versionTimer.unref?.(); }
+  }
+  /** Coalesce bursts (tabs reconnecting after a reload) into one write. */
+  function versionChanged() {
+    if (!describe || stopped || versionTimer) return;
+    versionTimer = setTimeout(publishVersion, 200);
+    versionTimer.unref?.();
+  }
+  publishVersion();
+  writeMessage(ready, { pid: process.pid, port, instance, phone });
   let closing = false;
   let timer;
   function stop() {
+    stopped = true;
     clearInterval(timer);
+    clearTimeout(versionTimer);
     rmSync(ready, { force: true });
+    rmSync(version, { force: true });
+    rmSync(reload, { force: true });
+  }
+  function pollReload() {
+    if (closing || !existsSync(reload)) return;
+    rmSync(reload, { force: true });
+    try { reloadTabs?.(); } catch { /* A closed tab cannot block the next request. */ }
   }
   function poll() {
+    pollReload();
     if (closing || !existsSync(request)) return;
     let id;
     try {
@@ -79,5 +113,5 @@ export function createDesktopLifecycle({ dir, instance, port, blocker, shutdown,
     timer = setInterval(poll, intervalMs);
     timer.unref();
   }
-  return { poll, stop };
+  return { poll, stop, versionChanged, publishVersion };
 }

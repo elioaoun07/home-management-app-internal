@@ -33,7 +33,7 @@
     "os:arena": "node scripts/os/arena.mjs",
     "pm": "node --disable-warning=ExperimentalWarning scripts/pm-server.mjs",
     "pm:ready": "node --disable-warning=ExperimentalWarning scripts/delivery-v2/ready-cli.mjs",
-    "pm:bridge": "node --disable-warning=ExperimentalWarning scripts/pm-server.mjs --bridge",
+    "pm:bridge": "node --disable-warning=ExperimentalWarning scripts/pm-server.mjs --no-bridge",
     "pm:desktop:install": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/pm/windows/Install-PmDesktop.ps1",
     "pm:desktop:uninstall": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/pm/windows/Install-PmDesktop.ps1 -Uninstall",
     "pm:pair": "node scripts/delivery-v2/local-auth.mjs pair",

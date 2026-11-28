@@ -187,7 +187,7 @@ function historyLine(entry: V2Allowances["history"][number]) {
 function SettingsBody({ data }: { data: V2Allowances }) {
   const change = useAllowanceChange();
   const gate = useTestGate();
-  const busy = change.isPending;
+  const busy = change.isPending || !!transport().capabilities.tailscale;
   const send = (body: Record<string, unknown>) => change.mutate(body);
   const { fleet, task } = data;
   return (

@@ -84,6 +84,28 @@ it("runs every host check when the hook printed no test summary", async () => {
   expect(checks.test.stdout).toContain("test: host output");
 }, 60_000);
 
+it("DLV-181 asks the hook for related tests and reuses that result in Verify", async () => {
+  const marker = join(mkdtempSync(join(tmpdir(), "era-seal-env-")), "scope.txt");
+  roots.push(dirname(marker));
+  const { record, checks } = await sealedRun(`require('node:fs').writeFileSync(${JSON.stringify(marker)}, process.env.ERA_SEAL_TESTS || 'unset');
+    process.stdout.write('Running TypeScript check...\\nRunning related unit tests...\\nNo test files found, exiting with code 0\\n');`);
+  expect(readFileSync(marker, "utf8")).toBe("related");
+  expect(record.phase).toBe("uat-ready");
+  expect(checks.test).toMatchObject({ exit: 0, reused: "seal-hook-related", stdout: expect.stringContaining("tests related to the changed files only") });
+  expect(checks.test.stdout).not.toContain("test: host output");
+  expect(checks.typecheck.reused).toBe("seal-hook");
+}, 60_000);
+
+it("DLV-181 counts a related run only with its own proof", () => {
+  const at = "2026-11-28T10:00:00.000Z", later = "2026-11-28T10:01:00.000Z";
+  const related = (lines: string[]) => sealedChecks([{ stage: "tests", at, lines, related: true }, { stage: "lint", at: later, lines: [] }], later);
+  expect(related(["Related tests: none (no code files staged)."]).test).toMatchObject({ reused: "seal-hook-related", started_at: at, finished_at: later });
+  expect(related([" Test Files  14 passed (14)"]).test?.reused).toBe("seal-hook-related");
+  expect(related(["something else"]).test).toBeUndefined();
+  // A full-suite stage never accepts the related-only proofs.
+  expect(sealedChecks([{ stage: "tests", at, lines: ["No test files found, exiting with code 0"] }], later).test).toBeUndefined();
+});
+
 it("reuses only steps a successful hook proved, and never spawns a reused check", async () => {
   const at = "2026-11-25T20:00:00.000Z", later = "2026-11-25T20:05:00.000Z";
   const failedSuite = [{ stage: "typecheck", at, lines: [] }, { stage: "tests", at: later, lines: [" Test Files  1 failed | 2 passed (3)"] }];

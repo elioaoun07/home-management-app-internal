@@ -52,7 +52,7 @@ export function TestGateCard({ gate }: { gate: V2TestGate }) {
         <small>{alias}</small>
       </div>
       <ErrorNotice error={record.error} />
-      <div className="test-gate-actions">
+      {!transport().capabilities.tailscale && <div className="test-gate-actions">
         <button className="primary" disabled={record.isPending} onClick={() => record.mutate({ result: "passed" })}>
           <CheckCircle2 size={16} /> Passed
         </button>
@@ -66,7 +66,7 @@ export function TestGateCard({ gate }: { gate: V2TestGate }) {
         >
           <XCircle size={16} /> Failed
         </button>
-      </div>
+      </div>}
       <Dialog.Root open={confirm} onOpenChange={setConfirm}>
         <Dialog.Portal>
           <Dialog.Overlay className="sheet-shade" />

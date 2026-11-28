@@ -84,7 +84,7 @@ tags:
 | `atlas`         | `/atlas`         | [[atlas]]         |
 | `offline`       | `/offline`       | [[offline]]       |
 | `pm`            | `/pm`            | [[pm]] — Calm/Game Bridge, Library, Local delivery AI and Owner rooms, Plan, Sessions, Setup storage and configuration, hosted export |
-| `pm-live`       | `/pm/live`       | [[pm-live]] — shared Sessions, handover tests, delivery recovery and Setup coverage/conflicts/configuration |
+| `pm-live`       | `/pm/live`       | [[pm-live]] — open the laptop’s live Command Center over Tailscale. |
 
 ## Feature Modules (Standalone)
 

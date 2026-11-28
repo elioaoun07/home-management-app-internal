@@ -27,12 +27,18 @@ const command = z.discriminatedUnion("action", [
   // DLV-176: merge colliding files three-way into the owner's checkout.
   z.object({ action: z.literal("merge-by-hand"), run_id: runId }).strict(),
 ]);
-/** @param {{method:string, path:string, query?:URLSearchParams|null, body?:any, loopbackPeer?:boolean}} request */
-export async function routeLocal({ method, path, query = null, body, loopbackPeer }, auth, ctx) {
+const phoneReads = new Set(["start-plan", "readiness", "run", "activity", "comparison"].map(action => "/api/delivery/v2/local/" + action));
+/** @param {{method:string, path:string, query?:URLSearchParams|null, body?:any, loopbackPeer?:boolean, privatePhone?:boolean}} request */
+export async function routeLocal({ method, path, query = null, body, loopbackPeer, privatePhone = false }, auth, ctx) {
   if (!path.startsWith("/api/delivery/v2/local")) return null;
-  // First Local lane is desktop-only, including reads of paths/diffs. Relay
-  // access cannot smuggle an owner verb through its broader V2 credential.
-  if (auth.kind !== "browser" || !loopbackPeer) return { status: 403, json: { error: "local-desktop-only" } };
+  // A paired owner on the private mount can inspect a run and start the exact
+  // preview confirmed on the phone. All other Local commands stay on desktop.
+  const phoneStart = method === "POST" && path === "/api/delivery/v2/local" && body?.action === "start";
+  const phoneAllowed = (method === "GET" && phoneReads.has(path)) || phoneStart;
+  if (auth.kind !== "browser" || (privatePhone ? !phoneAllowed : !loopbackPeer))
+    return { status: 403, json: { error: "local-desktop-only" } };
+  if (privatePhone && phoneStart && (!body.command_id || !body.start_nonce || !body.preview_id))
+    return { status: 400, json: { error: "confirmed-start-preview-required" } };
   try {
     const storage = await routeLocalStorage({ method, path, query, body }, ctx);
     if (storage) return storage;

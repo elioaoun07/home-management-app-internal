@@ -34,14 +34,15 @@ export function runProcess(command, args, { cwd, env, input, timeout = 0, maxBuf
     let killing = null;
     /** @type {ReturnType<typeof setTimeout>|null} */
     let timer = null;
-    const finish = async (/** @type {number|null} */ status, /** @type {string|null} */ signal) => {
+    // `exitSignal` is the child's close signal; `signal` stays the caller's AbortSignal.
+    const finish = async (/** @type {number|null} */ status, /** @type {string|null} */ exitSignal) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
       if (killing) await killing;
       if (pendingStderr) onStderrLine?.(pendingStderr.replace(/\r$/u, ""));
-      resolve({ status: error ? null : status, signal: signal ?? null, stdout, stderr, error });
+      resolve({ status: error ? null : status, signal: exitSignal ?? null, stdout, stderr, error });
     };
     const abort = (/** @type {string} */ code) => {
       if (error) return;

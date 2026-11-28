@@ -2,7 +2,7 @@
   "id": "/pm-live-app",
   "name": "PM Live • ERA",
   "short_name": "PM Live",
-  "description": "Command Center on the phone — work, delivery and results, relayed from the laptop.",
+  "description": "Open the laptop’s private PM Command Center over Tailscale.",
   "start_url": "/pm/live",
   "scope": "/pm/live",
   "display": "standalone",

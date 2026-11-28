@@ -1,6 +1,7 @@
 import * as esbuild from "esbuild";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { bundleId } from "./desktop-version.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const options = (plugins = []) => ({
   entryPoints: [join(HERE, "app/main.tsx")],
@@ -31,14 +32,22 @@ export async function buildApp() {
   const [main, room] = await Promise.all([esbuild.build(options()), esbuild.build(roomOptions())]);
   return { ...assets(main), room: room.outputFiles[0].text };
 }
-export async function createAppWatcher(onRebuild = () => {}) {
-  let main, room, published;
+/** `onSettle` follows every build, including a failed one that keeps the last good bundle (R142). */
+export async function createAppWatcher(onRebuild = () => {}, onSettle = () => {}) {
+  let main, room, published, builtAt = null;
+  const errors = { main: null, room: null };
   const publish = () => {
     if (!main || !room) return;
     if (published?.js === main.js && published.css === main.css && published.room === room) return;
     const changed = !!published;
     published = { ...main, room };
+    published.build = bundleId(published);
+    builtAt = new Date().toISOString();
     if (changed) onRebuild();
+  };
+  const settle = (key, result) => {
+    errors[key] = result.errors.length ? result.errors[0].text || "Build failed" : null;
+    onSettle();
   };
   const ctx = await esbuild.context(
     options([
@@ -50,6 +59,7 @@ export async function createAppWatcher(onRebuild = () => {}) {
               main = assets(result);
               publish();
             }
+            settle("main", result);
           });
         },
       },
@@ -60,12 +70,17 @@ export async function createAppWatcher(onRebuild = () => {}) {
     setup(build) {
       build.onEnd((result) => {
         if (!result.errors.length) { room = result.outputFiles[0].text; publish(); }
+        settle("room", result);
       });
     },
   }]));
   await Promise.all([ctx.rebuild(), world.rebuild()]);
   await Promise.all([ctx.watch(), world.watch()]);
-  return { current: () => published, dispose: () => Promise.all([ctx.dispose(), world.dispose()]) };
+  return {
+    current: () => published,
+    status: () => ({ build: published?.build ?? null, built_at: builtAt, error: errors.main ?? errors.room }),
+    dispose: () => Promise.all([ctx.dispose(), world.dispose()]),
+  };
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const result = await buildApp();

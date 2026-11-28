@@ -9,6 +9,8 @@ import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { newestServerCode } from "../server-code.mjs";
+import { versionView } from "../desktop-version.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -73,21 +75,27 @@ async function occupant() {
   }
 }
 
+/** R142: is the running server, its UI build and every open tab on the checkout's code? */
+function versions(instance) {
+  let record = null, disk = null;
+  try { record = read(file("version-" + instance)); } catch { return null; }
+  if (record && record.instance !== instance) record = null;
+  try { disk = newestServerCode(root); } catch { disk = null; }
+  return versionView(record, disk);
+}
+
 async function status() {
   const record = read(file("instance"));
-  const bridge = read(join(root, ".delivery", "pm-relay", "bridge.lock"));
   const site = await occupant();
   if (valid(record?.instance) && alive(record.hostPid) && !record.failed) {
     const ready = read(file("ready-" + record.instance));
     if (ready?.instance === record.instance && ready.port === port && alive(ready.pid) && site === "pm") {
-      const relay = ready.pid === bridge?.pid ? "Phone bridge is running." : "Check the phone bridge in View log.";
-      return { ...reply(true, "running", "Command Center is running. " + relay), url, instance: record.instance };
+      return { ...reply(true, "running", "Command Center is running."), url, instance: record.instance, phone: ready.phone ?? null, versions: versions(record.instance) };
     }
     return reply(false, "starting", "Command Center is starting. Please wait.");
   }
   if (site === "pm") return { ...reply(true, "manual", manual), url };
   if (site !== "free") return reply(false, "occupied", "Port " + port + " is in use or unresponsive. Check the current listener before starting PM.");
-  if (alive(bridge?.pid)) return reply(false, "other-bridge", "A bridge for this repo is already running on another port. Check its terminal before starting PM here.");
   if (record?.failed) return reply(false, "failed", record.failed);
   return reply(true, "stopped", "Command Center is stopped.");
 }
@@ -113,7 +121,7 @@ async function host(first) {
       log("Starting PM in " + root);
       let code;
       try {
-        code = await pnpm(["pm", "--bridge", "--no-open", "--host=127.0.0.1", "--port=" + port], { ...process.env, PM_DESKTOP_INSTANCE: instance });
+        code = await pnpm(["pm", "--no-bridge", "--no-open", "--host=127.0.0.1", "--port=" + port], { ...process.env, PM_DESKTOP_INSTANCE: instance });
       } catch (error) { log(error.message); }
       const ticket = read(file("ticket-" + instance));
       const approved = valid(ticket?.id) && read(file("result-" + ticket.id))?.status === "restarting";
@@ -122,7 +130,7 @@ async function host(first) {
         instance = nonce();
         continue;
       }
-      const message = "PM exited" + (code == null ? "" : " with code " + code) + ". Open View log for details, then choose Open to start again.";
+      const message = "PM exited" + (code == null ? "" : " with code " + code) + ". See Log for details, then choose Open to start again.";
       save("instance", { instance, hostPid: null, failed: message });
       log(message);
       return;
@@ -144,9 +152,9 @@ async function waitForServer(oldInstance) {
   const result = await waitUntil(async () => {
     const next = await status();
     if (next.state === "running" && next.instance !== oldInstance) return next;
-    return next.state === "failed" || next.state === "other-bridge" ? next : null;
+    return next.state === "failed" ? next : null;
   }, 60_000);
-  return result || reply(false, "waiting", "PM has not confirmed startup yet. Reopen the panel for status or choose View log.");
+  return result || reply(false, "waiting", "PM has not confirmed startup yet. Reopen the panel for status or open Log.");
 }
 
 async function startHost() {
@@ -194,12 +202,20 @@ async function action(verb) {
   if (!pnpmFound) return reply(false, "missing-pnpm", "Windows could not find pnpm. Add it to your user PATH, then reopen the panel.");
   if (verb === "rebuild") {
     log("Checking the local PM build.");
-    if (await pnpm(["pm:build-app"]) !== 0) return reply(false, "build-failed", "The PM build failed. See View log for the compiler output. The current server was left in place.");
+    if (await pnpm(["pm:build-app"]) !== 0) return reply(false, "build-failed", "The PM build failed. See Log for the compiler output. The current server was left in place.");
     current = await status();
     if (!["running", "failed", "stopped"].includes(current.state)) return { ...current, ok: false };
   }
   if (current.state !== "running") return startHost();
   return verb === "restart" || verb === "rebuild" ? restart(current) : current;
+}
+
+/** Ask the running server to reload tabs on an older build. Tabs on the current build are left alone. */
+async function reloadTabs() {
+  const current = await status();
+  if (current.state !== "running") return { ...current, ok: false };
+  save("reload-" + current.instance, { id: nonce() });
+  return { ...current, message: "Reloading older tabs." };
 }
 
 async function main() {
@@ -208,6 +224,7 @@ async function main() {
   mkdirSync(dir, { recursive: true });
   if (verb === "host" && valid(first)) return host(first);
   if (verb === "status") return status();
+  if (verb === "reload") return reloadTabs();
   if (!["open", "start", "restart", "rebuild"].includes(verb)) throw new Error("Unknown desktop action.");
   return withLock("command", () => action(verb));
 }
@@ -215,8 +232,8 @@ async function main() {
 try {
   const result = await main();
   if (result) {
-    const { ok, state, message, url } = result;
-    process.stdout.write(JSON.stringify({ ok, state, message, url }) + "\n");
+    const { ok, state, message, url, phone, versions } = result;
+    process.stdout.write(JSON.stringify({ ok, state, message, url, phone, versions }) + "\n");
     if (!result.ok) process.exitCode = 1;
   }
 } catch (error) {

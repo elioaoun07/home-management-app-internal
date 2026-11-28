@@ -114,21 +114,24 @@ export function localRunAttention(
     });
   }
   if (run.head) {
+    // The handover's summary describes the candidate. The last chat line can be
+    // an aside from the Seal fix turn ("This edit needs no PM change…").
+    const handover = run.handover?.summary?.trim() ? run.handover : null;
     const summary = timeline.events
       .filter(
         (event, index) => event.kind === "message" && index < candidateIndex,
       )
       .at(-1);
-    if (summary) {
-      const key = summary.id,
+    if (handover || summary) {
+      const key = handover ? "handover-" + handover.handover_id : summary!.id,
         id = attentionId(run.run_id, "summary", key);
       add("summary", key, {
         level: "look",
         zone: "think",
         title: "Summary",
-        detail: summary.summary,
+        detail: handover ? handover.summary.trim() : summary!.summary,
         state: seen.has(id) ? "done" : "open",
-        since: time(summary.at),
+        since: handover ? time(handover.created_at) : time(summary!.at),
         action: { label: "Open", run: "summary" },
       });
     }

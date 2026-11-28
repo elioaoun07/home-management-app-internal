@@ -261,6 +261,10 @@ self.addEventListener("fetch", (event) => {
   // Skip all other cross-origin requests
   if (url.origin !== self.location.origin) return;
 
+  // Let the browser follow the authenticated handoff to the laptop, including fragments.
+  // A cached PM Live shell would reconnect to the retired Supabase relay.
+  if (url.pathname === "/pm/live" || url.pathname === "/pm/live/") return;
+
   // Static assets (/_next/static/) — Cache-first (immutable, fingerprinted)
   if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
