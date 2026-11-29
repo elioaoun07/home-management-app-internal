@@ -1,6 +1,18 @@
 # Delivery — owner UAT
 
+## Your test decides — DLV-185
+
+The flow: the AI builds, Seals, Verifies and runs its **AI check**, then hands the candidate to you. You test it. Pass every step and press **Sign off**; Merge, Commit and Push follow. If a step fails, press **Request changes**: the AI starts again at **Build**, in the same worktree and from the candidate you tested, with your failed steps and notes. Then it Seals, Verifies, runs the AI check and hands over new test steps. You get 2 revisions. If the candidate still fails after both, press **Mark failed**, fix the item's text, and start a new attempt.
+
+**Owner witness pending.** Rebuild PM first. HUB-87's run (`local-62e2da5d`) is the first case.
+
+1. **AI check is advice.** A candidate the AI check marks missed or unclear still reaches **Ready to test**. At **Test**, the check is one folded line, **AI check · n met · n missed · n unclear**. Expected: you never need to act on it.
+2. **Paused run.** A run paused before this change (HUB-87) shows **Start testing** at **Test**. Press it. Expected: **Test steps** open for that candidate. A run pauses before Handover now only when its test steps are incomplete. It then reads **Test steps incomplete** and offers **Request changes** or **Stop run**.
+3. **One action.** On **Test steps**: a failed step shows **Request changes** with how many revisions are left. With none left, it shows **Mark failed → Confirm**, which discards the run and keeps its patch. Otherwise it shows **Sign off**.
+
 ## Acceptance Check and Request changes — DLV-175
+
+Steps 2 to 5 are superseded by DLV-185: the AI check no longer pauses a candidate.
 
 **Owner witness pending.** Restart the local PM Command Center, then start a fresh small item. The check uses one extra read-only session with the run's executor and model.
 
@@ -20,15 +32,15 @@
 
 **Owner witness pending.** Restart PM once so it loads this code. HUB-87's open run (`local-62e2da5d`, test 2 failed) is the first real case.
 
-1. **Request changes.** Open the run's Test steps. A failed or blocked result shows **Request changes** above Save, with **0 of 2**. Add notes if you like, then press it. Expected: you return to the run. The session builds again in the same worktree, then Seal, Verify and the Acceptance check run. The activity reads "Owner requested changes after UAT (1 finding) · revision 1 of 2".
+1. **Request changes.** Open the run's Test steps. A failed or blocked result replaces **Sign off** with a Notes box and **Request changes**, with **2 left**. Notes survive a reload. Add notes if you like, then press it. The run's Test station lists the failure but has no Request changes button. Expected: you return to the run. The session builds again in the same worktree, then Seal, Verify and the Acceptance check run. The activity reads "Owner requested changes after UAT (1 finding) · revision 1 of 2".
 2. **Next candidate.** Expected: the run reaches Ready to test again, with the same Test steps at **r2**. Every result is Pending. The acceptance verdict lists an **Owner UAT finding** line for each failure you recorded. Retest the failed step.
 3. **Failed revision.** If the revision fails Seal or Verify, the run returns to Ready to test on the tested candidate. Your failed result is still there and the counter is unchanged. The button reads **Retry revision**.
-4. **Needs changes.** With a failed result, press **Needs changes**. Expected: one row per failed result, your note already filled in, and a Bug, Change or Comment choice for each, wherever you are in the steps. Without failures it is the single form as before.
+4. **One action at a time.** On a Local run's Test steps there is no Save, Needs changes, status chip or build confirmation. Before every step passes, the page shows a disabled **Sign off** and one line such as "2 to pass". A report from an earlier revision is gone from r2. On other handovers, **Needs changes** lists one row per failed result with your note filled in.
 5. **Drive.** After the next publish, `status.json` `attention` for the run reads **UAT failed · 1 of 3 required**, with next action **Request changes or Discard**. `status.md` **Now**, `UAT/<handover>.md` and the session review show your note.
 
 ## Local delivery from Start to Push — DLV-168
 
-**Find the current step.** At handover, open the Owner room. The board identifies **Test** by name and number. Open **Review** and check that Test keeps its marker. Follow a sign-off through Merge, Commit and Push to see the marker advance. Switch to the AI room and scrub the recorder to an earlier edit. The readout should show the recorded step. With **Low motion** or device reduced motion enabled, the cue stays visible and steady.
+**Find the current step.** During an AI edit, open the Owner room. The courier’s landing pad should identify **05 · AI room · Build**. Select it to return to Build. At handover, open **Review** and expand its inspector. The readout should show **Owner room · Test (01/06)** and the marker should stay on Test. When Merge becomes the next action, open the AI room and use the pad marked **03 · Owner room · Merge** to reach Merge. In **Explore 3D**, check the elevator sign from the opposite floor. It should name the destination room and step. Scrub the recorder back to the edit and check that the destination changes to Build. With **Low motion** or device reduced motion enabled, the cue stays visible and steady.
 
 **Check depth at Think.** Inspect Think during a recorded message. Follow the lit edge along the platform and check that ERA hides the section behind its feet. The back of the orbit should disappear behind the globe. On a run with 24 or more edited files, follow the loaded carrier through Verify and check that the load clears each crossbar and passes behind its near post.
 

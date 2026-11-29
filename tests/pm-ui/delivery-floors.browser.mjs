@@ -15,6 +15,7 @@ const browser = await chromium.launch({ executablePath: process.env.ERA_CHROME_P
   args: process.env.ERA_BRAIN_HARDWARE === "1" ? [] : ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 const errors = [], writes = [], results = [];
 const files = new Map([["src/clock.ts", "clockTick(17)"], ["src/frame.ts", "frameStep(42)"]]);
+const liftSigns = ["↑  Owner room", "↓  AI room", "OWNER 03 / MERGE", "AI 05 / BUILD"];
 
 // Observe the real draw and subsequent GPU upload of the chosen fixture line.
 // Wrappers always delegate to the browser, with the original arguments.
@@ -79,6 +80,7 @@ async function verify({ width, height, mobile }) {
     base: "b".repeat(40), head: "c".repeat(40), current_head: "c".repeat(40), checks: passedChecks(),
     handover: handover(true), activity: ["Native session started", "src/clock.ts", "Ready for owner UAT"].map((summary, i) =>
       ({ at: new Date(now - 60_000 + i * 15_000).toISOString(), job_id: "fixture", kind: i === 1 ? "edit" : "status", seq: i, summary })) });
+  let servedRun = boardRun({ run_id: run.run_id, activity: run.activity.slice(0, 2) });
   const reads = [];
   await context.addInitScript(theme => {
     localStorage.setItem("pm-game-layer", "on");
@@ -96,7 +98,7 @@ async function verify({ width, height, mobile }) {
       return route.fulfill({ contentType: "image/webp", path: "scripts/pm" + url.pathname });
     if (url.pathname === "/api/data") return route.fulfill({ json: { files: [], generatedAt: new Date(now).toISOString() } });
     if (url.pathname.endsWith("/session")) return route.fulfill({ json: { paired: true, actor: "fixture", csrf: "fixture" } });
-    if (url.pathname.endsWith("/local/run")) return route.fulfill({ json: run });
+    if (url.pathname.endsWith("/local/run")) return route.fulfill({ json: servedRun });
     if (url.pathname.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: ": fixture\n\n" });
     if (!url.pathname.endsWith("/local/comparison")) return route.fulfill({ json: { ok: true, runs: [], requests: [], sessions: [], handovers: [], queue: null } });
     assert.equal(params.get("id"), run.run_id);
@@ -107,7 +109,7 @@ async function verify({ width, height, mobile }) {
     assert.ok(files.has(path));
     return route.fulfill({ json: { patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before()\n+${files.get(path)}\n` } });
   });
-  await context.addInitScript(observeProjection, [...files.values()]);
+  await context.addInitScript(observeProjection, [...files.values(), ...liftSigns]);
   const room = page.locator(".era-brain");
   const viewport = room.locator(".era-brain-viewport");
   const station = room.getByRole("combobox", { name: "Go to station" });
@@ -120,6 +122,56 @@ async function verify({ width, height, mobile }) {
     await signal.waitFor();
     const animation = await signal.evaluate(node => getComputedStyle(node, "::after").animationName);
     assert.equal(animation !== "none", expectedMotion, "the progress cue follows the motion preference");
+  }
+  async function checkStep(roomName, step, position, replay = false) {
+    const card = page.locator(".room-step-readout:visible");
+    await card.getByText(step, { exact: true }).waitFor();
+    assert.equal(await card.count(), 1, "only one session step is shown");
+    const caption = await card.innerText();
+    assert.ok(caption.toLowerCase().includes(replay ? "replay step" : "current step"), caption);
+    assert.ok(caption.toLowerCase().includes(roomName.toLowerCase()), caption);
+    assert.ok(caption.includes(position), caption);
+    const box = await card.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width + 1 && box.y >= 0 && box.y + box.height <= height + 1,
+      roomName + " " + step + " is visible without scrolling");
+  }
+  const dock = page.locator(".cross-room-dock:visible");
+  async function checkDock(roomName, step, number, total, replay = false) {
+    const button = page.getByRole("button", { name: `Go to ${roomName}, ${step}, step ${number} of ${total}`, exact: true });
+    await button.waitFor();
+    assert.equal(await dock.count(), 1);
+    assert.equal(await dock.getAttribute("data-step"), step.toLowerCase());
+    assert.equal(await dock.getAttribute("data-room"), roomName.split(" ")[0].toLowerCase());
+    const label = (await button.innerText()).toLowerCase();
+    assert.ok(label.includes(step.toLowerCase()) && label.includes(roomName.toLowerCase()), label);
+    assert.equal(label.includes("replay"), replay);
+    assert.equal(await page.locator(".room-step-readout:visible").count(), 0, "the dock carries the off-room step");
+    const reachable = await button.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth + 1
+        && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    assert.ok(reachable, "the aircraft fits in view and can be activated directly");
+    const motion = await button.evaluate(node => ({
+      reduced: matchMedia("(prefers-reduced-motion: reduce)").matches || !!node.closest('[data-low-motion="true"]'),
+      running: node.getAnimations({ subtree: true }).some(animation => animation.playState === "running"),
+    }));
+    if (motion.reduced) assert.equal(motion.running, false, "the dock stays still with reduced motion");
+    const painted = await button.locator("canvas").evaluateAll(async layers => {
+      await Promise.all(layers.flatMap(layer => layer.getAnimations()).map(animation => animation.finished));
+      return layers.map(layer => layer.getContext("2d").getImageData(0, 0, layer.width, layer.height).data
+        .some((value, index) => index % 4 === 3 && value > 0));
+    });
+    assert.deepEqual(painted, [true, true], "the landing pad and aircraft are drawn");
+    return button;
+  }
+  async function checkLift(target, sign, captureName) {
+    await station.selectOption("lift");
+    await page.waitForFunction(({ target, sign, signs }) =>
+      (document.querySelector(".era-brain-viewport")?.dataset.liftStep ?? null) === target
+      && window.floorUploads.filter(text => signs.includes(text)).at(-1) === sign,
+    { target, sign, signs: liftSigns });
+    if (captureName) await shot(captureName);
   }
   async function floor(name) {
     await page.locator(`.era-brain[data-load="ready"][data-floor="${name}"] .era-brain-viewport[data-pose]:not([data-lift="moving"])`).waitFor();
@@ -135,11 +187,29 @@ async function verify({ width, height, mobile }) {
   }
   try {
     await page.goto(origin + "/#/delivery/run/" + run.run_id);
-    // Handover runs open on the Owner board, including when entering 3D directly.
     const rooms = page.getByRole("navigation", { name: "Delivery rooms" });
     const ownerStations = page.getByRole("navigation", { name: "Owner workstations" });
     const merge = ownerStations.getByRole("button", { name: "Merge", exact: true });
+    await checkStep("AI room", "Build", "05 / 11");
+    assert.equal(await dock.count(), 0);
+    await page.locator('.board-zone-name[data-zone="build"][aria-current="step"]').waitFor();
+    await rooms.getByRole("button", { name: "Owner room" }).click();
     await page.locator(".owner-room[data-loaded=true]").waitFor();
+    const toBuild = await checkDock("AI room", "Build", 5, 11);
+    assert.equal(await ownerStations.locator('[aria-current="step"]').count(), 0);
+    await shot("owner-board-during-build");
+    await toBuild.click();
+    await checkStep("AI room", "Build", "05 / 11");
+    assert.equal(await dock.count(), 0);
+    await rooms.getByRole("button", { name: "Owner room" }).click();
+    await checkDock("AI room", "Build", 5, 11);
+
+    // The normal poll advances the displayed session without another room switch.
+    servedRun = { ...servedRun, phase: "checking", activity: [...servedRun.activity, { ...run.activity[2], summary: "Host checks started" }] };
+    await checkDock("AI room", "Verify", 8, 11);
+    servedRun = run;
+    await checkStep("Owner room", "Merge", "03 / 06");
+    assert.equal(await dock.count(), 0);
     assert.equal(await merge.getAttribute("aria-current"), "step");
     await ownerStations.getByRole("button", { name: "Review", exact: true }).click();
     assert.equal(await merge.getAttribute("aria-current"), "step", "inspecting Review keeps the marker at Merge");
@@ -148,12 +218,14 @@ async function verify({ width, height, mobile }) {
     await checkStepMotion(!mobile);
     await shot("owner-board");
     await rooms.getByRole("button", { name: "AI room" }).click();
-    await page.locator('.board-zone-name[data-zone="ship"][aria-current="step"]').waitFor();
-    await checkStepMotion(!mobile);
+    const toMerge = await checkDock("Owner room", "Merge", 3, 6);
+    assert.equal(await page.locator('.board-zone-name[aria-current="step"]').count(), 0);
     await shot("ai-board");
-    await rooms.getByRole("button", { name: "Owner room" }).click();
+    await toMerge.click();
+    await checkStep("Owner room", "Merge", "03 / 06");
     await page.getByRole("button", { name: "Explore 3D", exact: true }).click();
     await floor("owner");
+    await checkStep("Owner room", "Merge", "03 / 06");
     assert.equal(await room.getAttribute("data-active-station"), "merge");
     await ownerStations.getByRole("button", { name: "Test", exact: true }).click();
     assert.equal(await merge.getAttribute("aria-current"), "step");
@@ -188,7 +260,7 @@ async function verify({ width, height, mobile }) {
     await shot("merge-hologram");
     // Use the actual world-space lift target and interaction, as well as the
     // accessible direct-travel control on the return trip.
-    await station.selectOption("lift");
+    await checkLift(null, "↓  AI room", "owner-elevator-idle");
     await room.locator(".era-brain-look-hud").getByText(/elevator/i).waitFor({ state: "attached" });
     if (mobile) await room.getByRole("group", { name: "Room actions" }).getByRole("button", { name: /elevator/i }).first().tap();
     else {
@@ -199,7 +271,8 @@ async function verify({ width, height, mobile }) {
       ]);
     }
     await floor("ai");
-    assert.equal(await room.getAttribute("data-active-station"), "ship");
+    await checkLift("owner:merge", "OWNER 03 / MERGE", "ai-elevator-to-merge");
+    assert.equal(await room.getAttribute("data-active-station"), null);
     await sameRoom();
     await move(page, mobile);
     await shot("ai-walk");
@@ -213,9 +286,12 @@ async function verify({ width, height, mobile }) {
     await recorder.focus(); await recorder.press("Home");
     const cursor = await recorder.getAttribute("aria-valuetext");
     assert.ok(cursor);
+    await checkStep("AI room", "Build", "05 / 11", true);
+    await checkLift(null, "↑  Owner room");
     const beforeReplay = reads.length;
     await tapLift("owner");
     await sameRoom();
+    await checkLift("ai:build", "AI 05 / BUILD", "owner-elevator-to-replayed-build");
     assert.equal(await ownerStations.locator('[aria-current="step"]').count(), 0, "an early replay frame precedes owner work");
     await station.selectOption("owner:merge");
     await inspect.click();
@@ -231,7 +307,14 @@ async function verify({ width, height, mobile }) {
     await room.getByRole("button", { name: "Low motion", exact: true }).click();
     await room.getByRole("button", { name: "Board", exact: true }).click();
     await checkStepMotion(false);
+    await rooms.getByRole("button", { name: "Owner room" }).click();
+    const toReplay = await checkDock("AI room", "Build", 5, 11, true);
+    await toReplay.focus();
+    await toReplay.press("Enter");
+    await checkStep("AI room", "Build", "05 / 11", true);
+    if (!await recorder.isVisible()) await page.getByRole("button", { name: /^Recorder$|^Replay$/ }).click();
     await page.locator(".board-replay-strip").getByRole("button", { name: "Live", exact: true }).click();
+    await checkDock("Owner room", "Merge", 3, 6);
     await rooms.getByRole("button", { name: "Owner room" }).click();
     await checkStepMotion(false);
     results.push({ profile, reads, uploads: await page.evaluate(() => [...new Set(window.floorUploads)]) });

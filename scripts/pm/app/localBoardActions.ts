@@ -17,8 +17,10 @@ export function localBoardActionAllowed(
   if (action === "merge-by-hand") return run.phase === "uat-ready" && !run.merge_pending && !!run.canMergeByHand;
   if (action === "merge") return (run.phase === "uat-ready" || !!run.merge_pending) && !!run.canMerge;
   // DLV-175: the server's own admission flags for a paused Acceptance Check; DLV-184: or a failed owner test.
-  if (action === "request-changes") return (run.phase === "acceptance-paused" || run.phase === "uat-ready") && !!run.canRequestChanges;
+  // A failed owner test is revised from Test steps only, where the results are in view.
+  if (action === "request-changes") return run.phase === "acceptance-paused" && !!run.canRequestChanges;
   if (action === "stop") return run.phase === "acceptance-paused" && !!run.canStop;
+  if (action === "hand-over") return run.phase === "acceptance-paused" && !!run.canHandOver;
   if (action === "check-acceptance") return !!run.canRecheckAcceptance;
   return action === "cancel" && ["preparing", "building", "checking", "accepting"].includes(run.phase);
 }

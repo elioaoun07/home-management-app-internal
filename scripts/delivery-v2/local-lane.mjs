@@ -508,6 +508,7 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     return { ...d, phase: visiblePhase(d), publication: publicationPlan, run_id: id, current_head: head, clean, risk: changes.risk, patch: changes.patch,
       revision_limit: revisionLimit, revisions_used: used, attempt: attemptOf(id, d), uat_findings: testedFindings,
       canRequestChanges: revisable && current && used < revisionLimit, canStop: paused,
+      canHandOver: paused && current && !d.acceptance?.handover_error,
       canReuseAttempt: revisable && current && used < revisionLimit && !!unfinished?.attempt_patch,
       canRecheckAcceptance: (paused && !!d.acceptance?.error) || acceptanceInterrupted,
       activity: localMessageBodies(window.slice(-200), observed), earlier_activity: window.length > 200, usage: observed?.usage || null,
@@ -719,7 +720,8 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       reviewer: { executor: d.settings.executor, model: d.settings.model ?? null, effort: d.settings.effort ?? null, usage } };
   }
 
-  /** Acceptance Check, then Handover only on an all-met verdict. Never retries. */
+  /** AI check, then Handover. The verdict informs the owner's test; it does not hold the candidate back
+   * (owner, 2026-11-29). Only test steps that cannot be frozen keep the run here: there would be nothing to test. */
   async function accept(id, signal = null, { readyEvent = "Ready for owner UAT", source = "build" } = {}) {
     let d = await recordCandidate(id, { ...dataOf(id), phase: "accepting", acceptance: null, handover_id: null }, source);
     const head = d.head;
@@ -735,16 +737,38 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       return entry ? { ...data, revision: null, revisions: data.revisions.map(item => item.n === entry.n ? { ...item, state: "sealed", to_head: head, finished_at: at() } : item) } : data;
     };
     const { met, missed, unclear } = acceptance.counts;
-    if (acceptance.state !== "passed") {
-      save(id, settled({ ...d, phase: "acceptance-paused" }));
-      event(id, `Acceptance paused · ${missed} missed · ${unclear} unclear`);
+    save(id, d); event(id, `AI check · ${met} met · ${missed} missed · ${unclear} unclear`);
+    return handOverCandidate(id, head, readyEvent, settled);
+  }
+
+  /** Freeze the candidate's test steps and hand it to the owner, or keep it here when the steps are incomplete. */
+  function handOverCandidate(id, head, readyEvent, settled = data => data) {
+    let handover_id;
+    try { handover_id = freezeCandidate(id, dataOf(id), head); }
+    catch (error) {
+      const d = dataOf(id);
+      const acceptance = { ...(d.acceptance || { criteria: [], counts: { met: 0, missed: 0, unclear: 0 }, regression: [] }),
+        state: "paused", handover_error: String(error.message).replace(/^handover incomplete: /u, "").slice(0, 600) };
+      save(id, settled(withCandidate({ ...d, acceptance, phase: "acceptance-paused" }, { acceptance })));
+      event(id, "Test steps incomplete · " + acceptance.handover_error);
       return false;
     }
-    save(id, d); event(id, `Acceptance passed · ${met} met`);
-    const handover_id = freezeCandidate(id, d, head);
     save(id, settled(withCandidate({ ...dataOf(id), phase: "uat-ready", handover_id }, { outcome: "handed-over", handover_id })));
     event(id, readyEvent);
     return true;
+  }
+
+  /** A run paused before this rule (or whose steps were since fixed) goes to the owner's test as it is. */
+  async function handOver(id, expectedHead) {
+    return locked("hand-over", id, async () => {
+      const d = dataOf(id), row = s().getRun(id);
+      if (row.lifecycle === "CLOSED" || d.phase !== "acceptance-paused" || tasks.has(id)) throw new Error("Start testing needs a paused run");
+      if (!expectedHead || d.head !== expectedHead) throw new Error("Candidate changed. Reload the run.");
+      if (await git(d.workspace, "rev-parse", "HEAD") !== d.head || await git(d.workspace, "status", "--porcelain", "--untracked-files=all")) throw new Error("candidate-changed");
+      event(id, "Owner started testing");
+      if (!handOverCandidate(id, d.head, "Ready for owner UAT")) throw new Error("Test steps incomplete: " + dataOf(id).acceptance.handover_error);
+      return detail(id);
+    });
   }
 
   /** A failed or cancelled revision restores the candidate it started from and pauses again.
@@ -1426,7 +1450,7 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
   }
   return { readiness, startPlan, start, list, detail, comparison, refresh, review, preview, stopPreview, merge: id => merge(id),
     mergeByHand: id => merge(id, { byHand: true }), ship, undo, cancel, answer, message,
-    commit, push, pushSettings, configurePush, inspectPushDestination, requestChanges, stop: stopRun, recheckAcceptance,
+    commit, push, pushSettings, configurePush, inspectPushDestination, requestChanges, handOver, stop: stopRun, recheckAcceptance,
     storage: options => storage.view(options), discard, cleanup,
     earlierActivity(id, before) {
       dataOf(id);

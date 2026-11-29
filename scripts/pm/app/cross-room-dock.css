@@ -1,0 +1,94 @@
+.cross-room-dock {
+  --dock-light: var(--accent);
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.courier-model {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 184 / 102;
+  pointer-events: none;
+}
+.cross-room-dock[data-room="owner"] { --dock-light: var(--warning-ink); }
+.courier-model canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.courier-marquee {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: -2px;
+  padding: 4px 6px 4px 5px;
+  border: 1px solid color-mix(in srgb, var(--dock-light) 63%, var(--line));
+  border-bottom: 2px solid var(--dock-light);
+  border-radius: 2px 6px 2px 6px;
+  background: linear-gradient(112deg, color-mix(in srgb, var(--dock-light) 18%, var(--surface)), var(--theme-bg) 65%);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--dock-light) 16%, transparent);
+  text-align: start;
+  white-space: nowrap;
+}
+.courier-marquee::before {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  height: 6px;
+  border-left: 2px solid var(--dock-light);
+  content: "";
+}
+.courier-index {
+  display: grid;
+  justify-items: center;
+  padding-right: 5px;
+  border-right: 1px solid color-mix(in srgb, var(--dock-light) 40%, transparent);
+  color: var(--dock-light);
+}
+.courier-index small { font: 650 8px/1 var(--font-mono, monospace); text-transform: uppercase; }
+.courier-deck-number {
+  font: 700 21px/1 var(--font-mono, monospace);
+  letter-spacing: -.08em;
+}
+.courier-destination { display: grid; gap: 2px; }
+.courier-destination small {
+  color: var(--dock-light);
+  font: 650 9px/1 var(--font-mono, monospace);
+  text-transform: uppercase;
+}
+.courier-destination strong { color: var(--ink); font: 650 13px/1 var(--font-ui, sans-serif); }
+.courier-marquee svg { flex: none; color: var(--dock-light); }
+.cross-room-dock:hover .courier-marquee,
+.cross-room-dock:focus-visible .courier-marquee { border-color: var(--ink); }
+.cross-room-dock:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 720px) {
+  .courier-marquee { gap: 4px; }
+  .courier-deck-number { font-size: 18px; }
+  .courier-marquee svg { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .board-game[data-low-motion="false"] .cross-room-dock[data-replay="false"] .courier-aircraft {
+    animation: courier-landing 840ms cubic-bezier(.2,.75,.25,1) both;
+  }
+}
+@keyframes courier-landing {
+  0% { transform: translate(-20%, -66%) rotate(-8deg); opacity: 0; }
+  26% { opacity: 1; }
+  68% { transform: translate(0, -8%) rotate(1deg); }
+  88% { transform: translate(0, 1.5%); }
+  100% { transform: none; }
+}

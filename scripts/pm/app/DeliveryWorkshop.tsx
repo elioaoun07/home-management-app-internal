@@ -20,9 +20,13 @@ import { StageReadouts } from "./stage/StageReadouts";
 import { zoneEvidence } from "./stage/zoneModel";
 import { BoardFloorMarks } from "./stage/BoardFloorMarks";
 import { RoomStepReadout } from "./RoomStepReadout";
+import { CrossRoomDock } from "./CrossRoomDock";
+import type { DeliveryStep } from "./deliveryStep";
 
 export type WorkshopStation = "source" | "forge" | "lab" | "review" | "launch";
 interface WorkshopProps extends FoundryHudProps {
+  step: DeliveryStep | null;
+  onVisitStep: () => void;
   stageRef: RefObject<HTMLElement | null>;
   positions: readonly BoardPlacement[];
   staging: StagingUi;
@@ -35,6 +39,8 @@ interface WorkshopProps extends FoundryHudProps {
 }
 export function DeliveryWorkshop({
   stageRef,
+  step,
+  onVisitStep,
   positions,
   staging,
   railOpen,
@@ -50,8 +56,7 @@ export function DeliveryWorkshop({
     () => hud.zones ?? zoneEvidence(snapshot, null, attention, cursorMissing),
     [hud.zones, snapshot, attention, cursorMissing],
   );
-  const currentId = cursorMissing ? null : zones.currentZone;
-  const current = currentId ? ZONE_BY_ID[currentId] : null;
+  const currentId = step?.room === "ai" ? step.id : null;
   const [focusedPad, setFocusedPad] = useState<ZoneId | null>(null);
   useLayoutEffect(() => {
     const root = stageRef.current;
@@ -96,8 +101,7 @@ export function DeliveryWorkshop({
       <div className="board-region">
         {seat}
         {!seated && <>
-        {current && <RoomStepReadout number={current.number} total={zones.total}
-          label={current.label[0] + current.label.slice(1).toLowerCase()} replay={replay} />}
+        {step?.room === "ai" && <RoomStepReadout step={step} replay={replay} />}
         <div className="board-world">
           <div className="board-camera">
             <canvas data-layer="static" aria-hidden="true" />
@@ -182,6 +186,11 @@ export function DeliveryWorkshop({
             />
             <div className="workshop-presence" aria-hidden="true" />
           </div>
+          {step?.room === "owner" && (
+            <div className="courier-berth">
+              <CrossRoomDock step={step} replay={replay} onTravel={onVisitStep} />
+            </div>
+          )}
         </div>
         <StageReadouts
           snapshot={snapshot}

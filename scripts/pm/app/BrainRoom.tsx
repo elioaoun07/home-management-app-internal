@@ -11,6 +11,7 @@ import type { ZoneId } from "./stage/config";
 import { ownerStationForZone, stations, zoneNames, type Finish, type View } from "./brain/layout";
 import { OWNER_STATIONS, type OwnerStation } from "./ownerStations";
 import type { DeliveryRoom } from "./OwnerWorkspace";
+import type { DeliveryStep } from "./deliveryStep";
 import type { Presence, RoomLighting, Signal, Target, WorldApi, WorldControls, WorldState } from "./brain/protocol";
 import { deliveryTopic, isModuleTopic, topics } from "./brain/topics";
 import { answerQuestion, questionLabels, questionsForPhase, signalFor, suggestions, type Answer, type Context, type Evidence, type Question } from "./brain/questions";
@@ -29,7 +30,7 @@ const safePref = (key: string, value?: string) => {
 
 export function BrainRoom({
   view, onView, onBoard, scene, timeline, health, lighting, replay, playing, question, reading, inspected,
-  onZone, onEvidence, onQuestion, floor, owner, onFloor, onStation, currentZone, inspectedStation, quiet, onQuietChange,
+  onZone, onEvidence, onQuestion, floor, owner, step, onFloor, onStation, currentZone, inspectedStation, quiet, onQuietChange,
 }: {
   view: View; onView: (view: View) => void; onBoard: () => void;
   scene: LocalScene; timeline: LocalTimeline; health: LocalLiveness;
@@ -39,6 +40,7 @@ export function BrainRoom({
   onEvidence: (row: LocalActivityEvent, source: HTMLElement) => void;
   onQuestion: () => void;
   floor: DeliveryRoom; owner: NonNullable<WorldState["owner"]>;
+  step: DeliveryStep | null;
   onFloor: (floor: DeliveryRoom) => void;
   onStation: (id: OwnerStation, source: HTMLElement) => void;
   currentZone: ZoneId | null; inspectedStation: OwnerStation | null;
@@ -46,6 +48,7 @@ export function BrainRoom({
 }) {
   const viewport = useRef<HTMLDivElement>(null), api = useRef<WorldApi | null>(null);
   const controlsHelp = useId();
+  const liftDestination = useId();
   const dialog = useRef<HTMLDialogElement>(null), opener = useRef<HTMLElement | null>(null);
   const [load, setLoad] = useState<"loading" | "ready" | "failed">("loading");
   const roomSettled = useRoomSettled();
@@ -75,10 +78,10 @@ export function BrainRoom({
   const paused = opened || reading || load !== "ready";
   const hasPrevious = !!previous, hasNext = !!next;
   const worldState = useMemo<WorldState>(() => ({
-    view, floor, owner, currentZone, nativeMotion, finish, topic, paused, quiet, replay, playing, cursor, lighting,
+    view, floor, owner, step, currentZone, nativeMotion, finish, topic, paused, quiet, replay, playing, cursor, lighting,
     signal: openQuestionId ? { id: "owner-question:" + openQuestionId, zone: "handover", kind: "question" } : visibleSignal,
     core: [hasPrevious, cursor !== null, hasNext],
-  }), [view, floor, owner, currentZone, nativeMotion, finish, topic, paused, quiet, replay, playing, cursor, lighting, openQuestionId, visibleSignal, hasPrevious, hasNext]);
+  }), [view, floor, owner, step, currentZone, nativeMotion, finish, topic, paused, quiet, replay, playing, cursor, lighting, openQuestionId, visibleSignal, hasPrevious, hasNext]);
   const current = useRef({ state: worldState, controls: {} as WorldControls });
   current.current.state = worldState;
 
@@ -203,6 +206,7 @@ export function BrainRoom({
   const chosenTarget = presence.target;
   const displayedFloor = presence.floor ?? floor;
   const elevatorLabel = "Elevator to " + (displayedFloor === "ai" ? "Owner room" : "AI room");
+  const remoteStep = step && step.room !== displayedFloor && displayedFloor === floor ? step : null;
   const targetLabel = chosenTarget === "lift" ? "Ride elevator" : ownerBay(chosenTarget)?.label ??
     (isStation(chosenTarget) ? zoneNames[chosenTarget] : chosenTarget === "seat" ? "Take seat" :
     chosenTarget === "core" ? "Inside ERA" : chosenTarget === "exit" ? "Back to room" :
@@ -258,10 +262,15 @@ export function BrainRoom({
       </div>
       <div className="era-brain-actions" role="group" aria-label="Room actions">
         <button type="button" className="era-brain-elevator" aria-label={elevatorLabel} title={elevatorLabel}
+          aria-describedby={remoteStep ? liftDestination : undefined}
           disabled={load !== "ready" || displayedFloor !== floor} onClick={() => {
             inspect("lift");
             if (view === "walk") viewport.current?.focus({ preventScroll: true });
-          }}><ArrowDownUp size={16} />{elevatorLabel}</button>
+          }}><ArrowDownUp size={16} />{remoteStep
+            ? <>{remoteStep.room === "ai" ? "AI room" : "Owner room"} <span id={liftDestination} className="lift-destination">
+                {String(remoteStep.number).padStart(2, "0")} {remoteStep.label}
+              </span></>
+            : elevatorLabel}</button>
         {canInspect && chosenTarget !== "lift" && <button type="button" onClick={() => inspect(chosenTarget)}><ScanLine size={16} /> {targetLabel}</button>}
         {view === "walk" && load === "ready" && <>
           {presence.area === "room" ? <label className="era-brain-travel">

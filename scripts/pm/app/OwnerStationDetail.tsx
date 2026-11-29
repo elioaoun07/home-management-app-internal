@@ -127,7 +127,8 @@ export function OwnerStationDetail({
         </span>
       </header>
       {station === "test" && <LocalAcceptance run={run} busy={busy} act={act} readOnly={readOnly} />}
-      {station === "test" && !["accepting", "acceptance-paused", "stopped"].includes(run.phase) && <TestEvidence run={run} />}
+      {/* Without an AI check record the station still says where the test stands. */}
+      {station === "test" && !run.acceptance && !["accepting", "acceptance-paused", "stopped"].includes(run.phase) && <TestEvidence run={run} />}
       {/* An unmerged candidate can be thrown away from where the owner judges it; Clean up owns the preview. */}
       {station === "test" && !readOnly && onSelectStation && run.phase === "uat-ready" && !run.applied && !run.merge_pending && !run.cleaned_at && (
         <div className="gate-actions">

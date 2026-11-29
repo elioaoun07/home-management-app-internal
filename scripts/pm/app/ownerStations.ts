@@ -60,9 +60,11 @@ export function ownerStationSignals(run: WorkflowRun): Record<OwnerStation, Owne
 /** The board only marks a station when there is an owner step to take or resolve. */
 export function activeOwnerStation(run: WorkflowRun): OwnerStation | null {
   if (run.cleaned_at || run.phase === "cleaned" || run.phase === "discarded") return null;
+  // A revision or refresh can retain evidence from the previous owner handoff.
+  if (["preparing", "building", "checking", "accepting", "refreshing"].includes(run.phase)) return null;
   if (
     run.merge_pending ||
-    run.phase.startsWith("refresh") ||
+    ["merging", "refresh-conflict", "refresh-failed"].includes(run.phase) ||
     run.mergePlan?.conflicts.length ||
     run.mergePlan?.error ||
     (run.mergePlan && run.mergePlan.branch !== run.mergePlan.expected)
@@ -76,7 +78,9 @@ export function activeOwnerStation(run: WorkflowRun): OwnerStation | null {
   return (
     OWNER_STATIONS.find(({ id }) =>
       ["current", "stopped"].includes(ownerStationState(run, id)),
-    )?.id ?? null
+    )?.id ??
+    // An observed handoff starts Test even when replay has no frozen handover detail.
+    (run.phase === "uat-ready" ? "test" : null)
   );
 }
 

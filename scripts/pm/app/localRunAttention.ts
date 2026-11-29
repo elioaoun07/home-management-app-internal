@@ -150,17 +150,15 @@ export function localRunAttention(
       action: { label: "Review", run: "review" },
     });
   }
-  // DLV-175: a paused Acceptance Check waits for the owner's decision at Test.
+  // A run paused before Handover (incomplete test steps, or the pre-2026-11-29 rule) waits at Test.
   if (run.phase === "acceptance-paused" && run.acceptance) {
-    const { missed, unclear } = run.acceptance.counts;
     add("test", "acceptance", {
       level: "act",
       zone: "verify",
-      title: "Acceptance",
-      detail: `${missed} missed · ${unclear} unclear`,
+      title: run.acceptance.handover_error ? "Test steps incomplete" : "Ready to test",
       state: "open",
       since: time(run.acceptance.finished_at),
-      action: { label: "Decide", run: "test" },
+      action: { label: run.canHandOver ? "Start testing" : "Open", run: "test" },
     });
   }
   const testReached = run.phase === "uat-ready" || (!!ready && !!run.handover);

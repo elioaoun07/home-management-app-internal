@@ -1,6 +1,7 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { liftAngle, liftPoint, type Floor } from "./layout";
+import type { DeliveryStep } from "../deliveryStep";
 
 const metal = (color: string, metalness: number, roughness: number) =>
   new T.MeshStandardMaterial({ color, metalness, roughness });
@@ -19,6 +20,35 @@ export function liftFrame(elapsed: number) {
     arrived: t >= 0.53,
     done: t === 1,
   };
+}
+
+/** A single additive draw projects the call lamps onto their jambs and landing. */
+function thresholdGlow() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 96;
+  const ctx = canvas.getContext("2d")!;
+  const feather = ctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+  for (const [stop, opacity] of [[0, .94], [.15, .68], [.4, .32], [.72, .08], [1, 0]])
+    feather.addColorStop(stop, `rgba(255,255,255,${opacity})`);
+  ctx.fillStyle = feather;
+  ctx.fillRect(0, 0, 96, 96);
+  const material = new T.MeshBasicMaterial({
+    map: new T.CanvasTexture(canvas), transparent: true, toneMapped: false,
+    depthWrite: false, blending: T.AdditiveBlending, opacity: .85,
+  });
+  const patches: T.PlaneGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const x = side * 1.078;
+    for (const y of [.29, 2.36]) {
+      patches.push(new T.PlaneGeometry(.37, .79).translate(x, y, 1.271));
+      patches.push(new T.PlaneGeometry(.65, .20).translate(side * .98, y < 1 ? .16 : 2.49, 1.271));
+    }
+    patches.push(new T.PlaneGeometry(1.22, 2.42).rotateX(-Math.PI / 2).translate(x, .022, 1.40));
+  }
+  patches.push(new T.PlaneGeometry(2.55, 1.46).rotateX(-Math.PI / 2).translate(0, .129, 1.14));
+  const mesh = new T.Mesh(mergeGeometries(patches), material);
+  for (const patch of patches) patch.dispose();
+  return mesh;
 }
 
 /** Build fixed parts per finish, keeping the moving doors independent. */
@@ -101,6 +131,22 @@ export function makeElevator() {
   cabin.plate(signal, -1.135, 1.38, 1.322, 0.098, 0.018, 0.025);
   cabin.finish();
 
+  // One switchable bank of light guides frames the physical doorway and call button.
+  const beacon = new T.Group(), guides = fabrication(beacon), callLight = light("#9cdeec");
+  group.add(beacon);
+  for (const side of [-1, 1]) {
+    guides.plate(callLight, side * 1.078, 2.34, 1.254, .045, .32, .025);
+    guides.plate(callLight, side * .98, 2.49, 1.254, .24, .043, .025);
+    guides.plate(callLight, side * 1.078, .31, 1.254, .045, .29, .025);
+    guides.plate(callLight, side * .96, .16, 1.254, .28, .045, .025);
+  }
+  guides.plate(callLight, -1.135, 1.53, 1.323, .17, .05, .024);
+  guides.plate(callLight, 0, .122, 1.135, 1.73, .009, .036);
+  guides.finish();
+  const spill = thresholdGlow();
+  beacon.add(spill);
+  beacon.visible = false;
+
   const display = document.createElement("canvas");
   display.width = 512;
   display.height = 88;
@@ -123,24 +169,32 @@ export function makeElevator() {
     mesh.rotation.y = rotation;
     group.add(mesh);
   }
-  sign(0, 2.67, 1.251, 1.87, 0);
+  sign(0, 2.67, 1.251, 2.12, 0);
   sign(0, 2.34, 0.924, 1.48, Math.PI);
   sign(0.948, 1.48, 0.12, 0.82, -Math.PI / 2);
-  let displayed: Floor | null = null;
-  function level(floor: Floor) {
-    if (displayed === floor) return;
+  let displayed: Floor | null = null, displayedStep: DeliveryStep["id"] | null = null;
+  function level(floor: Floor, destination: DeliveryStep | null) {
+    const id = destination?.id ?? null;
+    if (displayed === floor && id === displayedStep) return;
     displayed = floor;
-    const accent = floor === "ai" ? "#9cdeec" : "#ebc887";
-    signal.color.set(accent);
+    displayedStep = id;
+    beacon.visible = !!destination;
+    const accent = (destination?.room ?? floor) === "ai" ? "#9cdeec" : "#ebc887";
+    spill.material.color.set(destination?.room === "owner" ? "#ffad52" : "#49cfff");
+    callLight.color.set(accent).lerp(ivory.color, .65);
+    signal.color.set(floor === "ai" ? "#9cdeec" : "#ebc887");
     ctx.fillStyle = "#14232a";
     ctx.fillRect(0, 0, display.width, display.height);
     ctx.fillStyle = accent;
     ctx.fillRect(2, 4, 7, 80);
-    ctx.font = "600 27px system-ui";
-    ctx.fillText("ELEVATOR", 25, 32);
+    ctx.font = "600 24px system-ui";
+    ctx.fillText(destination ? (floor === "ai" ? "ELEVATOR ↑" : "ELEVATOR ↓") : "ELEVATOR", 25, 29);
     ctx.fillStyle = "#edf0e6";
-    ctx.font = "600 39px system-ui";
-    ctx.fillText(floor === "ai" ? "↑  Owner room" : "↓  AI room", 24, 73);
+    ctx.font = "bold 43px system-ui";
+    const caption = destination
+      ? destination.room.toUpperCase() + " " + String(destination.number).padStart(2, "0") + " / " + destination.label.toUpperCase()
+      : floor === "ai" ? "↑  Owner room" : "↓  AI room";
+    ctx.fillText(caption, 24, 74, 468);
     texture.needsUpdate = true;
   }
   const doors = [-1, 1].map((side) => {
@@ -184,6 +238,5 @@ export function makeElevator() {
     );
   }
   travel(0, 0, true);
-  level("ai");
-  return { group, cutaway, level, travel };
+  return { group, cutaway, level, travel, beacon };
 }

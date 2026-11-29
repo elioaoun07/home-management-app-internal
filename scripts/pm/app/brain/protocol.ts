@@ -1,4 +1,5 @@
 import type { ZoneId } from "../stage/config";
+import type { DeliveryStep } from "../deliveryStep";
 import type { Area, Finish, Floor, View } from "./layout";
 import type { OwnerStation, OwnerStationState } from "../ownerStations";
 import type { Topic } from "./topics";
@@ -32,6 +33,7 @@ export interface RoomLighting {
 }
 export interface WorldState {
   floor?: Floor;
+  step: DeliveryStep | null;
   currentZone: ZoneId | null;
   owner?: {
     current: OwnerStation | null;

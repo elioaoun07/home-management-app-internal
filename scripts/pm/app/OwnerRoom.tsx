@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   CirclePause,
@@ -16,7 +16,6 @@ import {
   type OwnerStation,
 } from "./ownerStations";
 import type { BerthLabel, OwnerWorld } from "./ownerWorld";
-import { RoomStepReadout } from "./RoomStepReadout";
 import "./owner-room.css";
 
 const glyphs = {
@@ -45,7 +44,7 @@ export function OwnerRoom({
   onSelect,
   patch,
   blocked = false,
-  replay = false,
+  children,
 }: {
   run: LocalRunView;
   selected: OwnerStation;
@@ -53,7 +52,7 @@ export function OwnerRoom({
   onSelect: (id: OwnerStation) => void;
   patch?: string | null;
   blocked?: boolean;
-  replay?: boolean;
+  children?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null),
     world = useRef<OwnerWorld | null>(null);
@@ -61,7 +60,6 @@ export function OwnerRoom({
   const instructions = useId();
   const signals = ownerStationSignals(run);
   const state = { selected, current, signals, patch };
-  const currentIndex = OWNER_STATIONS.findIndex(({ id }) => id === current);
   const latest = useRef({ state, onSelect, blocked });
   latest.current = { state, onSelect, blocked };
 
@@ -121,10 +119,7 @@ export function OwnerRoom({
           <polygon key={activeBerth.id} points={activeBerth.rim} pathLength="100" vectorEffect="non-scaling-stroke" />
         </svg>
       )}
-      {!blocked && currentIndex >= 0 && (
-        <RoomStepReadout number={currentIndex + 1} total={OWNER_STATIONS.length}
-          label={OWNER_STATIONS[currentIndex].label} replay={replay} />
-      )}
+      {!blocked && children}
       <nav
         className="owner-room-stations"
         data-layout={boardLabels ? "berths" : "schematic"}

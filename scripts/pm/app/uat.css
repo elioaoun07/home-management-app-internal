@@ -16,9 +16,20 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.uat-page .back {
+.uat-page > .back {
   min-height: 44px;
-  font-size: 14px;
+  margin-bottom: 0;
+  padding: 0 18px 0 14px;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 25px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.uat-page > .back:hover {
+  background: var(--surface-soft);
 }
 .uat-head {
   display: flex;
@@ -275,9 +286,14 @@
   gap: 12px;
   margin-bottom: 10px;
 }
-.uat-card-head .text-button {
-  min-height: 44px;
-  padding: 0 6px;
+.uat-card-head .secondary {
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+}
+.uat-card-head .secondary[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-wash);
 }
 .uat-count {
   font-size: 13px;
@@ -474,9 +490,9 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.uat-feedback .secondary,
-.uat-feedback .text-button {
-  min-height: 44px;
+.uat-feedback .secondary {
+  min-height: 40px;
+  padding: 0 16px;
 }
 
 .uat-sheet {
@@ -507,16 +523,6 @@
 .uat-context-line {
   margin: 0;
   font-size: 14px;
-}
-.uat-check {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-}
-.uat-check input {
-  width: 22px;
-  height: 22px;
 }
 .uat-sheet-actions {
   display: flex;
@@ -595,7 +601,7 @@
 .uat-revise {
   display: grid;
   gap: 8px;
-  margin: 0 0 14px;
+  margin: 16px 0 14px;
 }
 .uat-revise textarea {
   width: 100%;
@@ -616,9 +622,15 @@
   gap: 10px;
 }
 .uat-revise-row button {
-  display: inline-flex;
-  align-items: center;
+  flex: 1;
+  min-height: 48px;
   gap: 6px;
+}
+/* Local runs: one action at a time, and one muted line saying what is left. */
+.uat-next {
+  margin: 0 0 14px;
+  color: var(--ink-muted);
+  font-size: 13px;
 }
 .uat-failed-row {
   display: grid;

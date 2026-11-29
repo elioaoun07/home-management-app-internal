@@ -380,6 +380,9 @@ export function freezeHandover({ root, subject: rawSubject, binding = null, envi
 // ---------------------------------------------------------------------------
 
 const unresolved = (thread) => thread.state === "submitted" && (thread.classification === "bug" || thread.classification === "change");
+/** A bug or change report still open on this revision. A newer revision is a fresh test,
+ * like its results: reports on an older one are history, not blockers. */
+export const openReport = (thread, revision) => unresolved(thread) && (thread.handover_revision ?? revision) === revision;
 
 /** Reduce feedback revisions to threads (latest revision wins; history kept). */
 export function feedbackThreads(rows) {
@@ -433,6 +436,9 @@ export function projectHandover({ handover, revisions = [handover], receipts, fe
   else if (attested?.available === true) availability = { state: "available", evidence: `owner confirmed ${attested.build || "build"}` };
   else if (attested?.available === false) availability = { state: "awaiting", evidence: attested.note || "owner reported it is not available" };
   else if (handover.environment.target === "local" && run?.applied) availability = { state: "available", evidence: "applied to this checkout" };
+  // A Local candidate runs from its own worktree (Run app); the lane rechecks the head before it merges.
+  else if (handover.source?.kind === "local-supervisor" && handover.binding?.kind === "source" && handover.environment.target === "local"
+    && handover.environment.build === handover.binding.source_revision) availability = { state: "available", evidence: "Local candidate" };
   else if (handover.subject.type === "run" && run && !run.applied) availability = { state: "awaiting", evidence: "not applied" };
 
   const threads = feedbackThreads(feedback.filter((row) => row.handover_id === handover.handover_id)).map((thread) => ({
@@ -452,7 +458,7 @@ export function projectHandover({ handover, revisions = [handover], receipts, fe
     undoable_until: new Date(Date.parse(thread.received_at) + FEEDBACK_UNDO_MS).toISOString(),
     import: importStatus[thread.thread_id] || (unresolved(thread) ? { status: "saved" } : null),
   }));
-  const open = threads.filter(unresolved);
+  const open = threads.filter((thread) => openReport(thread, handover.revision));
 
   const signoffs = forRevision.filter((row) => row.kind === "signoff" || row.kind === "retract");
   const lastSign = signoffs.length ? signoffs[signoffs.length - 1] : null;
@@ -578,7 +584,7 @@ export function uatFindings(view) {
       text: `${oneLine(scenario.title, 200)}, step ${index + 1}: ${oneLine(step.action, 500)} → expected: ${oneLine(step.expected, 500)}`,
       evidence: [note ? "Owner saw: " + note : "No note recorded"] };
   });
-  const reports = view.feedback.filter(unresolved).map((thread) => ({
+  const reports = view.feedback.filter((thread) => openReport(thread, view.revision)).map((thread) => ({
     id: "feedback:" + thread.thread_id, source: thread.classification === "bug" ? "Owner bug report" : "Owner change request", state: "open",
     scenario_id: thread.scenario_id ?? null, title: null, step: thread.step ?? null, action: "", expected: oneLine(thread.expected, 500),
     note: oneLine(thread.observation, 500), at: thread.received_at ?? null, text: oneLine(thread.observation, 500),

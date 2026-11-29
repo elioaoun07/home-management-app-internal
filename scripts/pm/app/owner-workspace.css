@@ -459,3 +459,20 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+@media (max-width: 540px) {
+  .board-game .delivery-workshop.board-workshop:has(.delivery-room-switch) {
+    --delivery-header-height: 138px;
+  }
+  .board-game .board-topbar:has(.delivery-room-switch) {
+    grid-template-rows: 40px 44px 44px;
+  }
+  .board-game .board-topbar > .delivery-room-switch {
+    grid-column: 1 / -1;
+  }
+  .board-game .board-topbar:has(.delivery-room-switch) .board-top-controls {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}

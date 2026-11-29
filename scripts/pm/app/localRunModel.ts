@@ -14,7 +14,7 @@ const labels: Record<string, string> = {
   building: "Building",
   checking: "Checking",
   accepting: "Checking acceptance",
-  "acceptance-paused": "Misses acceptance",
+  "acceptance-paused": "Paused before test",
   stopped: "Stopped",
   "uat-ready": "Ready to test",
   merging: "Merging",

@@ -14,6 +14,8 @@ import type { LocalAct, LocalRunView } from "./LocalDelivery";
 import { OwnerRoom } from "./OwnerRoom";
 import { OwnerStationDetail } from "./OwnerStationDetail";
 import { RoomStepReadout } from "./RoomStepReadout";
+import { CrossRoomDock } from "./CrossRoomDock";
+import type { DeliveryStep } from "./deliveryStep";
 import {
   activeOwnerStation,
   currentOwnerStation,
@@ -84,7 +86,8 @@ export function OwnerWorkspace({
   patch,
   calm = false,
   readOnly = false,
-  cursorMissing = false,
+  step,
+  onVisitStep,
   initialStation,
   onStationChange,
 }: {
@@ -94,11 +97,12 @@ export function OwnerWorkspace({
   patch: string | null;
   calm?: boolean;
   readOnly?: boolean;
-  cursorMissing?: boolean;
+  step?: DeliveryStep | null;
+  onVisitStep?: () => void;
   initialStation?: OwnerStation;
   onStationChange?: (station?: OwnerStation) => void;
 }) {
-  const current = cursorMissing ? null : activeOwnerStation(run);
+  const current = calm ? activeOwnerStation(run) : step?.room === "owner" ? step.id : null;
   const [inspected, inspect] = useState<OwnerStation | undefined>(
     initialStation,
   );
@@ -119,7 +123,7 @@ export function OwnerWorkspace({
   const position = OWNER_STATIONS.findIndex(
     (station) => station.id === selected,
   );
-  const currentIndex = OWNER_STATIONS.findIndex(station => station.id === current);
+  const readout = step && <RoomStepReadout step={step} replay={readOnly} />;
   const openStation = (station: OwnerStation) => {
     inspect(station === followed ? undefined : station);
     onStationChange?.(station === followed ? undefined : station);
@@ -139,7 +143,6 @@ export function OwnerWorkspace({
         run={run}
         selected={selected}
         current={current}
-        replay={readOnly}
         onSelect={openStation}
         blocked={expanded && readerOpen}
         patch={
@@ -148,7 +151,13 @@ export function OwnerWorkspace({
             ? null
             : displayedPatch
         }
-      />
+      >
+        {step?.room === "ai" && onVisitStep ? (
+          <div className="courier-berth">
+            <CrossRoomDock step={step} replay={readOnly} onTravel={onVisitStep} />
+          </div>
+        ) : readout}
+      </OwnerRoom>
       {!readerOpen && (
         <button
           className="owner-open-reader"
@@ -205,9 +214,8 @@ export function OwnerWorkspace({
           }}
         >
           <header className="owner-inspector-toolbar">
-            {expanded && currentIndex >= 0 ? (
-              <RoomStepReadout number={currentIndex + 1} total={OWNER_STATIONS.length}
-                label={OWNER_STATIONS[currentIndex].label} replay={readOnly} />
+            {expanded && readout ? (
+              readout
             ) : (
               <span>Workstation {String(position + 1).padStart(2, "0")} / 06</span>
             )}

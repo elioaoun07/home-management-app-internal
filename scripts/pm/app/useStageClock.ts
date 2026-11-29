@@ -24,6 +24,7 @@ export interface StagingUi {
   gap: string | null;
 }
 interface Input extends PlaybackInput {
+  currentZone: ZoneId | null;
   cursorMissing?: boolean;
   attention: readonly AttentionItem[];
   streak: number | null;
@@ -280,7 +281,7 @@ export function useStageClock(
         state: c.state,
         zones: zones.zones,
         attention: c.attention,
-        currentZone: zones.currentZone,
+        currentZone: c.currentZone,
         activeZone: zones.activeZone,
         buildZone: zones.buildZone,
         buildGate: c.snapshot.seals.filter((seal) => seal.state !== "pending")

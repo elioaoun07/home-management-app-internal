@@ -111,6 +111,10 @@ export function createOwnerWorld(
     map.top = halfHeight;
     map.bottom = -halfHeight;
     map.updateProjectionMatrix();
+    // A berth behind Review fits both the wide map and its steeper phone view.
+    label.set(1, 0, -6.5).project(map);
+    host.parentElement?.style.setProperty("--courier-x", `${(label.x + 1) * 50}%`);
+    host.parentElement?.style.setProperty("--courier-y", `${(1 - label.y) * 50}%`);
     if (renderer instanceof T.WebGLRenderer) {
       renderer.setPixelRatio(
         Math.min(

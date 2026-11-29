@@ -1,4 +1,5 @@
 import { BOARD } from "./config";
+import { project } from "./iso";
 import type { BoardCameraPort, BoardCameraPose } from "./boardCamera";
 
 /** Only input/shot invalidations read a matrix; a frame never samples the DOM. */
@@ -66,5 +67,19 @@ export function cameraDomPort(
   };
 }
 export function createCameraDom(wrapper: HTMLElement) {
-  return cameraDomPort(wrapper, () => getComputedStyle(wrapper).transform);
+  const port = cameraDomPort(wrapper, () => getComputedStyle(wrapper).transform);
+  const world = wrapper.parentElement;
+  // The courier lands beyond the rear edge, between Think and Build. Project
+  // with each camera cut so its screen-sized sign can stay inside the viewport.
+  const landing = project(464, -204);
+  return {
+    ...port,
+    paint(pose: BoardCameraPose, duration: number) {
+      port.paint(pose, duration);
+      if (!world) return;
+      world.style.setProperty("--courier-x", `${pose.x + (landing.x - BOARD.bounds.x) * pose.scale}px`);
+      world.style.setProperty("--courier-y", `${pose.y + (landing.y - BOARD.bounds.y) * pose.scale}px`);
+      world.style.setProperty("--courier-cut", `${duration}ms ${BOARD.camera.ease}`);
+    },
+  };
 }

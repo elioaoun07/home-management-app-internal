@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-11-11
+updated: 2026-11-29
 type: checklist
 status: active
 owner: Elio
@@ -65,6 +65,7 @@ Reports filed from the ERA chat arrive under **ERA reports** in Now automaticall
 **Message conversion**
 
 - [ ] **HUB-59** Use the source message date for transaction conversion — [criteria](<Hub & ERA — Master Book.md#hub-59>) _(friction - M)_
+- [ ] **HUB-124** Repeating and negated sentences: Typed "add a chore: mop the hallway tomorrow at 6pm" → ERA showed only a "Ch… — [criteria](<Hub & ERA — Master Book.md#hub-124>) _(friction - M)_
 
 ## Later
 

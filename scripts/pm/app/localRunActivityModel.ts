@@ -514,7 +514,7 @@ export function localRunActivity(run: ActivityRun) {
   } else {
     const labels: Record<string, string> = {
       "uat-ready": "Ready to test",
-      "acceptance-paused": "Misses acceptance",
+      "acceptance-paused": "Paused before test",
       stopped: "Stopped",
       merging: "Merging",
       "push-pending": "Push pending",

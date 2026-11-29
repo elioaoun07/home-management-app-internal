@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, ChevronLeft, ChevronRight, CircleAlert, CircleDashed, ExternalLink, ListChecks, MessageSquarePlus, Save, Undo2, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, CircleDashed, ExternalLink, ListChecks, MessageSquarePlus, Save, Undo2, X } from "lucide-react";
 import { v2Post } from "./api";
 import { Back, Empty, ErrorNotice } from "./components";
 import { PairV2, useV2Session } from "./BrowserSession";
@@ -186,7 +186,7 @@ function StatusLine({ sender }: { sender: Sender }) {
           <button className="secondary" onClick={() => void sender.send(intent, null)}>
             Retry
           </button>
-          <button className="text-button" onClick={() => sender.discard(intent)}>
+          <button className="secondary" onClick={() => sender.discard(intent)}>
             Discard
           </button>
         </span>
@@ -304,18 +304,47 @@ export function Wizard({ handover, refreshError, offline, readOnly = false, onRe
     const reply = await sender.send("ready", { action: "ready", handover_id: handover.handover_id });
     if (reply?.ok) clearLocalDraft(localStorage, handover);
   };
+  const signOffButton = (
+    <button
+      className="primary"
+      disabled={!handover.signable || busy || offline || hasPending("signoff")}
+      onClick={async () => {
+        const reply = await sender.send("signoff", { action: "signoff", ...base, build: build.trim() || undefined });
+        if (reply?.ok && localRun) {
+          await client.invalidateQueries({ queryKey: pmKeys.localRun(localRun) });
+          onReturn?.();
+        }
+      }}
+    >
+      <Check size={16} aria-hidden />
+      Sign off
+    </button>
+  );
+  const retractButton = (
+    <button className="secondary" disabled={busy || offline || hasPending("retract")} onClick={() => void sender.send("retract", { action: "retract", ...base })}>
+      <Undo2 size={16} aria-hidden />
+      Retract
+    </button>
+  );
+  // A Local revision is a fresh test: reports on an earlier one went into that revision.
+  const feedback = localRun ? handover.feedback.filter((thread) => thread.handover_revision === handover.revision) : handover.feedback;
 
   return (
     <div className="uat-page">
-      {onReturn ? <button className="text-button" onClick={onReturn}>Back to run</button> : <Back fallback={localRun ? `/delivery/run/${encodeURIComponent(localRun)}` : "/delivery"} />}
+      {onReturn ? (
+        <button className="back" onClick={onReturn}>
+          <ArrowLeft size={17} aria-hidden />
+          Back to run
+        </button>
+      ) : <Back fallback={localRun ? `/delivery/run/${encodeURIComponent(localRun)}` : "/delivery"} />}
       <header className="uat-head">
         <div>
           <span className="eyebrow">{[handover.subject.campaign, handover.subject.work_id].filter(Boolean).join(" · ") || "Delivery"}</span>
           <h1>{handover.subject.title || handover.summary || handover.subject.work_id || "Test steps"}</h1>
         </div>
         <div className="uat-chips">
-          <Chip tone={handover.acceptance.shipped ? "ok" : handover.status === "ready" ? undefined : "wait"}>{statusLabel}</Chip>
-          <Chip>r{handover.revision}</Chip>
+          {!localRun && <Chip tone={handover.acceptance.shipped ? "ok" : handover.status === "ready" ? undefined : "wait"}>{statusLabel}</Chip>}
+          {!localRun && <Chip>r{handover.revision}</Chip>}
           {handover.stale && <Chip tone="warn">Stale</Chip>}
           {outdated && <Chip tone="wait">Outdated draft</Chip>}
           {offline && <Chip tone="warn">Offline</Chip>}
@@ -370,7 +399,7 @@ export function Wizard({ handover, refreshError, offline, readOnly = false, onRe
             </p>
           )}
           {handover.limits && <p className="uat-pre uat-muted">{handover.limits}</p>}
-          {!readOnly && handover.status === "ready" && handover.environment.target !== "none" && (
+          {!readOnly && (!localRun || handover.availability.state !== "available") && handover.status === "ready" && handover.environment.target !== "none" && (
             <div className="uat-build">
               <label>
                 <span>Build</span>
@@ -412,7 +441,7 @@ export function Wizard({ handover, refreshError, offline, readOnly = false, onRe
               <span className="uat-count">
                 {all ? `${done.done}/${done.total} passed` : `Step ${position.step + 1} of ${scenario.steps.length}`}
               </span>
-              <button className="text-button" aria-pressed={all} onClick={() => setAll(!all)}>
+              <button className="secondary" aria-pressed={all} onClick={() => setAll(!all)}>
                 <ListChecks size={16} aria-hidden />
                 All steps
               </button>
@@ -521,13 +550,25 @@ export function Wizard({ handover, refreshError, offline, readOnly = false, onRe
             )}
           </section>
 
-          {!readOnly && localRun && !handover.signoff && (
-            <LocalUatRevision
-              runId={localRun}
-              onRequested={() => (onReturn ? onReturn() : (location.hash = `#/delivery/run/${encodeURIComponent(localRun)}`))}
-            />
-          )}
-
+          {!readOnly && localRun ? (
+            // A Local run has one next action: Request changes after a failed result, otherwise Sign off.
+            handover.signoff ? (
+              <>
+                <p className="uat-signed" role="status">
+                  <Chip tone="ok">{statusLabel}</Chip> {stamp(handover.signoff.received_at)}
+                </p>
+                <div className="uat-actions">{retractButton}</div>
+              </>
+            ) : (
+              <LocalUatRevision
+                runId={localRun}
+                onRequested={() => (onReturn ? onReturn() : (location.hash = `#/delivery/run/${encodeURIComponent(localRun)}`))}
+              >
+                <div className="uat-actions">{signOffButton}</div>
+                {handover.blockers.length > 0 && <p className="uat-next">{handover.blockers.map(blockerText).join(" · ")}</p>}
+              </LocalUatRevision>
+            )
+          ) : <>
           {!readOnly && <div className="uat-actions">
             <button className="secondary" onClick={() => void saveDraft()} disabled={busy || offline || !!handover.signoff}>
               <Save size={16} aria-hidden />
@@ -537,27 +578,7 @@ export function Wizard({ handover, refreshError, offline, readOnly = false, onRe
               <MessageSquarePlus size={16} aria-hidden />
               Needs changes
             </button>
-            {handover.signoff ? (
-              <button className="secondary" disabled={busy || offline || hasPending("retract")} onClick={() => void sender.send("retract", { action: "retract", ...base })}>
-                <Undo2 size={16} aria-hidden />
-                Retract
-              </button>
-            ) : (
-              <button
-                className="primary"
-                disabled={!handover.signable || busy || offline || hasPending("signoff")}
-                onClick={async () => {
-                  const reply = await sender.send("signoff", { action: "signoff", ...base, build: build.trim() || undefined });
-                  if (reply?.ok && localRun) {
-                    await client.invalidateQueries({ queryKey: pmKeys.localRun(localRun) });
-                    onReturn?.();
-                  }
-                }}
-              >
-                <Check size={16} aria-hidden />
-                Sign off
-              </button>
-            )}
+            {handover.signoff ? retractButton : signOffButton}
           </div>}
 
           {handover.signoff ? (
@@ -574,16 +595,17 @@ export function Wizard({ handover, refreshError, offline, readOnly = false, onRe
               </ul>
             )
           )}
+          </>}
         </>
       )}
 
       {!readOnly && <StatusLine sender={sender} />}
 
-      {handover.feedback.length > 0 && (
+      {feedback.length > 0 && (
         <section className="uat-feedback" aria-label="Feedback">
           <h2>Feedback</h2>
           <ul>
-            {handover.feedback.map((thread) => {
+            {feedback.map((thread) => {
               const state = feedbackState(thread, now);
               const href = workHref(thread);
               return (
@@ -603,12 +625,12 @@ export function Wizard({ handover, refreshError, offline, readOnly = false, onRe
                       </a>
                     )}
                     {!readOnly && thread.state === "submitted" && (
-                      <button className="text-button" disabled={busy || hasPending(`withdraw:${thread.thread_id}`)} onClick={() => void sender.send(`withdraw:${thread.thread_id}`, { action: "feedback-withdraw", thread_id: thread.thread_id })}>
+                      <button className="secondary" disabled={busy || hasPending(`withdraw:${thread.thread_id}`)} onClick={() => void sender.send(`withdraw:${thread.thread_id}`, { action: "feedback-withdraw", thread_id: thread.thread_id })}>
                         {state.undo ? "Undo" : "Withdraw"}
                       </button>
                     )}
                     {!readOnly && thread.state === "submitted" && thread.classification !== "comment" && (
-                      <button className="text-button" onClick={() => setResolving(resolving === thread.thread_id ? null : thread.thread_id)}>
+                      <button className="secondary" aria-expanded={resolving === thread.thread_id} onClick={() => setResolving(resolving === thread.thread_id ? null : thread.thread_id)}>
                         Resolve
                       </button>
                     )}
@@ -780,10 +802,6 @@ function SingleFeedbackSheet({ open, onOpenChange, handover, position, sender, o
   const defaults = useMemo(() => feedbackDefaults(handover, position), [handover, position]);
   const [kind, setKind] = useState<"bug" | "change" | "comment">(defaults.classification);
   const [text, setText] = useState(() => readText(handover.handover_id));
-  const [actual, setActual] = useState("");
-  const [details, setDetails] = useState("");
-  const [link, setLink] = useState("");
-  const [urgent, setUrgent] = useState(false);
   const pending = sender.pending.find((entry) => entry.intent === "feedback");
   useEffect(() => {
     if (open) setKind(defaults.classification);
@@ -798,21 +816,17 @@ function SingleFeedbackSheet({ open, onOpenChange, handover, position, sender, o
       scenario_id: defaults.scenario_id,
       step: defaults.step,
       classification: kind,
-      urgency: urgent ? "now" : "next",
+      urgency: "next",
       observation: text.trim(),
       expected: defaults.expected,
-      actual: actual.trim(),
-      details: details.trim(),
-      evidence: link.trim() ? [link.trim()] : [],
+      actual: "",
+      details: "",
+      evidence: [],
       build: handover.environment.build ?? undefined,
       device: deviceLabel(navigator.userAgent),
     });
     if (reply?.ok) {
       setText("");
-      setActual("");
-      setDetails("");
-      setLink("");
-      setUrgent(false);
       onOpenChange(false);
     }
   };
@@ -850,27 +864,6 @@ function SingleFeedbackSheet({ open, onOpenChange, handover, position, sender, o
                 <span>What happened</span>
                 <textarea value={text} maxLength={1000} rows={4} onChange={(event) => setText(event.target.value)} />
               </label>
-              <details className="uat-context">
-                <summary>Details</summary>
-                <label className="uat-field">
-                  <span>Actual</span>
-                  <textarea value={actual} maxLength={1000} rows={2} onChange={(event) => setActual(event.target.value)} />
-                </label>
-                <label className="uat-field">
-                  <span>Steps</span>
-                  <textarea value={details} maxLength={4000} rows={3} onChange={(event) => setDetails(event.target.value)} />
-                </label>
-                <label className="uat-field">
-                  <span>Link</span>
-                  <input value={link} maxLength={500} inputMode="url" onChange={(event) => setLink(event.target.value)} />
-                </label>
-                {kind !== "comment" && (
-                  <label className="uat-check">
-                    <input type="checkbox" checked={urgent} onChange={(event) => setUrgent(event.target.checked)} />
-                    <span>Now</span>
-                  </label>
-                )}
-              </details>
               <StatusLine sender={sender} />
               <div className="uat-sheet-actions">
                 <Dialog.Close className="secondary">Cancel</Dialog.Close>

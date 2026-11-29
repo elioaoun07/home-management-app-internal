@@ -12,7 +12,7 @@ it("repaints the current workstation beyond the collector on software graphics",
   const width = 1280, height = 720;
   const damage = ambientRegion();
   const without = damage(camera, width, height, center, 2.06, [])!;
-  const withDesk = damage(camera, width, height, center, 2.06, [], desk)!;
+  const withDesk = damage(camera, width, height, center, 2.06, [], desk, new Vector3(desk.x, 2.28, desk.z))!;
   // At the expanded edge of the floor ring and the highest tip of the pointer.
   for (const point of [desk.clone().add(new Vector3(1.03, 0, 0)), new Vector3(desk.x, 2.50, desk.z)]) {
     point.project(camera);
@@ -22,6 +22,21 @@ it("repaints the current workstation beyond the collector on software graphics",
     expect(x).toBeLessThanOrEqual(withDesk.x + withDesk.width);
     expect(y).toBeGreaterThanOrEqual(withDesk.y);
     expect(y).toBeLessThanOrEqual(withDesk.y + withDesk.height);
+  }
+});
+
+it("repaints the lift call pointer at its lower mounting height", () => {
+  const camera = new PerspectiveCamera(65, 1, .08, 63);
+  camera.position.set(0, 1.65, 3.8);
+  camera.updateMatrixWorld();
+  const ring = new Vector3(-1.14, .055, 0), pointer = new Vector3(ring.x, 1.83, ring.z);
+  const offscreen = new Vector3(0, 0, 12);
+  const region = ambientRegion()(camera, 800, 800, offscreen, 1, [], ring, pointer)!;
+  for (const height of [1.68, 2.11]) {
+    const point = pointer.clone().setY(height).project(camera);
+    const y = (1 - point.y) * 400;
+    expect(y).toBeGreaterThanOrEqual(region.y);
+    expect(y).toBeLessThanOrEqual(region.y + region.height);
   }
 });
 

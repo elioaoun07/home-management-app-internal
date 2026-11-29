@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-11-10
+updated: 2026-11-29
 type: master-book
 status: active
 owner: Elio
@@ -166,6 +166,21 @@ The remaining retained defects, decisions and enhancements are indexed below and
 🟡 **HUB-100** Ask AI says "I don't have a shopping list feature". Its catalog (`src/features/era/capabilities/registry.ts`) has no `shopping.add`, so the model can't propose one. See [acceptance](#hub-100).
 
 ## Acceptance Criteria Index
+
+### HUB-124
+
+**Outcome:** Repeating and negated sentences: Typed "add a chore: mop the hallway tomorrow at 6pm" → ERA showed only a "Ch….
+**Kind:** feature
+**Execution:** delivery
+**Source:** UAT feedback fb-fd7a18c242f54e · change · 2026-11-29 07:50 (Asia/Beirut)
+
+- **Acceptance:** The failure below no longer occurs. A fresh candidate-bound handover repeats the failed scenario from step 3 and its adjacent regression cases, then the owner signs off the new version.
+- **Original:** [HUB-87](#hub-87)
+- **Observed:** Typed "add a chore: mop the hallway tomorrow at 6pm" → ERA showed only a "Chores · Open" card; nothing was created. parseChore (schedule.ts) rejects any sentence containing a digit, so timed chores fall back to the Chores shortcut. Spelled-out times ("at six pm") end up in the title instead.
+- **Scenario:** Repeating and negated sentences (chore-edge) step 3 — Type: open chores
+- **Expected:** The Chores page opens as before
+- **Build / device:** f34f5c64fe9c9c25573193bfb807cfbe5ebc2ea6 · Chrome 157 · Windows · 2026-11-29 07:50 (Asia/Beirut)
+- **Delivery:** HUB-87 · handover `uat-0bd7c6b2287d` revision 1 · source `f34f5c64fe9c9c25573193bfb807cfbe5ebc2ea6`
 
 ### HUB-118
 

@@ -14,8 +14,9 @@ import { ZONE_BY_ID, type ZoneId } from "./stage/config";
 import type { ZoneBoardState } from "./stage/zoneModel";
 import { BrainRoom } from "./BrainRoom";
 import { OwnerStationDetail } from "./OwnerStationDetail";
-import { activeOwnerStation, currentOwnerStation, OWNER_STATIONS, ownerStationSignals, type OwnerStation } from "./ownerStations";
+import { currentOwnerStation, ownerStationSignals, type OwnerStation } from "./ownerStations";
 import { RoomStepReadout } from "./RoomStepReadout";
+import type { DeliveryStep } from "./deliveryStep";
 import type { LocalAct, LocalRunView } from "./LocalDelivery";
 import type { DeliveryRoom } from "./OwnerWorkspace";
 import type { View } from "./brain/layout";
@@ -80,9 +81,10 @@ function ComparePane({ moment, label }: { moment: OpenMoment | null; label: stri
 }
 
 export function TransferRoom({
-  active, timeline, scene, health, liveHealth, replay, cursorMissing, playing, zones, question, onLive, onSeek, onTransportKey, onQuestion, onChanges, testSteps, brain, owner,
+  active, step, timeline, scene, health, liveHealth, replay, cursorMissing, playing, zones, question, onLive, onSeek, onTransportKey, onQuestion, onChanges, testSteps, brain, owner,
 }: {
   active: boolean;
+  step: DeliveryStep | null;
   timeline: LocalTimeline;
   scene: LocalScene;
   health: LocalLiveness;
@@ -113,12 +115,13 @@ export function TransferRoom({
   const currentStation = currentOwnerStation(owner.run);
   const selectedStation = owner.station ?? currentStation;
   const inspecting = floor === "owner" && stationPanel === "open";
+  const ownerStep = step?.room === "owner" ? step.id : null;
   const ownerFloor = useMemo(() => ({
-    current: cursorMissing ? null : activeOwnerStation(owner.run),
+    current: ownerStep,
     selected: selectedStation,
     signals: ownerStationSignals(owner.run),
     patch: !replay && selectedStation === "merge" ? projection : null,
-  }), [owner.run, selectedStation, replay, projection, cursorMissing]);
+  }), [owner.run, selectedStation, replay, projection, ownerStep]);
   const [pins, setPins] = useState<readonly [RoomMark | null, RoomMark | null]>([null, null]);
   const [compare, setCompare] = useState(false);
   const [smallPane, setSmallPane] = useState<"A" | "B">("A");
@@ -148,9 +151,8 @@ export function TransferRoom({
   const selected = scene.latest;
   const selectedKind = selected?.kind ?? "event";
   const cassette = roomCassette(scene);
-  const currentZone = zones.currentZone;
-  const aiStep = currentZone ? ZONE_BY_ID[currentZone] : null;
-  const ownerStepIndex = OWNER_STATIONS.findIndex(station => station.id === ownerFloor.current);
+  const currentZone = step?.room === "ai" ? step.id : null;
+  const readout = active && step && <RoomStepReadout step={step} replay={replay} />;
   const previous = roomStepRow(timeline, selected?.id, !replay, -1);
   const next = roomStepRow(timeline, selected?.id, !replay, 1);
   const visible = useMemo(() => reader ? roomRows(scene, reader.zone) : [], [scene, reader]);
@@ -265,11 +267,7 @@ export function TransferRoom({
     >
       <div className="room-deck">
         <div className="room-now">
-          {active && (floor === "owner"
-            ? ownerStepIndex >= 0 && <RoomStepReadout number={ownerStepIndex + 1} total={OWNER_STATIONS.length}
-                label={OWNER_STATIONS[ownerStepIndex].label} replay={replay} />
-            : aiStep && <RoomStepReadout number={aiStep.number} total={zones.total}
-                label={zoneLabel(aiStep.id)} replay={replay} />)}
+          {!inspecting && (!brain || floor === step?.room) && readout}
           <Radio size={14} aria-hidden="true" />
           <span className="room-kicker">{roomReplay ? "Replay" : "Now"}</span>
           <strong>{status}</strong>
@@ -281,7 +279,7 @@ export function TransferRoom({
           </>}
           {question && <button type="button" className="room-question" onClick={onQuestion}>Question</button>}
         </div>
-        {brain ? <BrainRoom key={scene.run.run_id} {...brain} owner={ownerFloor} currentZone={currentZone}
+        {brain ? <BrainRoom key={scene.run.run_id} {...brain} owner={ownerFloor} currentZone={currentZone} step={step}
           inspectedStation={inspecting ? selectedStation : null} onStation={inspectStation} scene={scene} timeline={timeline} health={currentHealth} lighting={lighting}
           replay={replay} playing={playing} question={question} reading={!!reader || compare || inspecting || brain.blocked}
           inspected={opened} onZone={openZone} onQuestion={onQuestion}
@@ -368,7 +366,7 @@ export function TransferRoom({
       </div>
       {floor === "owner" && stationPanel && <section className="room-reader room-workstation" hidden={!inspecting}
         aria-label="Station inspector">
-        <header><span>{roomReplay ? "Replay" : "Workstation"}</span>
+        <header>{(inspecting && readout) || <span>{roomReplay ? "Replay" : "Workstation"}</span>}
           <button type="button" aria-label={wideStation ? "Restore room" : "Expand inspector"} aria-pressed={wideStation}
             onClick={() => setWideStation(!wideStation)}>{wideStation ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
           <button ref={stationClose} type="button" aria-label="Close inspector" onClick={closeStation}><X size={18} /></button>

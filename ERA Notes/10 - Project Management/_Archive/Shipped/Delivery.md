@@ -1,6 +1,6 @@
 ---
 created: 2026-11-11
-updated: 2026-11-28
+updated: 2026-11-29
 type: archive
 status: superseded
 owner: Elio
@@ -613,6 +613,10 @@ owner: Elio
 ### DLV-184
 
 - ✅ 2026-11-28 — **DLV-184** Revise a tested candidate in place when the owner's UAT fails — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-184>) (Request changes after a failed owner UAT (wizard + Test station), Needs changes prefilled per failed result, Drive attention 'UAT failed' with notes. local-lane DLV-175/184 block 11/11 (real worktrees: revise from failed step+note, uat1_1 criterion, r2 handover; failed revision returns to uat-ready uncounted), local-acceptance, uat, uat-model, pm-ui/local-acceptance, pm-drive-publish passed; full delivery-v2+pm-ui+drive run 2544 passed, 2 unrelated (windows-panel label drift logged R142 pain; vault-mirror timing passes alone). Typecheck and eslint clean. Not exercised live: PM restart needed.)
+
+### DLV-185
+
+- ✅ 2026-11-29 — **DLV-185** Let the owner's test, not the AI check, decide each Local candidate — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-185>) (Owner's test decides; AI check advisory. local-lane.test.ts 106/106 (real git worktrees: miss handed over, legacy pause -> Start testing via route, 2 revisions then Mark failed/discard, no-verdict handover, incomplete steps pause); pm-ui + Drive + UAT 1207/1208 (windows-panel pre-existing R142); typecheck + eslint clean; HUB-87 local-cli status shows canHandOver true. Live UI not witnessed: owner Rebuild needed.)
 
 ## State log
 

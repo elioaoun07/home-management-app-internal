@@ -39,16 +39,23 @@ const render = (run: LocalRunView, readOnly = false) =>
   renderToStaticMarkup(createElement(LocalAcceptance, { run, busy: false, act: () => {}, readOnly }));
 
 describe("DLV-175 paused Acceptance Check", () => {
-  it("shows each verdict and the owner's two decisions with the revision budget", () => {
-    const html = render(paused);
-    expect(html).toContain("2 met · 1 missed · 0 unclear");
+  // 2026-11-29 owner: the AI check informs the owner's test; a paused run goes to testing as it is.
+  it("folds the AI check away and offers Start testing or Stop on a run paused before Handover", () => {
+    const html = render({ ...paused, canHandOver: true });
+    expect(html).toContain("<summary>AI check · 2 met · 1 missed</summary>");
     expect(html).toContain("the form for creating a Contact should fire");
-    expect(html).toContain("Only an Open link is added");
-    expect(html).toContain(">Request changes</button>");
+    expect(html).toContain(">Start testing</button>");
     expect(html).toContain(">Stop run</button>");
-    expect(html).toContain("1 of 2");
-    expect(html).not.toContain("Check again");
-    expect(render(paused, true)).not.toContain("<button");
+    expect(html).not.toContain("Request changes");
+    expect(html).not.toContain("<textarea");
+    expect(render({ ...paused, canHandOver: true }, true)).not.toContain("<button");
+  });
+  it("asks for a revision only when the test steps could not be frozen", () => {
+    const html = render({ ...paused, acceptance: { ...acceptance, handover_error: ".delivery-handover.json missing" } });
+    expect(html).toContain("Test steps incomplete · .delivery-handover.json missing");
+    expect(html).toContain(">Request changes</button>");
+    expect(html).toContain("<textarea");
+    expect(html).not.toContain("Start testing");
   });
   it("lets Game mode send the decision the server admits", () => {
     expect(localBoardActionAllowed(paused, false, "request-changes")).toBe(true);
@@ -58,21 +65,26 @@ describe("DLV-175 paused Acceptance Check", () => {
     expect(localBoardActionAllowed({ ...paused, canRequestChanges: false }, false, "request-changes")).toBe(false);
     expect(localBoardActionAllowed(paused, true, "request-changes")).toBe(false);
     expect(localBoardActionAllowed({ ...paused, phase: "uat-ready" }, false, "stop")).toBe(false);
+    expect(localBoardActionAllowed(paused, false, "hand-over")).toBe(false);
+    expect(localBoardActionAllowed({ ...paused, canHandOver: true }, false, "hand-over")).toBe(true);
+    expect(localBoardActionAllowed({ ...paused, phase: "uat-ready", canHandOver: true }, false, "hand-over")).toBe(false);
   });
-  it("disables Request changes once the revision limit is spent and offers Check again only after a reviewer failure", () => {
+  it("drops Request changes once the revision limit is spent and offers Check again only when it cannot start testing", () => {
     const spent = render({ ...paused, canRequestChanges: false, revisions_used: 2 });
-    expect(spent).toMatch(/<button class="primary" disabled="">Request changes<\/button>/u);
-    expect(render({ ...paused, canRecheckAcceptance: true, acceptance: { ...acceptance, error: "The reviewer returned no verdict" } }))
-      .toContain(">Check again</button>");
+    expect(spent).not.toContain("Request changes");
+    expect(spent).toContain(">Stop run</button>");
+    const failedReview = { ...paused, canRecheckAcceptance: true, acceptance: { ...acceptance, error: "The reviewer returned no verdict" } };
+    expect(render(failedReview)).toContain(">Check again</button>");
+    expect(render({ ...failedReview, canHandOver: true })).not.toContain("Check again");
   });
   it("places the decision at the Test station and holds Handover until a pass", () => {
-    expect(localRunLabel(paused)).toBe("Misses acceptance");
+    expect(localRunLabel(paused)).toBe("Paused before test");
     expect(localRunStages(paused).map(stage => [stage.label, stage.state]).slice(0, 4))
       .toEqual([["Build", "done"], ["Check", "done"], ["Acceptance", "stopped"], ["Test", "pending"]]);
     expect(ownerStationState(paused, "test")).toBe("current");
     expect(currentOwnerStation(paused)).toBe("test");
     const html = renderToStaticMarkup(createElement(OwnerStationDetail, { run: paused, station: "test", busy: false, act: () => {}, patch: null }));
-    expect(html).toContain("Request changes");
+    expect(html).toContain("Stop run");
     expect(html).not.toContain("Awaiting test handover");
     expect(localRunLabel({ phase: "stopped" })).toBe("Stopped");
     expect(currentOwnerStation({ ...paused, phase: "stopped" })).toBe("cleanup");
@@ -95,7 +107,7 @@ describe("DLV-175 paused Acceptance Check", () => {
       work: { id: "HUB-93", title: "HUB-93" }, acceptance, revisions: [{ n: 1 }] };
     const status = localDriveStatus({ run: { run_id: paused.run_id, work_id: "HUB-93", lifecycle: "ACTIVE", created_at: "", updated_at: "" },
       record, live: null, jobs: { total: 1, byStatus: {} }, reviewFolder: "05 - Session Review" });
-    expect(status.ownerActions).toEqual([{ kind: "local-acceptance", key: "local-acceptance:" + paused.run_id, label: "Decide on acceptance findings" }]);
+    expect(status.ownerActions).toEqual([{ kind: "local-acceptance", key: "local-acceptance:" + paused.run_id, label: "Start testing or Stop" }]);
     expect(status.blockers).toEqual([{ kind: "acceptance", ref: "1 missed · 0 unclear" }]);
     expect(status.evidence.acceptance).toMatchObject({ state: "paused", revisions_used: 1, criteria: [{ id: "outcome", state: "met" }, { id: "owner1", state: "missed" }, { id: "uat" }] });
     expect(status.evidence.acceptance!.criteria[0].text).toBe("ERA gets \"Add Racha as a Contact\" right.");
@@ -131,12 +143,11 @@ describe("DLV-175 a failed revision, seen by the owner and by a Drive supervisor
 
   it("leads with the failed revision, labels the older verdict and retries from the kept changes", () => {
     const html = render(afterFailure);
-    expect(html.indexOf("Revision 1 failed")).toBeLessThan(html.indexOf("<h3>Acceptance"));
+    expect(html.indexOf("Revision 1 failed")).toBeLessThan(html.indexOf("AI check"));
     expect(html).toContain("<strong>Revision 1 failed · Seal · lint</strong>");
     // Repository-relative, without the worktree path.
     expect(html).toContain("<pre>src\\components\\web\\WebCatalogue.tsx\n  354:9  warning  &#x27;handleToggleFavorite&#x27;");
     expect(html).not.toContain("budget-app-delivery");
-    expect(html).toContain("<h3>Acceptance · candidate 1</h3>");
     expect(html).toContain(">Open a prefilled contact creation form before saving anything.</textarea>");
     expect(html).toContain(">Retry revision</button>");
     expect(html).not.toContain("checkbox");
@@ -153,8 +164,8 @@ describe("DLV-175 a failed revision, seen by the owner and by a Drive supervisor
     const run = { run_id: paused.run_id, work_id: "HUB-93", lifecycle: "ACTIVE", created_at: "", updated_at: "2026-11-25T13:05:06.985Z" };
     const status = localDriveStatus({ run, record, live, jobs: { total: 1, byStatus: {} }, reviewFolder: "05 - Session Review" });
     expect(status.blockers).toEqual([{ kind: "acceptance", ref: "1 missed · 0 unclear" }, { kind: "revision-failed", ref: "revision 1 · Seal · lint" }]);
-    expect(status.attention).toEqual({ state: "waiting-owner", since: "2026-11-25T13:05:06.987Z", action: "Decide on acceptance findings",
-      reason: "Acceptance paused · 1 missed · 0 unclear · revision 1 failed at Seal (lint), earlier candidate restored" });
+    expect(status.attention).toEqual({ state: "waiting-owner", since: "2026-11-25T13:05:06.987Z", action: "Start testing or Stop",
+      reason: "Paused before Handover · AI check 1 missed · 0 unclear · revision 1 failed at Seal (lint), earlier candidate restored" });
     expect(status.evidence.acceptance!.findings).toEqual([{ id: "owner1", source: "Owner comment", state: "missed",
       text: "the form for creating a Contact should fire", evidence: ["Only an Open link is added"] }]);
     expect(status.evidence.revisions).toMatchObject({ limit: 2, used: 0, active: null,
@@ -172,7 +183,7 @@ describe("DLV-175 a failed revision, seen by the owner and by a Drive supervisor
     const md = renderStatusMarkdown(summary, summary.generatedAt);
     expect(md.indexOf("## Now")).toBeLessThan(md.indexOf("## Pending owner actions"));
     expect(md).toContain("**restart needed**: scripts/pm/drive-local-status.mjs changed after start");
-    expect(md).toContain(`- **Waiting for the owner** · HUB-93 · attempt 2 of 2 · Acceptance paused · 1 missed · 0 unclear · revision 1 failed at Seal (lint), earlier candidate restored · since 2026-11-25T13:05:06.987Z · next: Decide on acceptance findings · run ${paused.run_id}`);
+    expect(md).toContain(`- **Waiting for the owner** · HUB-93 · attempt 2 of 2 · Paused before Handover · AI check 1 missed · 0 unclear · revision 1 failed at Seal (lint), earlier candidate restored · since 2026-11-25T13:05:06.987Z · next: Start testing or Stop · run ${paused.run_id}`);
     expect(md).toContain("  - missed · Owner comment · the form for creating a Contact should fire — Only an Open link is added");
     expect(md).toContain("  - Revision 1 failed at Seal (lint): src\\components\\web\\WebCatalogue.tsx 354:9 warning");
     expect(md).toContain("  - Owner note (revision 1): Open a prefilled contact creation form");
@@ -200,24 +211,26 @@ describe("DLV-175 a failed revision, seen by the owner and by a Drive supervisor
   });
 });
 
-// DLV-184 (HUB-87): a handed-over candidate whose owner test failed is decided at the Test station too.
+// DLV-184 (HUB-87): a handed-over candidate whose owner test failed; the decision is on Test steps.
 describe("DLV-184 failed owner test at the Test station", () => {
   const tested: LocalRunView = { ...paused, phase: "uat-ready", canStop: false, revisions_used: 0,
     acceptance: { ...acceptance, state: "passed", counts: { met: 3, missed: 0, unclear: 0 }, criteria: acceptance.criteria.map(entry => ({ ...entry, state: "met" as const })) },
     uat_findings: [{ id: "uat:add-chore-time-undo", source: "Owner UAT", state: "fail", scenario_id: "add-chore-time-undo", title: "Add a timed chore and undo",
       step: 1, action: "Type: add a chore: mop the hallway tomorrow at 6pm", expected: "ERA replies 'Added · Mop the hallway · ...' with Undo",
       note: "Only a Chores · Open card; nothing created", at: "2026-11-28T17:34:44.982Z", text: "Add a timed chore and undo, step 1", evidence: ["Owner saw: Only a Chores · Open card; nothing created"] }] };
-  it("lists the failure in the owner's words and offers Request changes without Stop", () => {
-    const html = render(tested);
-    expect(html).toContain("1 failed");
-    expect(html).toContain("Add a timed chore and undo");
-    expect(html).toContain("Only a Chores · Open card; nothing created");
-    expect(html).toContain("fail · step 1");
-    expect(html).toContain(">Request changes</button>");
-    expect(html).toContain("0 of 2");
+  it("says where the owner's test stands in one line and leaves Request changes to Test steps", () => {
+    const scenario = (id: string, result: string) => ({ id, title: id, required: true, result, steps: [] });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handover = { scenarios: [scenario("a", "pass"), scenario("b", "fail"), scenario("c", "pending")], signoff: null } as any;
+    const html = render({ ...tested, handover });
+    expect(html).toContain("<h3>UAT</h3><span>1 of 3 passed · 1 failed</span>");
+    expect(html).toContain("<summary>AI check · 3 met</summary>");
+    expect(html).not.toContain("Only a Chores · Open card; nothing created");
+    // 2026-11-29 owner: a station button could be pressed without looking at the results.
+    expect(html).not.toContain("Request changes");
     expect(html).not.toContain("Stop run");
-    expect(localBoardActionAllowed(tested, false, "request-changes")).toBe(true);
-    expect(localBoardActionAllowed({ ...tested, canRequestChanges: false }, false, "request-changes")).toBe(false);
+    expect(localBoardActionAllowed(tested, false, "request-changes")).toBe(false);
+    expect(localBoardActionAllowed({ ...paused, canRequestChanges: true }, false, "request-changes")).toBe(true);
   });
   it("shows no decision on a candidate with no failed test", () => {
     const html = render({ ...tested, uat_findings: [] });

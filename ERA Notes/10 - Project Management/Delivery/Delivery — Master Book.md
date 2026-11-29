@@ -353,6 +353,20 @@ No live provider run.
 - **Implementation:** done. The selected item's PM receipt and exact file changes are computed before Merge. Commit preserves unrelated staging. Push previews every outgoing commit and pins the expected remote tip. A remote read can verify an external push. The authenticated fixture exercised separate merge, commit and publication with two remotes and parallel owner work.
 - **UAT:** pending. [Real publication witness](<../../../docs/Delivery-UAT.md#local-delivery-from-start-to-push--dlv-168>).
 
+### DLV-185
+
+**Outcome:** Every Local candidate that passes Seal and Verify reaches the owner's test. The owner signs off, requests changes, or after the last revision marks it failed. The AI check is advice and never a gate.
+**Kind:** bug
+**Source:** owner, 2026-11-29, HUB-87 run `local-62e2da5d`: "I was never able to sign off...not sure why it says Regression test unclear... I need you to refactor this, and allow me to get my flow right!!! It is a very easy and straightforward flow." Revision 2 passed every check with 8 met and 1 unclear. The unclear line was a regression proof that could not load its new module on the base. The run paused with no revision left, and the only button was Stop run. Corrects DLV-175: a missed or unclear AI check paused before Handover and spent the owner's revisions.
+**Touches:** `scripts/delivery-v2/local-lane.mjs`, `scripts/delivery-v2/local-routes.mjs`, `scripts/pm/app/LocalAcceptance.tsx`, `scripts/pm/app/LocalUatRevision.tsx`, `scripts/pm/app/OwnerStationDetail.tsx`, `scripts/pm/app/localBoardActions.ts`, `scripts/pm/app/localRunAttention.ts`, `scripts/pm/app/localRunModel.ts`, `scripts/pm/app/localRunActivityModel.ts`, `scripts/pm/app/LocalDelivery.tsx`, `scripts/pm/app/local-acceptance.css`, `scripts/pm/drive-local-status.mjs`, tests
+
+- **Acceptance:** After Verify, the AI check runs and the candidate is handed over whatever its verdict. The verdict is kept on the candidate and shown as one folded **AI check** line at Test. The run pauses before Handover only when its test steps cannot be frozen, and then offers Request changes or Stop.
+- **Acceptance:** A run paused under the earlier rule offers **Start testing**, which hands that candidate over unchanged.
+- **Acceptance:** Revisions are spent only by the owner's Request changes. Each one restarts at Build in the same worktree, then Seal, Verify, AI check and Handover. With no revision left after a failed test, Test steps offers **Mark failed**, which discards the run and keeps its patch.
+- **Acceptance:** The Test station shows the owner's test as one line ("n of m passed · k failed") plus the folded AI check and revisions, with no decision buttons at uat-ready.
+- **Implementation:** done (2026-11-29).
+- **UAT:** pending. [Owner walkthrough](<../../../docs/Delivery-UAT.md#your-test-decides--dlv-185>).
+
 ### DLV-184
 
 **Outcome:** When the owner's test of a handed-over Local candidate fails, the owner presses Request changes once. The run revises the same candidate with the failed steps and the owner's notes, and nothing has to be typed twice.
@@ -364,7 +378,7 @@ No live provider run.
 - **Acceptance:** A revision that fails or is cancelled returns to Ready to test on the tested candidate and its handover. It is not counted, and **Retry revision** reuses its kept changes. A changed item section refuses with "Discard this run and start a new one".
 - **Acceptance:** **Needs changes** lists every unreported failed result with its recorded step and note already filled in. Each one gets its own Bug, Change or Comment choice. The step on screen is no longer the target.
 - **Acceptance:** In Drive, a failed test sets the run's `attention` to "UAT failed · n of m required" since the failure time, with the next action "Request changes or Discard". `evidence.uat.failures` carries each step and note, credential-scanned. The UAT document, status **Now** and the session review show the owner's words.
-- **Implementation:** done (2026-11-28).
+- **Implementation:** done (2026-11-28). 2026-11-29, owner: the single Needs changes form drops its Details block (Actual, Steps, Link, Now checkbox). The step and expected result travel automatically and urgency defaults to Next. Test steps actions (Back to run, All steps, Withdraw, Resolve, Discard) are now outlined buttons instead of link-styled text. Later, owner on HUB-87 r2: "too mega noisy … PLEASE let everything be straightforward". A Local run's Test steps now shows one next action: Request changes after a failed result, otherwise Sign off with one "n to pass" line. Save, Needs changes, the status and revision chips and the build confirmation are gone. The Test station lists failures without a Request changes button. Bug and change reports count only on their own handover revision (`openReport`), because r2 still read "Feedback open" for a report already sent into revision 1. A supervisor-frozen Local candidate counts as available. Revision notes survive a reload.
 - **UAT:** pending. [Owner walkthrough](<../../../docs/Delivery-UAT.md#request-changes-after-a-failed-test--dlv-184>).
 
 ### DLV-183
@@ -2230,6 +2244,7 @@ Read-only preview: `node scripts/delivery-v2/setup-checker-deps.mjs --recipe <re
 - ✅ 2026-11-28 — **DLV-182** Keep Stop, Cancel and Discard visible and enable only the one the run's state allows → [record](<../_Archive/Shipped/Delivery.md#dlv-182>)
 - ✅ 2026-11-28 — **DLV-183** Start each Seal typecheck from the last Seal's incremental state → [record](<../_Archive/Shipped/Delivery.md#dlv-183>)
 - ✅ 2026-11-28 — **DLV-184** Revise a tested candidate in place when the owner's UAT fails → [record](<../_Archive/Shipped/Delivery.md#dlv-184>)
+- ✅ 2026-11-29 — **DLV-185** Let the owner's test, not the AI check, decide each Local candidate → [record](<../_Archive/Shipped/Delivery.md#dlv-185>)
 
 DW-3 conversation search/highlighting shipped 2026-07-16; removed the stale DLV-71 duplicate on 2026-09-10. This is a reconciliation, not a second implementation.
 

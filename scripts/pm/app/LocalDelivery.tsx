@@ -118,6 +118,8 @@ export interface LocalRunView {
   canReuseAttempt?: boolean;
   canStop?: boolean;
   canRecheckAcceptance?: boolean;
+  /** A paused candidate can go to the owner's test as it is. */
+  canHandOver?: boolean;
   /** This run's place among the item's Local runs. */
   attempt?: { n: number; of: number };
   /** DLV-184: what the owner's test of the handed-over candidate found wrong. */
@@ -149,6 +151,8 @@ export interface LocalAcceptanceCriterion {
 export interface LocalAcceptance {
   state: "passed" | "paused";
   error: string | null;
+  /** The candidate's test steps could not be frozen. */
+  handover_error?: string;
   criteria: LocalAcceptanceCriterion[];
   counts: { met: number; missed: number; unclear: number };
   head?: string;
@@ -198,7 +202,7 @@ export interface LocalMergePlan {
   canRefresh?: boolean;
 }
 export type LocalAction = "review" | "merge" | "commit" | "push" | "refresh" | "recheck" | "test" | "cancel" | "discard"
-  | "request-changes" | "stop" | "check-acceptance" | "merge-by-hand";
+  | "request-changes" | "stop" | "check-acceptance" | "merge-by-hand" | "hand-over";
 export type LocalAct = (action: LocalAction, evidence?: Record<string, string>) => void;
 export interface LocalPreviewView {
   state: "starting" | "ready" | "stopped" | "failed";

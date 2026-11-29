@@ -8,8 +8,9 @@ const checkNames = new Set(["typecheck", "lint", "test", "pm:lint"]);
 const failureCodes = new Set(["install", "secrets", "native-error", "no-change", "commit-hook", "commit-timeout", "checks", "handover", "cancelled"]);
 const ownerSteps = new Map([
   ["uat-ready", ["local-review", "Review candidate and UAT"]],
-  // DLV-175: a missed or unclear Acceptance Check waits for Request changes or Stop.
-  ["acceptance-paused", ["local-acceptance", "Decide on acceptance findings"]],
+  // Since 2026-11-29 the AI check never holds a candidate back; a run pauses before Handover only when
+  // its test steps are incomplete, or because it paused under the earlier rule.
+  ["acceptance-paused", ["local-acceptance", "Start testing or Stop"]],
   ["refresh-conflict", ["local-refresh", "Inspect refresh conflict"]],
   ["refresh-failed", ["local-refresh", "Inspect failed refresh"]],
   ["merged", ["local-commit", "Review commit"]],
@@ -32,7 +33,9 @@ export function matchesLocalHandover(run, view) {
     view.binding?.kind === "source" && !!revision(run.evidence.head) && view.binding.source_revision === run.evidence.head;
 }
 
-const openReport = thread => thread.state === "submitted" && (thread.classification === "bug" || thread.classification === "change");
+// Same rule as uat.mjs openReport: reports on an older handover revision are history.
+const openReport = (thread, revision) => thread.state === "submitted" && (thread.classification === "bug" || thread.classification === "change")
+  && (thread.handover_revision ?? revision) === revision;
 const ownerText = (value, max) => {
   const text = String(value ?? "").replace(/\s+/gu, " ").trim().slice(0, max);
   return findSecrets(text).length ? "[withheld by the credential scan]" : text;
@@ -59,7 +62,7 @@ export function bindLocalUat(delivery, views) {
     const failures = uatFailures(view);
     const uat = { revision: view.revision, state: view.acceptance.state, signed_off_at: view.signoff?.received_at || null,
       passed: required.filter(scenario => scenario.result === "pass").length, required: required.length, failures,
-      open_reports: view.feedback.filter(openReport).length };
+      open_reports: view.feedback.filter(thread => openReport(thread, view.revision)).length };
     const evidence = { ...run.evidence, uat };
     if (run.phase === "uat-ready" && uat.state === "accepted")
       return { ...run, evidence, ownerActions: [{ kind: "local-merge", key: "local-merge:" + run.run_id, label: "Review merge" }] };
@@ -68,7 +71,7 @@ export function bindLocalUat(delivery, views) {
       const revisions = run.evidence.revisions, used = revisions?.used ?? run.evidence.acceptance?.revisions_used ?? 0;
       const action = used < (revisions?.limit ?? 2) ? "Request changes or Discard" : "Discard";
       const failed = failures.filter(entry => entry.required).length;
-      const since = [...failures.map(entry => entry.at), ...view.feedback.filter(openReport).map(thread => thread.received_at)]
+      const since = [...failures.map(entry => entry.at), ...view.feedback.filter(thread => openReport(thread, view.revision)).map(thread => thread.received_at)]
         .filter(value => typeof value === "string").sort().at(-1) || run.attention?.since || null;
       const reason = (failed ? `UAT failed · ${failed} of ${uat.required} required` : "UAT needs changes") +
         (uat.open_reports ? ` · ${uat.open_reports} open report${uat.open_reports === 1 ? "" : "s"}` : "");
@@ -148,7 +151,9 @@ function attentionOf({ run, record, live, stage, closed, step, acceptance, revis
     const last = revisions?.history.at(-1);
     const failed = last && !last.counted
       ? ` · revision ${last.ordinal} ${last.state}${last.failure ? ` at ${last.failure.step}${last.failure.stage ? ` (${last.failure.stage})` : ""}` : ""}, earlier candidate restored` : "";
-    return { state: "waiting-owner", reason: `Acceptance paused · ${acceptance?.counts.missed ?? 0} missed · ${acceptance?.counts.unclear ?? 0} unclear${failed}`, since, action };
+    const incomplete = !!record.acceptance?.handover_error;
+    return { state: "waiting-owner", since, action: incomplete ? "Request changes or Stop" : action,
+      reason: `${incomplete ? "Test steps incomplete" : "Paused before Handover"} · AI check ${acceptance?.counts.missed ?? 0} missed · ${acceptance?.counts.unclear ?? 0} unclear${failed}` };
   }
   if (stage === "uat-ready") return { state: "waiting-owner", reason: "Ready for owner UAT", since, action };
   if (stage === "refresh-conflict" || stage === "refresh-failed") return { state: "blocked", reason: stage === "refresh-conflict" ? "Refresh conflict" : "Refresh failed", since, action };

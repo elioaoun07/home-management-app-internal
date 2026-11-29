@@ -22,6 +22,8 @@ const command = z.discriminatedUnion("action", [
   // DLV-175: the owner's decision after a paused Acceptance Check.
   z.object({ action: z.literal("request-changes"), run_id: runId, expected_head: revision, note: z.string().max(4000).optional(), reuse_attempt: z.literal("true").optional() }).strict(),
   z.object({ action: z.literal("stop"), run_id: runId, expected_head: revision.optional() }).strict(),
+  // 2026-11-29: a paused candidate goes to the owner's test as it is.
+  z.object({ action: z.literal("hand-over"), run_id: runId, expected_head: revision }).strict(),
   z.object({ action: z.literal("check-acceptance"), run_id: runId }).strict(),
   z.object({ action: z.enum(["ship", "undo", "cancel", "preview", "stop-preview", "merge"]), run_id: runId }),
   // DLV-176: merge colliding files three-way into the owner's checkout.
@@ -74,6 +76,7 @@ export async function routeLocal({ method, path, query = null, body, loopbackPee
     else if (input.action === "review") value = await ctx.local.review(input.run_id, input.expected_head);
     else if (input.action === "request-changes") value = await ctx.local.requestChanges(input.run_id, input.expected_head, input.note ?? "", input.reuse_attempt === "true");
     else if (input.action === "stop") value = await ctx.local.stop(input.run_id, input.expected_head ?? null);
+    else if (input.action === "hand-over") value = await ctx.local.handOver(input.run_id, input.expected_head);
     else if (input.action === "check-acceptance") value = await ctx.local.recheckAcceptance(input.run_id);
     else if (input.action === "merge-by-hand") value = await ctx.local.mergeByHand(input.run_id);
     else if (input.action === "start" && ctx.store) {

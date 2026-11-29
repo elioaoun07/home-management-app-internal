@@ -40,6 +40,7 @@ import { attemptLabel, displayTitle, newAttemptHref } from "./localRunModel";
 import { OwnerWorkspace, RoomSwitch, opensAtOwner, type DeliveryRoom } from "./OwnerWorkspace";
 import { LocalStopControl } from "./LocalStopControl";
 import { currentOwnerStation, type OwnerStation } from "./ownerStations";
+import { currentDeliveryStep } from "./deliveryStep";
 
 export function LocalRunGame({
   run,
@@ -166,6 +167,10 @@ export function LocalRunGame({
         cursorMissing,
       ),
     [snapshot, staging.event, staging.beat, attention, inRoom, cursorMissing],
+  );
+  const step = useMemo(
+    () => currentDeliveryStep(ownerRun, zones.currentZone, cursorMissing),
+    [ownerRun, zones.currentZone, cursorMissing],
   );
   const replayAttention = useMemo(() => replay ? attention.map((item): AttentionItem =>
     item.action.run === "brief" || item.action.run === "summary"
@@ -325,12 +330,22 @@ export function LocalRunGame({
     setView("overview");
     try { localStorage.setItem("pm-local-game-view", "overview"); } catch { /* optional preference */ }
   };
+  const visitStep = () => {
+    if (!step || step.room === room) return;
+    setOwnerStation(undefined);
+    showBoard();
+    enterRoom(step.room);
+    requestAnimationFrame(() => stageRef.current?.querySelector<HTMLButtonElement>(
+      '.delivery-room-switch [aria-pressed="true"]',
+    )?.focus({ preventScroll: true }));
+  };
   const ask = realAttention.find((item) => item.kind === "question" && item.state === "open");
   const test = !replay ? realAttention.find((item) => item.kind === "test" && item.action.href) : undefined;
   const onEnd = useCallback(() => setPlaying(false), []);
   useStageClock(stageRef, {
     timeline,
     snapshot,
+    currentZone: step?.room === "ai" ? step.id : null,
     cursorMissing,
     state: health.state,
     time: replayTime,
@@ -371,7 +386,7 @@ export function LocalRunGame({
         </header>
         {realHealth.state === "link-down" && <button className="owner-reconnect" onClick={retry}><RotateCw size={14} />Reconnect</button>}
         <OwnerWorkspace run={ownerRun} busy={busy || realHealth.state === "link-down"} act={action}
-          patch={replay ? null : patch} readOnly={replay} cursorMissing={cursorMissing}
+          patch={replay ? null : patch} readOnly={replay} step={step} onVisitStep={visitStep}
           initialStation={ownerStation} onStationChange={setOwnerStation} />
       </section>
     </div>;
@@ -380,6 +395,8 @@ export function LocalRunGame({
     <div className="run-game board-game" data-phase={run.phase} data-low-motion={quiet}>
       <DeliveryWorkshop
         stageRef={stageRef}
+        step={step}
+        onVisitStep={visitStep}
         cursorMissing={cursorMissing}
         roomSwitch={roomSwitch}
         positions={positions}
@@ -388,6 +405,7 @@ export function LocalRunGame({
         seated={inRoom}
         seat={visitedSeat && <TransferRoom
           active={inRoom}
+          step={step}
           brain={brainView ? { view: brainView, onView: setBrainView, onBoard: showBoard, blocked: consoleOpen,
             floor: room, onFloor: enterRoom, quiet, onQuietChange: changeQuiet } : undefined}
           owner={{ run: ownerRun, busy: busy || realHealth.state === "link-down", act: action, patch: replay ? null : patch,

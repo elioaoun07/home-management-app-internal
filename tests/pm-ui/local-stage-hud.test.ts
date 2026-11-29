@@ -11,6 +11,8 @@ import {
 import { Debrief } from "../../scripts/pm/app/Debrief";
 import { AttentionCard } from "../../scripts/pm/app/stage/hud/AttentionCard";
 import { DeliveryWorkshop } from "../../scripts/pm/app/DeliveryWorkshop";
+import { currentDeliveryStep } from "../../scripts/pm/app/deliveryStep";
+import { currentAiZone } from "../../scripts/pm/app/stage/zoneModel";
 import { boardPlacements } from "../../scripts/pm/app/stage/board";
 
 const epoch = Date.parse("2026-11-15T10:00:00Z");
@@ -74,8 +76,9 @@ describe("R123 board HUD", () => {
     const timeline = buildTimeline(run({ activity: [row(2, "message", "ERA update")] }));
     const snapshot = sceneAt(timeline, timeline.end!);
     const html = renderToStaticMarkup(createElement(DeliveryWorkshop, {
-      snapshot, timeline, railOpen: false, stageRef: { current: null },
-      positions: boardPlacements(), onZone: () => {},
+      snapshot, timeline, step: currentDeliveryStep(snapshot.run, currentAiZone(snapshot), false),
+      railOpen: false, stageRef: { current: null },
+      positions: boardPlacements(), onZone: () => {}, onVisitStep: () => {},
       staging: { beat: "work", zone: "think", label: "SAY ERA update", event: snapshot.latest, message: snapshot.latest, gap: null },
     }));
     const floor = html.slice(html.indexOf('data-layer="static"'), html.indexOf('data-layer="state"'));

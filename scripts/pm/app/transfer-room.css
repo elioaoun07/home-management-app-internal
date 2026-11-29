@@ -300,6 +300,7 @@
 .room-reader > header button { width: 40px; }
 .room-reader[hidden] { display: none; }
 .room-workstation > header > span { flex: 1; }
+.room-workstation > header > .room-step-readout { margin-inline-end: auto; }
 .transfer-room[data-reader="true"][data-expanded-station="true"] { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .transfer-room[data-expanded-station="true"] .room-deck { display: none; }
 .room-reader-body { flex: 1; overflow: auto; overflow-anchor: auto; padding: 14px; font-size: 13px; }

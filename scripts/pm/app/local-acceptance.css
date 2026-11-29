@@ -93,6 +93,16 @@
   align-items: center;
   flex-wrap: wrap;
 }
+/* The AI check is advisory: one folded line under the owner's own result. */
+.local-acceptance-ai > summary,
+.local-acceptance-history > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.local-acceptance-ai > .local-acceptance-list {
+  margin-top: 8px;
+}
 .local-acceptance-history ol {
   margin: 6px 0 0;
   padding-inline-start: 22px;

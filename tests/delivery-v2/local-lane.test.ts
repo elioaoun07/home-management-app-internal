@@ -506,7 +506,8 @@ describe("DLV-160 recorded failure reasons", () => {
     await f.lane.wait(id);
     const view = await f.lane.detail(id);
     expect(f.store.getRun(id).lifecycle).toBe("ACTIVE");
-    expect(view).toMatchObject({ phase: "acceptance-paused", handover: null, canStop: true, canRequestChanges: true });
+    expect(view).toMatchObject({ phase: "acceptance-paused", handover: null, canStop: true, canRequestChanges: true, canHandOver: false });
+    expect(view.acceptance!.handover_error).toContain(`.delivery-handover.json ${condition}`);
     const uat = view.acceptance!.criteria.find((entry: { id: string }) => entry.id === "uat")!;
     expect(uat).toMatchObject({ state: "missed", by: "supervisor" });
     expect(uat.evidence.join(" ")).toContain(`.delivery-handover.json ${condition}`);
@@ -906,7 +907,7 @@ describe("Local worktree to owner merge and revert", () => {
     expect(activity.filter(line => !line.startsWith('["git"') && !line.startsWith("Git exit"))).toEqual([
       "Installing dependencies", "Native session started", "Seal pre-check: lint", "Committing candidate", "Host checks started",
       "typecheck started", "typecheck: 0", "lint started", "lint: 0", "test started", "test: 0",
-      "pm:lint started", "pm:lint: 0", "Acceptance check started", "Acceptance reviewer started", "Acceptance passed · 3 met",
+      "pm:lint started", "pm:lint: 0", "Acceptance check started", "Acceptance reviewer started", "AI check · 3 met · 0 missed · 0 unclear",
       "Freezing handover", "Ready for owner UAT",
     ]); expect(f.launches()).toBe(1);
     expect((await f.lane.start(f.input)).run_id).toBe(f.id); expect(f.launches()).toBe(1);
@@ -1386,7 +1387,7 @@ describe("DLV-176 Merge by hand", () => {
   }, 60_000);
 });
 
-describe("DLV-175 Acceptance Check, Request changes and Stop", () => {
+describe("DLV-175 AI check, Request changes and Stop", () => {
   type Session = { request: { instruction: string; workspace: { root: string } } };
   const passChecks = async () => ["typecheck", "lint", "test", "pm:lint"].map(name => ({ name, started_at: "", finished_at: "", exit: 0, stdout: "", stderr: "", error: null }));
   const handover = (expected: string, extra: Record<string, unknown> = {}) => JSON.stringify({ summary: "Greeting",
@@ -1408,6 +1409,9 @@ describe("DLV-175 Acceptance Check, Request changes and Stop", () => {
     await f.lane.wait(id);
     return { id, view: (await f.lane.detail(id)) as LocalRunView };
   }
+  const failTest = (f: Awaited<ReturnType<typeof fixture>>, handover: { handover_id: string; revision: number }, note = "It still says before") =>
+    expect(recordResult({ root: f.root, handover_id: handover.handover_id, revision: handover.revision, scenario_id: "greeting", result: "fail", note, step: 1,
+      actor: "fixture-owner", command_id: randomUUID(), now: new Date().toISOString() }).ok).toBe(true);
 
   it("hands over only after every criterion is met, judged by a read-only reviewer", async () => {
     const reviews: ReviewRequest["request"][] = [];
@@ -1426,78 +1430,82 @@ describe("DLV-175 Acceptance Check, Request changes and Stop", () => {
     expect(existsSync(join(f.root, ".delivery/local", id, "home"))).toBe(false);
   }, 60_000);
 
-  it("pauses on a miss, revises only on the owner's request and checks the new candidate again", async () => {
-    const instructions: string[] = [], reviews: ReviewRequest["request"][] = [];
-    let states: Record<string, "met" | "missed" | "unclear"> = { a1: "missed" };
-    let checksRun = 0;
-    const f = await fixture(false, false, false, "claude", { checks: async () => { checksRun++; return passChecks(); },
-      session: writer(["after", "after, revised"], instructions) as never,
-      reviewSession: (async (input: ReviewRequest) => verdictReview(states, reviews)(input)) as never });
-    const { id, view: paused } = await launch(f);
-    expect(paused).toMatchObject({ phase: "acceptance-paused", handover: null, canRequestChanges: true, canStop: true,
-      canRecheckAcceptance: false, revisions_used: 0, revision_limit: 2, acceptance: { state: "paused", counts: { met: 2, missed: 1, unclear: 0 } } });
-    expect(paused.acceptance!.criteria.find(entry => entry.id === "a1")).toMatchObject({ state: "missed", evidence: ["fixture evidence for a1"] });
-    expect(f.store.getRun(id).lifecycle).toBe("ACTIVE");
-    await expect(f.lane.recheckAcceptance(id)).rejects.toThrow("Check again needs");
-    await expect(f.lane.requestChanges(id, "0".repeat(40))).rejects.toThrow("Candidate changed");
-    expect(instructions).toHaveLength(1);
-    states = {};
-    const routed = await routeLocal({ method: "POST", path: "/api/delivery/v2/local", loopbackPeer: true,
-      body: { action: "request-changes", run_id: id, expected_head: paused.head, note: "Say it twice." } }, { kind: "browser" }, { local: f.lane });
-    expect(routed).toMatchObject({ status: 200, json: { ok: true, run_id: id } });
-    await f.lane.wait(id);
-    const revised: LocalRunView = await f.lane.detail(id);
-    expect(revised).toMatchObject({ phase: "uat-ready", revisions_used: 1, revision: null, acceptance: { state: "passed" } });
-    expect(revised.head).not.toBe(paused.head);
-    expect(git(revised.workspace, "rev-parse", "HEAD~1")).toBe(paused.head);
-    expect(git(revised.workspace, "log", "-1", "--format=%s")).toBe("Revise DLV-900 (revision 1)");
-    expect(revised.handover!.binding!.source_revision).toBe(revised.head);
-    expect(checksRun).toBe(2);
-    expect(reviews).toHaveLength(2);
-    expect(instructions[1]).toContain("revision 1 of 2 of DLV-900");
-    expect(instructions[1]).toContain("[missed] (Acceptance) changed greeting");
-    expect(instructions[1]).toContain("Owner notes (they are also checked as criteria):\nSay it twice.");
-    expect(criterionIds(reviews[1].instruction)).toEqual(["outcome", "a1", "note1", "uat"]);
-    expect(instructions[1]).toContain("Implement only DLV-900");
-    expect(revised.revisions).toMatchObject([{ n: 1, state: "sealed", from_head: paused.head, to_head: revised.head, note: "Say it twice.",
-      findings: [{ id: "a1", state: "missed" }] }]);
-    expect(revised.candidates).toMatchObject([
-      { n: 1, head: paused.head, outcome: "revision-requested", acceptance: { state: "paused" } },
-      { n: 2, head: revised.head, source: "revision", revision: 1, outcome: "handed-over", acceptance: { state: "passed" } }]);
-  }, 90_000);
+  // 2026-11-29 owner: the AI check informs the owner's test; it never holds the candidate back.
+  it("hands a candidate the AI check misses to the owner, with the miss as advice only", async () => {
+    const reviews: ReviewRequest["request"][] = [];
+    const f = await fixture(false, false, false, "claude", { checks: passChecks, session: writer(["after"]) as never,
+      reviewSession: verdictReview({ a1: "missed" }, reviews) as never });
+    const { id, view } = await launch(f);
+    expect(view).toMatchObject({ phase: "uat-ready", canRequestChanges: false, canHandOver: false, uat_findings: [],
+      acceptance: { state: "paused", counts: { met: 2, missed: 1, unclear: 0 } } });
+    expect(view.handover!.binding!.source_revision).toBe(view.head);
+    expect(view.acceptance!.criteria.find(entry => entry.id === "a1")).toMatchObject({ state: "missed", evidence: ["fixture evidence for a1"] });
+    expect(view.candidates).toMatchObject([{ n: 1, head: view.head, outcome: "handed-over", acceptance: { state: "paused" } }]);
+    expect(view.activity.map((row: { summary: string | null }) => row.summary)).toContain("AI check · 2 met · 1 missed · 0 unclear");
+    await expect(f.lane.requestChanges(id, view.head!)).rejects.toThrow("Request changes needs a paused acceptance check or a failed owner test");
+    expect(reviews).toHaveLength(1);
+  }, 60_000);
 
-  it("never retries, honours the revision limit and stops without Handover", async () => {
-    const f = await fixture(false, false, false, "claude", { checks: passChecks, session: writer(["after", "after 2", "after 3"]) as never,
-      reviewSession: verdictReview({ a1: "missed" }) as never });
+  it("starts testing a run paused under the earlier rule, as it is", async () => {
+    const f = await fixture(false, false, false, "claude", { checks: passChecks, reviewSession: verdictReview({ a1: "missed" }) as never });
+    const { id, view: ready } = await launch(f);
+    const record = JSON.parse(f.store.getRun(id).base_manifest_json);
+    f.store.updateRun(id, { base_manifest_json: { ...record, phase: "acceptance-paused", handover_id: null } });
+    const paused: LocalRunView = await f.lane.detail(id);
+    expect(paused).toMatchObject({ phase: "acceptance-paused", handover: null, canHandOver: true, canStop: true });
+    await expect(f.lane.handOver(id, "0".repeat(40))).rejects.toThrow("Candidate changed");
+    const routed = await routeLocal({ method: "POST", path: "/api/delivery/v2/local", loopbackPeer: true,
+      body: { action: "hand-over", run_id: id, expected_head: ready.head } }, { kind: "browser" }, { local: f.lane });
+    expect(routed).toMatchObject({ status: 200 });
+    const view: LocalRunView = await f.lane.detail(id);
+    expect(view).toMatchObject({ phase: "uat-ready", head: ready.head, canHandOver: false,
+      handover: { handover_id: ready.handover!.handover_id, binding: { source_revision: ready.head } } });
+    expect(view.activity.map((row: { summary: string | null }) => row.summary)).toContain("Owner started testing");
+    await expect(f.lane.handOver(id, ready.head!)).rejects.toThrow("Start testing needs a paused run");
+  }, 60_000);
+
+  it("never retries, honours the revision limit, and a candidate still failing is discarded", async () => {
+    const f = await fixture(false, false, false, "claude", { checks: passChecks, session: writer(["after", "after 2", "after 3"]) as never });
     const launched = await launch(f);
     const id = launched.id;
     let view = launched.view;
     for (const n of [1, 2]) {
+      failTest(f, view.handover!);
       await f.lane.requestChanges(id, view.head!);
       await f.lane.wait(id);
       view = await f.lane.detail(id);
-      expect(view).toMatchObject({ phase: "acceptance-paused", revisions_used: n, handover: null });
+      expect(view).toMatchObject({ phase: "uat-ready", revisions_used: n, uat_findings: [] });
     }
-    expect(view.canRequestChanges).toBe(false);
+    failTest(f, view.handover!);
+    view = await f.lane.detail(id);
+    expect(view).toMatchObject({ canRequestChanges: false, uat_findings: [{ id: "uat:greeting" }] });
     await expect(f.lane.requestChanges(id, view.head!)).rejects.toThrow("revision-limit-reached: 2 of 2");
-    const workspace = view.workspace;
-    const stopped: LocalRunView = await f.lane.stop(id, view.head!);
-    expect(stopped).toMatchObject({ phase: "stopped", handover: null });
-    expect(f.store.getRun(id)).toMatchObject({ lifecycle: "CLOSED", closed_outcome: "stopped" });
-    expect(stopped.cleaned_at).toBeTruthy();
-    expect(existsSync(workspace)).toBe(false);
-    expect(stopped.candidates!.map(entry => entry.outcome)).toEqual(["revision-requested", "revision-requested", "stopped"]);
-    for (const entry of stopped.candidates!) expect(existsSync(join(f.root, entry.patch!))).toBe(true);
-    expect(stopped.revisions!.map(entry => entry.state)).toEqual(["sealed", "sealed"]);
     await expect(f.lane.stop(id)).rejects.toThrow("Stop needs a paused acceptance check");
-  }, 120_000);
+    const workspace = view.workspace;
+    // Mark failed on Test steps: the storage preview's witness, then Discard.
+    const plan = await f.lane.storage({ run_id: id });
+    const item = plan.runs.find((entry: { run_id: string }) => entry.run_id === id)!;
+    await f.lane.discard(id, item.witness);
+    const closed: LocalRunView = await f.lane.detail(id);
+    expect(f.store.getRun(id)).toMatchObject({ lifecycle: "CLOSED", closed_outcome: "discarded" });
+    expect(existsSync(workspace)).toBe(false);
+    expect(closed.revisions!.map(entry => entry.state)).toEqual(["sealed", "sealed"]);
+    for (const entry of closed.candidates!) expect(existsSync(join(f.root, entry.patch!))).toBe(true);
+  }, 150_000);
 
+  // A run pauses before Handover only when its test steps are incomplete.
   it("restores the paused candidate when a revision fails Verify", async () => {
-    let call = 0;
+    let call = 0, built = 0;
     const f = await fixture(false, false, false, "claude", {
       checks: async () => { const results = await passChecks(); if (++call === 2) results[2] = { ...results[2], exit: 1, stdout: "revision broke a test" }; return results; },
-      session: writer(["after", "after, broken"]) as never, reviewSession: verdictReview({ a1: "missed" }) as never });
+      session: (async ({ request }: Session) => {
+        const value = ["after", "after, broken"][Math.min(built++, 1)];
+        put(request.workspace.root, "greeting.txt", value + "\n");
+        if (built > 1) put(request.workspace.root, ".delivery-handover.json", handover(value));
+        return { status: "finished", observations: { nativeOutcome: "succeeded" } };
+      }) as never });
     const { id, view: paused } = await launch(f);
+    expect(paused).toMatchObject({ phase: "acceptance-paused", canHandOver: false, canRequestChanges: true });
     await f.lane.requestChanges(id, paused.head!);
     await f.lane.wait(id);
     const view: LocalRunView = await f.lane.detail(id);
@@ -1521,7 +1529,8 @@ describe("DLV-175 Acceptance Check, Request changes and Stop", () => {
         const value = ["after", "after, broken", "after, fixed"][Math.min(instructions.length, 2)];
         instructions.push(request.instruction);
         put(request.workspace.root, "greeting.txt", value + "\n");
-        put(request.workspace.root, ".delivery-handover.json", handover(value));
+        // The first build leaves out its test steps, so the run pauses before Handover.
+        if (instructions.length > 1) put(request.workspace.root, ".delivery-handover.json", handover(value));
         return { status: "finished", observations: { nativeOutcome: "succeeded" } };
       }) as never,
       reviewSession: verdictReview({ a1: "missed" }, reviews) as never });
@@ -1540,24 +1549,19 @@ describe("DLV-175 Acceptance Check, Request changes and Stop", () => {
     expect(instructions[2]).toContain("revision 1 of 2 of DLV-900");
     expect(instructions[2]).toContain("An earlier attempt at this revision failed at Verify");
     expect(instructions[2]).toContain("Its changes are applied in this worktree, uncommitted.");
-    expect(view).toMatchObject({ phase: "acceptance-paused", revisions_used: 1, canReuseAttempt: false,
+    expect(view).toMatchObject({ phase: "uat-ready", revisions_used: 1, canReuseAttempt: false,
       revisions: [{ n: 1, state: "failed" }, { n: 2, ordinal: 1, state: "sealed", after: { n: 1, reused: true } }] });
     expect(git(view.workspace, "log", "-1", "--format=%s")).toBe("Revise DLV-900 (revision 1)");
     expect(criterionIds(reviews.at(-1)!.instruction)).toEqual(["outcome", "a1", "note2", "uat"]);
     expect(reviews.at(-1)!.instruction).toContain("[note2] (Owner revision note) Make it louder.");
   }, 120_000);
 
-  it("lets the owner check again only when the reviewer gave no verdict", async () => {
-    let broken = true;
-    const f = await fixture(false, false, false, "claude", { checks: passChecks, reviewSession: (async (input: ReviewRequest) => broken
-      ? { status: "finished", observations: { nativeOutcome: "succeeded", finalText: "Looks fine to me." } }
-      : passingReview(input)) as never });
-    const { id, view } = await launch(f);
-    expect(view).toMatchObject({ phase: "acceptance-paused", canRecheckAcceptance: true, acceptance: { error: "The reviewer returned no verdict", counts: { met: 0 } } });
-    broken = false;
-    await f.lane.recheckAcceptance(id);
-    await f.lane.wait(id);
-    expect(await f.lane.detail(id)).toMatchObject({ phase: "uat-ready", revisions_used: 0, acceptance: { state: "passed" } });
+  it("hands over even when the reviewer gives no verdict, and keeps the reason", async () => {
+    const f = await fixture(false, false, false, "claude", { checks: passChecks, reviewSession: (async () =>
+      ({ status: "finished", observations: { nativeOutcome: "succeeded", finalText: "Looks fine to me." } })) as never });
+    const { view } = await launch(f);
+    expect(view).toMatchObject({ phase: "uat-ready", canRecheckAcceptance: false, acceptance: { error: "The reviewer returned no verdict", counts: { met: 0 } } });
+    expect(view.handover!.binding!.source_revision).toBe(view.head);
   }, 60_000);
 
   // DLV-184 (HUB-87 UAT, 2026-11-28): a handed-over candidate whose owner test failed is revised in place.
@@ -1671,12 +1675,12 @@ describe("DLV-175 Acceptance Check, Request changes and Stop", () => {
     it("is missed when the test already passes before the fix", async () => {
       const { view } = await bug({ title: "instructions exist", expect: "Fixture instructions", file: "CLAUDE.md" }, "expected");
       expect(proof(view)).toMatchObject({ state: "missed", evidence: ["Passes before the fix, so it does not prove the bug fixed", expect.any(String), expect.any(String)] });
-      expect(view).toMatchObject({ phase: "acceptance-paused", handover: null });
+      expect(view).toMatchObject({ phase: "uat-ready", acceptance: { state: "paused" } });
     }, 60_000);
     it("is unclear when the base fails for another reason", async () => {
       const { view } = await bug({ title: "greeting reads after", expect: "after" }, "expected 'nothing' to be 'after'");
       expect(proof(view)).toMatchObject({ state: "unclear", evidence: ["Failed on the base for a different reason", expect.any(String), expect.any(String)] });
-      expect(view.phase).toBe("acceptance-paused");
+      expect(view.phase).toBe("uat-ready");
     }, 60_000);
   });
 });

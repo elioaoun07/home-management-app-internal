@@ -10,6 +10,7 @@ const tracePoints = 33;
 const outcomes = ["passed", "failed", "inconclusive"] as const;
 const colors = {
   owner: new T.Color("#ffc37b"),
+  ai: new T.Color("#9cdeec"),
   fault: new T.Color("#e79d6b"),
   passed: new T.Color("#98e9ba"),
   failed: new T.Color("#ffc27e"),
@@ -202,7 +203,7 @@ export function createIllumination(scene: T.Scene, room: Room) {
       trace.visible = index === 0 || signal.kind === "edit";
     }
   }
-  function paint(now: number, state: WorldState, sphere: Sphere, area: Area, animate: boolean, ambient: boolean) {
+  function paint(now: number, state: WorldState, sphere: Sphere, area: Area, animate: boolean, ambient: boolean, liftCall: T.Vector3 | null) {
     const { lighting } = state;
     room.faultCable.set(room.deck === "ai" ? lighting.faultZone : null);
     room.faultCable.paint(now / 1000, animate && area === "room");
@@ -261,16 +262,16 @@ export function createIllumination(scene: T.Scene, room: Room) {
     coreLight.intensity = lighting.failed ? 0 : 6 + energy * 13 + boost * 12;
 
     const ownerFloor = room.deck === "owner";
-    const station = ownerFloor ? room.ownerLight?.source : state.currentZone && room.markers.get(state.currentZone);
+    const station = liftCall ?? (ownerFloor ? room.ownerLight?.source : state.currentZone && room.markers.get(state.currentZone));
     halo.visible = pointer.visible = area === "room" && !!station;
     if (station && halo.visible) {
       const pulse = animate && (!state.replay || state.playing) ? (1 - Math.cos(now * .0025)) * .5 : 0;
-      const tint = ownerFloor || lighting.owner ? colors.owner : sphere.tint;
+      const tint = liftCall && state.step ? colors[state.step.room] : ownerFloor || lighting.owner ? colors.owner : sphere.tint;
       halo.position.set(station.x, .055, station.z);
-      halo.scale.setScalar(1 + pulse * .18);
+      halo.scale.setScalar((liftCall ? .64 : 1) * (1 + pulse * .18));
       halo.material.color.copy(tint);
       halo.material.opacity = .91 - pulse * .31;
-      pointer.position.set(station.x, 2.22 + pulse * .13, station.z);
+      pointer.position.set(station.x, (liftCall ? 1.83 : 2.22) + pulse * .13, station.z);
       pointer.material.color.copy(tint).lerp(sparkMaterial.color, .40);
     }
 
@@ -366,5 +367,6 @@ export function createIllumination(scene: T.Scene, room: Room) {
   }
   return { play, pulseOwner, clear, paint, opticalObjects: [leader.mesh, current.mesh, spark, halo, pointer, ...traces],
     get activeDesk() { return halo.visible ? halo.position : null; },
+    get activePointer() { return pointer.visible ? pointer.position : null; },
     get flying() { return !!(flight || ownerPulse); }, get steady() { return steady; }, resetClock() { prior = 0; } };
 }

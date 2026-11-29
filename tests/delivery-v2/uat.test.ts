@@ -429,4 +429,36 @@ describe("findings of the owner's test", () => {
     expect(findings).toHaveLength(3);
     expect(uatFindings(null)).toEqual([]);
   });
+
+  // 2026-11-29, HUB-87 r2: a change report sent into revision 1 still read "Feedback open" and offered Request changes again.
+  it("treats a newer revision as a fresh test: reports on an older one neither block sign-off nor count as findings", () => {
+    const root = tempRoot();
+    const h = ready(root);
+    submitFeedback({ root, handover_id: h.handover_id, revision: 1, scenario_id: "T-1", step: 2, classification: "change",
+      observation: "Show the saved total", command_id: cmd(), actor: "owner", now: at(2) });
+    expect(viewOne({ root, handover_id: h.handover_id, now: at(3) })!.blockers.map((blocker: Loose) => blocker.code)).toContain("feedback-unresolved");
+    const r2: Loose = freezeHandover({ root, subject, binding: bindRun(runCtx({ candidate_id: "cand-2" }).run), environment: { target: "local", build: "b2" },
+      content: content(), criteria: ["AC-1", "AC-2"], ready: true, now: at(4) });
+    expect(r2.handover.revision).toBe(2);
+    const ctx = () => runCtx({ candidate_id: "cand-2" });
+    const view = viewOne({ root, handover_id: h.handover_id, contextFor: ctx, now: at(5) })!;
+    expect(view.feedback).toHaveLength(1);
+    expect(view.blockers.map((blocker: Loose) => blocker.code)).not.toContain("feedback-unresolved");
+    expect(uatFindings(view)).toEqual([]);
+    for (const id of ["T-1", "T-2"]) expect(recordResult({ root, handover_id: h.handover_id, revision: 2, scenario_id: id, result: "pass", command_id: cmd(), actor: "owner", now: at(6) }).ok).toBe(true);
+    expect(signOff({ root, handover_id: h.handover_id, revision: 2, command_id: cmd(), actor: "owner", now: at(7), context: ctx() })).toMatchObject({ ok: true });
+  });
+
+  it("counts a Local candidate the supervisor froze as available, and nothing else without a confirmation", () => {
+    const root = tempRoot();
+    const head = "b6d200eef8f899ea1ccd5c761dfc2ebd0710dc66";
+    const local = (source: Loose, build = head) => freezeHandover({ root, subject: { delivery_ref: `local:${source.ref}`, work_id: "HUB-87", campaign: "Hub & ERA", title: "Mop" },
+      binding: bindDirect({ delivery_ref: `local:${source.ref}`, source_revision: head }), environment: { target: "local", build }, content: content(), source, ready: true, now: T0 }) as Loose;
+    const supervised = local({ kind: "local-supervisor", ref: "run-a" });
+    expect(viewOne({ root, handover_id: supervised.handover.handover_id, now: at(1) })!.availability).toEqual({ state: "available", evidence: "Local candidate" });
+    const imported = local({ kind: "import", ref: "run-b" });
+    expect(viewOne({ root, handover_id: imported.handover.handover_id, now: at(1) })!.availability.state).toBe("unknown");
+    const otherBuild = local({ kind: "local-supervisor", ref: "run-c" }, "f34f5c64fe9c9c25573193bfb807cfbe5ebc2ea6");
+    expect(viewOne({ root, handover_id: otherBuild.handover.handover_id, now: at(1) })!.availability.state).toBe("unknown");
+  });
 });

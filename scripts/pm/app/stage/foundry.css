@@ -92,6 +92,25 @@
   left: 12px;
   z-index: 4;
 }
+.board-world:has(> .courier-berth) {
+  container-type: inline-size;
+}
+.board-world, .owner-room {
+  --dock-width: clamp(108px, 22cqw, 176px);
+  --dock-height: calc(var(--dock-width) * .56 + 36px);
+}
+.courier-berth {
+  position: absolute;
+  z-index: 3;
+  width: var(--dock-width);
+  left: clamp(6px, calc(var(--courier-x, 74%) - var(--dock-width) / 2), calc(100% - var(--dock-width) - 6px));
+  top: clamp(4px, calc(var(--courier-y, 35%) - var(--dock-height) - var(--sign-clearance, 0px)), calc(100% - var(--dock-height) - 4px));
+}
+.board-world > .courier-berth {
+  /* Station nameplates stay screen-sized as the camera fits a narrow board. */
+  --sign-clearance: max(0px, calc(52px - 10cqw));
+  transition: left var(--courier-cut, 0s), top var(--courier-cut, 0s);
+}
 .board-floor-marks {
   position: absolute;
   inset: 0;

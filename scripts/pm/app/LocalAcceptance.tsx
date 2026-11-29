@@ -1,36 +1,9 @@
 import { useState } from "react";
-import { Check, CircleAlert, CircleHelp, X } from "lucide-react";
-import type { LocalAct, LocalAcceptanceCriterion, LocalRunView, LocalUatFinding } from "./LocalDelivery";
+import { Check, CircleHelp, X } from "lucide-react";
+import type { LocalAct, LocalAcceptanceCriterion, LocalRunView } from "./LocalDelivery";
 import "./local-acceptance.css";
 
 const marks = { met: Check, missed: X, unclear: CircleHelp };
-
-/** DLV-184: what the owner's test found, in the owner's words, step detail behind a disclosure. */
-export function UatFindings({ findings }: { findings: LocalUatFinding[] }) {
-  return (
-    <ul className="local-acceptance-list" aria-label="UAT findings">
-      {findings.map((finding) => {
-        const Mark = finding.state === "blocked" ? CircleAlert : X;
-        return (
-          <li key={finding.id} data-state="missed">
-            <Mark size={16} aria-hidden />
-            <details>
-              <summary>
-                <strong>{finding.title ?? finding.source}</strong>
-                <span>{finding.note || finding.text}</span>
-                <small>{finding.state}{finding.step ? ` · step ${finding.step}` : ""}</small>
-              </summary>
-              <ul>
-                {finding.action && <li>{finding.action}</li>}
-                {finding.expected && <li>{finding.expected}</li>}
-              </ul>
-            </details>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
 
 /** DLV-175: each criterion's verdict, evidence behind a disclosure. */
 export function AcceptanceVerdict({ criteria }: { criteria: LocalAcceptanceCriterion[] }) {
@@ -66,7 +39,8 @@ function repoRelative(text: string | undefined, workspace: string | undefined) {
     .reduce((value, prefix) => value.split(prefix + "\\").join("").split(prefix + "/").join(""), text);
 }
 
-/** The Acceptance Check result and, while it is paused, the owner's decision. */
+/** The Test station: the owner's test in one line, the AI check folded away, and an action only
+ * when the run waits on the owner here (2026-11-29: the AI check never holds a candidate back). */
 export function LocalAcceptance({ run, busy, act, readOnly = false }: {
   run: LocalRunView;
   busy: boolean;
@@ -78,27 +52,25 @@ export function LocalAcceptance({ run, busy, act, readOnly = false }: {
   const lastFailed = unfinished && (unfinished.state === "failed" || unfinished.state === "cancelled") && unfinished.from_head === run.head ? unfinished : null;
   const [note, setNote] = useState(lastFailed?.note ?? "");
   const [confirmStop, setConfirmStop] = useState(false);
-  const recheck = !readOnly && run.canRecheckAcceptance && (
+  const recheck = !readOnly && run.canRecheckAcceptance && !run.canHandOver && (
     <button className="secondary" disabled={busy} onClick={() => act("check-acceptance")}>Check again</button>
   );
   if (run.phase === "accepting")
     return (
       <section className="local-acceptance" aria-label="Acceptance check">
-        <h3 role="status">Checking acceptance</h3>
+        <h3 role="status">AI check running</h3>
         {recheck}
       </section>
     );
   const acceptance = run.acceptance;
   if (!acceptance) return null;
   const paused = run.phase === "acceptance-paused";
-  // DLV-184: a failed owner test of the handed-over candidate is decided here too.
-  const tested = run.phase === "uat-ready" ? run.uat_findings ?? [] : [];
-  const deciding = paused || tested.length > 0;
   const { met, missed, unclear } = acceptance.counts;
   const head = run.head ?? undefined;
-  // The verdict belongs to one sealed candidate; after a failed revision it is the earlier one.
-  const candidate = run.candidates?.find((entry) => entry.head === acceptance.head) ?? run.candidates?.at(-1);
-  const checkedAt = acceptance.finished_at ? new Date(acceptance.finished_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
+  const scenarios = run.phase === "uat-ready" ? run.handover?.scenarios ?? [] : [];
+  const required = scenarios.filter((scenario) => scenario.required);
+  const passed = required.filter((scenario) => scenario.result === "pass").length;
+  const failed = scenarios.filter((scenario) => scenario.result === "fail" || scenario.result === "blocked").length;
   const failedDetail = lastFailed?.state === "failed" ? repoRelative(lastFailed.failure?.detail, run.workspace) : "";
   return (
     <section className="local-acceptance" aria-label="Acceptance check" data-state={acceptance.state}>
@@ -111,34 +83,35 @@ export function LocalAcceptance({ run, busy, act, readOnly = false }: {
           {failedDetail && <pre>{failedDetail}</pre>}
         </div>
       )}
-      {tested.length > 0 && (
-        <>
-          <header>
-            <h3>UAT</h3>
-            <span>{tested.filter((finding) => finding.state !== "open").length} failed</span>
-          </header>
-          <UatFindings findings={tested} />
-        </>
+      {scenarios.length > 0 && (
+        <header>
+          <h3>UAT</h3>
+          <span>{run.handover?.signoff ? "Signed off" : `${passed} of ${required.length} passed${failed ? ` · ${failed} failed` : ""}`}</span>
+        </header>
       )}
-      <header>
-        <h3>Acceptance{candidate ? ` · candidate ${candidate.n}` : ""}</h3>
-        <span>{met} met · {missed} missed · {unclear} unclear{checkedAt ? ` · ${checkedAt}` : ""}</span>
-      </header>
+      {paused && acceptance.handover_error && <p className="merge-note">Test steps incomplete · {acceptance.handover_error}</p>}
       {acceptance.error && <p className="merge-note">{acceptance.error}</p>}
-      <AcceptanceVerdict criteria={acceptance.criteria} />
-      {deciding && !readOnly && (
+      <details className="local-acceptance-ai">
+        <summary>AI check · {met} met{missed ? ` · ${missed} missed` : ""}{unclear ? ` · ${unclear} unclear` : ""}</summary>
+        <AcceptanceVerdict criteria={acceptance.criteria} />
+      </details>
+      {paused && !readOnly && (
         <div className="local-acceptance-decision">
-          <textarea aria-label="Notes" placeholder="Notes" maxLength={4000} value={note}
-            onChange={(event) => setNote(event.target.value)} />
+          {!run.canHandOver && run.canRequestChanges && (
+            <textarea aria-label="Notes" placeholder="Notes" maxLength={4000} value={note} onChange={(event) => setNote(event.target.value)} />
+          )}
           <div className="gate-actions">
-            <button className="primary" disabled={busy || !run.canRequestChanges || !head}
-              onClick={() => head && act("request-changes", { expected_head: head, ...(note.trim() ? { note: note.trim() } : {}),
-                ...(run.canReuseAttempt ? { reuse_attempt: "true" } : {}) })}>
-              {lastFailed ? "Retry revision" : "Request changes"}
-            </button>
-            <span className="local-acceptance-budget">{run.revisions_used ?? 0} of {run.revision_limit ?? 2}</span>
+            {run.canHandOver ? (
+              <button className="primary" disabled={busy || !head} onClick={() => head && act("hand-over", { expected_head: head })}>Start testing</button>
+            ) : run.canRequestChanges && (
+              <button className="primary" disabled={busy || !head}
+                onClick={() => head && act("request-changes", { expected_head: head, ...(note.trim() ? { note: note.trim() } : {}),
+                  ...(run.canReuseAttempt ? { reuse_attempt: "true" } : {}) })}>
+                {lastFailed ? "Retry revision" : "Request changes"}
+              </button>
+            )}
             {recheck}
-            {!paused ? null : confirmStop ? (
+            {confirmStop ? (
               <>
                 <button className="secondary" disabled={busy || !run.canStop}
                   onClick={() => act("stop", head ? { expected_head: head } : undefined)}>Confirm stop</button>
@@ -152,7 +125,7 @@ export function LocalAcceptance({ run, busy, act, readOnly = false }: {
       )}
       {!!run.revisions?.length && (
         <details className="local-acceptance-history">
-          <summary>Revisions</summary>
+          <summary>Revisions · {run.revisions_used ?? 0} of {run.revision_limit ?? 2}</summary>
           <ol>
             {run.revisions.map((revision) => (
               <li key={revision.n}>

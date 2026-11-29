@@ -130,6 +130,14 @@
   grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+.owner-room[data-loaded="false"] > .courier-berth {
+  top: 4px;
+  right: 7%;
+  left: auto;
+}
+.owner-room:has(> .courier-berth) .owner-room-stations[data-layout="schematic"] {
+  top: calc(var(--dock-height) + 10px);
+}
 .owner-room-stations[data-layout="schematic"] .owner-room-station {
   flex-direction: column;
   position: relative;

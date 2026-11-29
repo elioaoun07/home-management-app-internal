@@ -1,7 +1,7 @@
 import * as T from "three";
 export { createLibraryWorld } from "../libraryWorld";
 export { createOwnerWorld } from "../ownerWorld";
-import { canStand, chair, liftCall, liftEntrance, liftPanel, liftPassenger, liftThreshold, ownerStationForZone, ownerStations3D, spawn, stations, type Area, type Floor } from "./layout";
+import { canStand, chair, liftCall, liftEntrance, liftPanel, liftPassenger, liftThreshold, liftPoint, ownerStationForZone, ownerStations3D, spawn, stations, type Area, type Floor } from "./layout";
 import { liftDuration, liftFrame, makeElevator } from "./elevator";
 import { makeRoom, makeSphere, release } from "./art";
 import { chamberReflections } from "./chamber";
@@ -85,6 +85,8 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
   const callMarker = new T.Vector3(liftCall.x, 1.42, liftCall.z);
   const entranceMarker = new T.Vector3(liftEntrance.x, 1.83, liftEntrance.z);
   const cabinMarker = new T.Vector3(liftPanel.x, 1.46, liftPanel.z);
+  // Stand back on portrait screens so both jambs fit below the walk controls.
+  const liftLanding = liftPoint(0, 5.05);
   let interiorPose: Pose = { ...pose }, savedRoom: Pose = { ...pose };
   let resumeCore = false, enteredCore = false;
   let sphere = makeSphere(state.topic, state.finish === "illustrated", software);
@@ -282,7 +284,8 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
       for (const [key, marker] of markers) {
         if ((["previous", "present", "next", "exit"].includes(key)) !== (area === "core")) continue;
         const offset = position.copy(marker).sub(camera.position);
-        const range = key === "core" ? 2.0 : 2.2;
+        const atLiftLanding = marker === callMarker && Math.hypot(pose.x - liftLanding.x, pose.z - liftLanding.z) < .65;
+        const range = atLiftLanding ? 4.8 : key === "core" ? 2.0 : 2.2;
         if (offset.lengthSq() > range * range) continue;
         const dot = offset.normalize().dot(direction);
         if (dot > forward) { target = key; forward = dot; }
@@ -327,7 +330,8 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
     room.marker.position.set(pose.x, .11, pose.z);
     room.marker.rotation.z = pose.yaw;
     const working = state.lighting.working && (!state.replay || state.playing);
-    illumination.paint(now, state, sphere, area, canAnimate(), canAnimate() && working);
+    illumination.paint(now, state, sphere, area, canAnimate(), canAnimate() && working,
+      elevator.beacon.visible ? callMarker : null);
   }
 
   let bufferWidth = 0, bufferHeight = 0, sizeDirty = true, baseFov = 65;
@@ -335,10 +339,16 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
   let lastSteady = false;
   const damage = ambientRegion();
   const noPath: readonly T.Vector3[] = [];
+  function projectElevator() {
+    const step = !ride && state.step && state.step.room !== floor ? state.step : null;
+    elevator.level(floor, step);
+    if (step) host.dataset.liftStep = step.room + ":" + step.id;
+    else delete host.dataset.liftStep;
+  }
   function projectFloor() {
     room.setDeck(floor, state.owner, bufferWidth > 0 && bufferWidth < 550, bufferWidth / Math.max(1, bufferHeight));
     markers = stationMarkers();
-    elevator.level(floor);
+    projectElevator();
     host.dataset.floor = floor;
     still?.invalidate();
   }
@@ -353,6 +363,7 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
     }
     if (frame.done) {
       ride = null;
+      projectElevator();
       delete host.dataset.lift;
       locatedView = null;
       if (state.view === "walk" && !state.paused) host.focus({ preventScroll: true });
@@ -368,6 +379,7 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
     room.outer.visible = true;
     pose = { ...liftPassenger };
     ride = { to: destination, started: performance.now() };
+    projectElevator();
     host.dataset.lift = "moving";
     animateLift(ride.started);
     invalidate();
@@ -450,7 +462,7 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
       }
       if (cached && still?.valid) {
         const w = renderer.domElement.width, h = renderer.domElement.height;
-        const region = damage(camera, w, h, sphere.orb.position, area === "core" ? .96 : 2.06, area === "room" ? activePath ?? noPath : noPath, illumination.activeDesk)
+        const region = damage(camera, w, h, sphere.orb.position, area === "core" ? .96 : 2.06, area === "room" ? activePath ?? noPath : noPath, illumination.activeDesk, illumination.activePointer)
           ?? { x: 0, y: 0, width: w, height: h };
         if (region.width && region.height) {
           const bottom = h - region.y - region.height;
@@ -660,8 +672,11 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
       const wanted = next.floor ?? "ai";
       const floorChanged = (previous.floor ?? "ai") !== wanted;
       if (floorChanged) travelTo(wanted);
-      else if (previous.owner !== next.owner && floor === "owner")
-        room.setDeck(floor, next.owner, bufferWidth < 550, bufferWidth / Math.max(1, bufferHeight));
+      else {
+        if (previous.step?.room !== next.step?.room || previous.step?.id !== next.step?.id) projectElevator();
+        if (previous.owner !== next.owner && floor === "owner")
+          room.setDeck(floor, next.owner, bufferWidth < 550, bufferWidth / Math.max(1, bufferHeight));
+      }
       if (next.paused || next.replay || next.quiet || next.view !== "walk") sound.silence();
       if (becamePaused) clear();
       const frozenReplay = next.replay && !next.playing &&
@@ -711,7 +726,7 @@ export function createWorld(host: HTMLElement, input: WorldControls, initial: Wo
       const owner = floor === "owner" ? ownerStations3D.find(item => `owner:${item.id}` === zone || item.id === mapped) : undefined;
       const station = floor === "owner" ? owner : sdk;
       if (zone !== "lift" && !station) return;
-      pose = { ...pose, ...(station?.arrival ?? liftThreshold) };
+      pose = { ...pose, ...(station?.arrival ?? (bufferWidth < bufferHeight ? liftLanding : liftThreshold)) };
       const target = zone === "lift" ? entranceMarker : owner ? room.ownerMarkers.get(owner.id) : room.markers.get(zone);
       if (target) standLook(target);
       clear(); transition = null; invalidate();
