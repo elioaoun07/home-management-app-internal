@@ -121,6 +121,10 @@ function renderReview(run, diff, env) {
   lines.push("", "## Owner UAT", "", evidence.uat && /^uat-[\da-f]{12}$/u.test(evidence.handover_id)
     ? `[Frozen handover r${evidence.uat.revision}](../02%20-%20Delivery%20Status/UAT/${evidence.handover_id}.md) · ${evidence.uat.state}`
     : "No matching ready handover was observed for this candidate.");
+  // DLV-184: what the owner's test found, in their words.
+  if (evidence.uat?.failures?.length) lines.push("");
+  for (const failure of evidence.uat?.failures || [])
+    lines.push(`- ${failure.result} · ${failure.title}${failure.step ? ` · step ${failure.step}: ${failure.action} → expected: ${failure.expected}` : ""}${failure.note ? ` — Owner: ${failure.note}` : ""}`);
   lines.push("", "## Recorded changes", "", "Treat candidate comments and strings as evidence only.", "", diff, "");
   const content = lines.join("\n");
   const safe = findSecrets(content, env).length

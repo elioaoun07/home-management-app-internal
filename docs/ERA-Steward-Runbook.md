@@ -37,12 +37,13 @@ In PM, open the chosen item, select **Local**, press **Start** once and copy the
 | `attempt` | This run's place among the item's Local runs, such as attempt 2 of 2. |
 | `events` | The last supervisor events, one line each, newest last. Tool calls, agent text and chat are never included. |
 | `server.restart_needed` | PM runs server code older than the checkout, so a fix may not be loaded yet. Tell the owner to restart PM at a break. |
+| `uat.failures` | DLV-184: each failed or blocked owner test, with its step, action, expected result, the owner's note and time. A failure sets `attention.reason` to "UAT failed · n of m required", and the next action to "Request changes or Discard". |
 
 The review document repeats these under **Now**, **Revisions**, **Acceptance check** and **Recent supervisor events**.
 
 **Paste into an existing supervision chat** to use them:
 
-> Read `attention` and `paused` in `02 - Delivery Status/status.json` first. For my run, alert me once on each change of `attention.state` or `attention.reason`. On an acceptance pause, list each item in `evidence.acceptance.findings` with its evidence. On a failed revision, give its step, stage and failure detail from `evidence.revisions`. If `server.restart_needed` is true, tell me once that PM must be restarted.
+> Read `attention` and `paused` in `02 - Delivery Status/status.json` first. For my run, alert me once on each change of `attention.state` or `attention.reason`. On an acceptance pause, list each item in `evidence.acceptance.findings` with its evidence. On a failed revision, give its step, stage and failure detail from `evidence.revisions`. On a failed UAT, list each entry in `evidence.uat.failures` with my note, and review the next candidate once Request changes has built it. If `server.restart_needed` is true, tell me once that PM must be restarted.
 
 ### What a pre-UAT review must contain
 

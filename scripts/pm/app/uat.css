@@ -590,3 +590,42 @@
     padding: 0;
   }
 }
+
+/* DLV-184: Request changes after a failed Local test, and one report row per failed result. */
+.uat-revise {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.uat-revise textarea {
+  width: 100%;
+  min-height: 56px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+.uat-revise-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.uat-revise-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.uat-failed-row {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}

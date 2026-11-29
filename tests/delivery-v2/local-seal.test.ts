@@ -19,11 +19,11 @@ const git = (root: string, ...args: string[]) => execFileSync("git", args, { cwd
 const put = (root: string, path: string, value: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), value); };
 const PM = "ERA Notes/10 - Project Management";
 
-async function hookLane(hookSource: string) {
+async function hookLane(hookSource: string, setup?: (root: string) => void) {
   const parent = mkdtempSync(join(tmpdir(), "era-seal-")); roots.push(parent);
   const root = join(parent, "repo");
   mkdirSync(root); git(root, "init", "-b", "main"); git(root, "config", "user.email", "fixture@example.invalid"); git(root, "config", "user.name", "Fixture");
-  put(root, ".gitignore", "node_modules/\n.delivery/\n");
+  put(root, ".gitignore", "node_modules/\n.delivery/\n*.tsbuildinfo\n");
   put(root, "CLAUDE.md", "Fixture instructions\n");
   put(root, `${PM}/Delivery/4 - Checklist.md`, "# Checklist\n\n## Next\n\n- [ ] **DLV-900** Change the greeting — [criteria](<Delivery — Master Book.md#dlv-900>) _(friction - S)_\n");
   put(root, `${PM}/Delivery/Delivery — Master Book.md`, "# Delivery\n\n## Acceptance Criteria Index\n\n### DLV-900\n\n**Outcome:** greeting changes\n\n- **Acceptance:** changed greeting\n- **UAT:** pending\n\n## Shipped Log\n");
@@ -39,6 +39,7 @@ async function hookLane(hookSource: string) {
   const quote = (value: string) => `'${value.replace(/\\/gu, "/").replace(/'/gu, `'"'"'`)}'`;
   put(root, ".git/hooks/pre-commit", `#!/bin/sh\n${quote(process.execPath)} ${quote(script)}\n`);
   if (process.platform !== "win32") chmodSync(join(root, ".git/hooks/pre-commit"), 0o755);
+  setup?.(root);
   const store = openStore({ path: join(root, ".delivery/v2/supervisor.sqlite") }); stores.push(store);
   const credential = join(parent, "subscription"); mkdirSync(credential); put(credential, ".credentials.json", JSON.stringify({ fixture: true }));
   const lane = createLocalLane({ root, store, authenticate: () => ({ ok: true, method: "fixture", directory: credential }),
@@ -146,4 +147,26 @@ it("DLV-178 Stop during the Seal hook kills it, then deletes the worktree, branc
   expect(summaries.some((line: string) => line.startsWith("Seal refused"))).toBe(false);
   expect(summaries).toContain("Delivery files archived and cleaned");
   await expect.poll(() => { try { process.kill(hookPid, 0); return true; } catch { return false; } }, { timeout: 5000 }).toBe(false);
+}, 90_000);
+
+it("DLV-183 seeds the worktree with the last Seal's typecheck state and keeps this Seal's for the next run", async () => {
+  const seen = join(mkdtempSync(join(tmpdir(), "era-seal-seen-")), "seen.txt");
+  roots.push(dirname(seen));
+  const kept = (root: string) => join(root, ".delivery/v2/typecheck-cache/tsbuildinfo.json");
+  // The hook stands in for `tsc --noEmit --incremental`: it reads the state it finds and writes its own.
+  const { root, store, lane, id } = await hookLane(`const fs = require('node:fs');
+    fs.writeFileSync(${JSON.stringify(seen)}, fs.existsSync('tsconfig.tsbuildinfo') ? fs.readFileSync('tsconfig.tsbuildinfo', 'utf8') : 'none');
+    fs.writeFileSync('tsconfig.tsbuildinfo', JSON.stringify({ version: '5.9.2', fileNames: ['./node_modules/pkg/index.d.ts', './greeting.ts'] }));
+    process.stdout.write('Running TypeScript check...\\n');`, root => {
+    put(root, ".delivery/v2/typecheck-cache/tsbuildinfo.json", JSON.stringify({ modules: "../../repo/.delivery/local/local-old/dependencies/node_modules",
+      info: { version: "5.9.2", fileNames: ["../../repo/.delivery/local/local-old/dependencies/node_modules/pkg/index.d.ts", "./greeting.ts"], root: [2] } }));
+  });
+  await lane.wait(id);
+  expect(JSON.parse(store.getRun(id).base_manifest_json).phase).toBe("uat-ready");
+  expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({ version: "5.9.2", fileNames: ["./node_modules/pkg/index.d.ts", "./greeting.ts"], root: [2] });
+  expect(store.listActivity(id).map((row: { summary: string }) => row.summary)).toContain("Typecheck cache seeded");
+  expect(JSON.parse(readFileSync(kept(root), "utf8"))).toEqual({ modules: "./node_modules",
+    info: { version: "5.9.2", fileNames: ["./node_modules/pkg/index.d.ts", "./greeting.ts"] } });
+  // The seeded file is ignored by git, so it never joins the candidate's commit.
+  expect(git(JSON.parse(store.getRun(id).base_manifest_json).workspace, "show", "--name-only", "--format=", "HEAD")).not.toContain("tsbuildinfo");
 }, 90_000);

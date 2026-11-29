@@ -120,6 +120,22 @@ export interface LocalRunView {
   canRecheckAcceptance?: boolean;
   /** This run's place among the item's Local runs. */
   attempt?: { n: number; of: number };
+  /** DLV-184: what the owner's test of the handed-over candidate found wrong. */
+  uat_findings?: LocalUatFinding[];
+}
+export interface LocalUatFinding {
+  id: string;
+  source: string;
+  state: "fail" | "blocked" | "open";
+  scenario_id: string | null;
+  title: string | null;
+  step: number | null;
+  action: string;
+  expected: string;
+  note: string;
+  at: string | null;
+  text: string;
+  evidence: string[];
 }
 export type LocalVerdict = "met" | "missed" | "unclear";
 export interface LocalAcceptanceCriterion {
@@ -160,7 +176,9 @@ export interface LocalRevision {
   requested_at: string;
   from_head: string;
   note: string | null;
-  findings: Pick<LocalAcceptanceCriterion, "id" | "source" | "text" | "state" | "evidence">[];
+  /** DLV-184: "uat" when the owner's test, not the acceptance check, asked for it. */
+  kind?: "uat";
+  findings: (Pick<LocalAcceptanceCriterion, "id" | "source" | "text" | "evidence"> & { state: LocalVerdict | LocalUatFinding["state"] })[];
   state: "building" | "sealed" | "failed" | "cancelled";
   to_head?: string;
   finished_at?: string;

@@ -353,6 +353,34 @@ No live provider run.
 - **Implementation:** done. The selected item's PM receipt and exact file changes are computed before Merge. Commit preserves unrelated staging. Push previews every outgoing commit and pins the expected remote tip. A remote read can verify an external push. The authenticated fixture exercised separate merge, commit and publication with two remotes and parallel owner work.
 - **UAT:** pending. [Real publication witness](<../../../docs/Delivery-UAT.md#local-delivery-from-start-to-push--dlv-168>).
 
+### DLV-184
+
+**Outcome:** When the owner's test of a handed-over Local candidate fails, the owner presses Request changes once. The run revises the same candidate with the failed steps and the owner's notes, and nothing has to be typed twice.
+**Kind:** bug
+**Source:** owner, 2026-11-28, HUB-87 run `local-62e2da5d`: "I wrote the failure behaviour on step 2. When i clicked needs changes, why is it asking me to put it again? … Is this comment taken into consideration when i discard and run again? … I feel like i still need to count a lot on you, while this step should be more autonomous … are those inputs i am setting during my UAT synced to Drive?" Corrects DLV-175: Request changes was offered only after a paused acceptance check; after a failed UAT the only path was Discard, a fresh run from `main`, and a hand edit of the criteria. Needs changes opened on the step on screen (a passed one), and Drive kept reporting "Ready for owner UAT".
+**Touches:** `scripts/delivery-v2/uat.mjs`, `scripts/delivery-v2/local-acceptance.mjs`, `scripts/delivery-v2/local-lane.mjs`, `scripts/pm/app/LocalUatRevision.tsx`, `scripts/pm/app/UatWizard.tsx`, `scripts/pm/app/uatModel.ts`, `scripts/pm/app/LocalAcceptance.tsx`, `scripts/pm/app/LocalDelivery.tsx`, `scripts/pm/app/localBoardActions.ts`, `scripts/pm/app/localRunAttention.ts`, `scripts/pm/app/uat.css`, `scripts/pm/drive-local-status.mjs`, `scripts/pm/drive-publish.mjs`, `scripts/pm/drive-session-review.mjs`, tests
+
+- **Acceptance:** At Ready to test, a failed or blocked owner result, or an open bug or change report, on the unsigned handover bound to the current head enables **Request changes** in the wizard and at the Test station. It shares DLV-175's limit of 2. The revision starts from that candidate in the same worktree. Its instruction lists each failed step with its action, expected result and the owner's note, plus any extra note. The acceptance check of every later candidate judges each finding as a `uat<n>_<k>` criterion. All-met hands over the next revision of the same handover.
+- **Acceptance:** A revision that fails or is cancelled returns to Ready to test on the tested candidate and its handover. It is not counted, and **Retry revision** reuses its kept changes. A changed item section refuses with "Discard this run and start a new one".
+- **Acceptance:** **Needs changes** lists every unreported failed result with its recorded step and note already filled in. Each one gets its own Bug, Change or Comment choice. The step on screen is no longer the target.
+- **Acceptance:** In Drive, a failed test sets the run's `attention` to "UAT failed · n of m required" since the failure time, with the next action "Request changes or Discard". `evidence.uat.failures` carries each step and note, credential-scanned. The UAT document, status **Now** and the session review show the owner's words.
+- **Implementation:** done (2026-11-28).
+- **UAT:** pending. [Owner walkthrough](<../../../docs/Delivery-UAT.md#request-changes-after-a-failed-test--dlv-184>).
+
+### DLV-183
+
+**Outcome:** A Local run's Seal typecheck rechecks only what changed since the last Seal, instead of the whole project.
+**Kind:** friction
+**Source:** owner, 2026-11-28: "speed up the typecheck in Seal too". On HUB-87 (`local-62e2da5d`), with DLV-181's related tests, typecheck was the longest Seal step: 1:59 of 3:26. Each worktree starts without `tsconfig.tsbuildinfo` (gitignored), so `tsc` checks all ~6,350 files from scratch.
+**Touches:** `scripts/delivery-v2/typecheck-cache.mjs`, `scripts/delivery-v2/local-lane.mjs`, `tests/delivery-v2/typecheck-cache.test.ts`, `tests/delivery-v2/local-seal.test.ts`
+
+- **Acceptance:** After every Seal commit attempt, whether it passes or fails, the lane keeps the worktree's `tsconfig.tsbuildinfo` in `.delivery/v2/typecheck-cache/tsbuildinfo.json`. It records the dependency folder as tsc writes it.
+- **Acceptance:** After the dependency install, a fresh worktree gets that file, but only if a kept file exists, the worktree has none, and git ignores `tsconfig.tsbuildinfo`. Only the per-run dependency prefix in `fileNames` is rewritten. The activity log says "Typecheck cache seeded". If seeding fails, the log says "Typecheck cache skipped" and the run continues.
+- **Safety:** tsc rechecks any file whose content hash changed, rechecks files that depend on a changed signature, and ignores a file written by another TypeScript version. A stale or wrong cache costs time, never a missed error. Seeding from the main checkout was ruled out: it holds global `.next/types` files that worktrees lack, and removing a global file makes tsc recheck everything.
+- **Evidence (2026-11-28):** a HEAD copy seeded from the HUB-87 candidate took 63 s and 89 s against 413 s and 335 s cold, on a busy machine. That is the same ratio as Seal's measured 2:26 and 1:59 cold. In that copy, renaming the `safeFetch` export gave the same 150 errors in unchanged importers, seeded or cold. `typecheck-cache.test.ts` runs real tsc across two worktrees whose dependencies sit in different private folders. A dependency change after the cached run must still fail the unchanged file that uses it. `local-seal.test.ts` covers seeding, keeping and git-ignored state through a real Seal.
+- **Implementation:** done (2026-11-28). The cache was pre-seeded from HUB-87's Seal state, so the next run starts warm.
+- **UAT:** pending. Owner: on the next run, the activity shows "Typecheck cache seeded" and Seal's typecheck step takes well under the previous 2 minutes.
+
 ### DLV-182
 
 **Outcome:** Both run-page headers always show Stop, Cancel and Discard. Only the exit the run's state allows is enabled, so the buttons also show which state the run is in.
@@ -2200,6 +2228,8 @@ Read-only preview: `node scripts/delivery-v2/setup-checker-deps.mjs --recipe <re
 - ✅ 2026-11-28 — **DLV-180** Show the candidate's handover summary and a readable Discard on the run page → [record](<../_Archive/Shipped/Delivery.md#dlv-180>)
 - ✅ 2026-11-28 — **DLV-181** Run only the tests related to a delivery's changes at Seal → [record](<../_Archive/Shipped/Delivery.md#dlv-181>)
 - ✅ 2026-11-28 — **DLV-182** Keep Stop, Cancel and Discard visible and enable only the one the run's state allows → [record](<../_Archive/Shipped/Delivery.md#dlv-182>)
+- ✅ 2026-11-28 — **DLV-183** Start each Seal typecheck from the last Seal's incremental state → [record](<../_Archive/Shipped/Delivery.md#dlv-183>)
+- ✅ 2026-11-28 — **DLV-184** Revise a tested candidate in place when the owner's UAT fails → [record](<../_Archive/Shipped/Delivery.md#dlv-184>)
 
 DW-3 conversation search/highlighting shipped 2026-07-16; removed the stale DLV-71 duplicate on 2026-09-10. This is a reconciliation, not a second implementation.
 

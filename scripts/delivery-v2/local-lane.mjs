@@ -12,15 +12,16 @@ import { loadExecutionPolicy } from "./policy.mjs";
 import { makeJobRequest } from "./adapters/adapter.mjs";
 import { parseWorkItems } from "./work-ref.mjs";
 import { idSection } from "../pm/shared/work-id.mjs";
-import { bindDirect, freezeHandover, validateContent, viewOne } from "./uat.mjs";
+import { bindDirect, freezeHandover, uatFindings, validateContent, viewOne } from "./uat.mjs";
 import { REGRESSION_INSTRUCTION, REVISION_LIMIT, SEAL_INSTRUCTION, UAT_CRITERION, acceptanceCriteria, acceptanceInstruction, decideAcceptance,
   findingsOf, isBugItem, noteCriteria, parseVerdict, regressionDeclarations, regressionVerdict, revisionPreamble, revisionSpent, revisionsUsed,
-  runRegressions, sealRepairPrompt } from "./local-acceptance.mjs";
+  runRegressions, sealRepairPrompt, uatCriteria } from "./local-acceptance.mjs";
 import { applyCopy, createPublication, obstructedCopyPath, prepareCopy } from "./local-publication.mjs";
 import { localMessageBodies, normalizeAnswers, normalizeMessage, normalizeQuestion, projectQuestions, readLedger, resumePrompt, writeLedger } from "./local-questions.mjs";
 import { createPreviews } from "./local-preview.mjs";
 import { needsRefreshPlan, refreshCandidate, refreshPlan } from "./local-refresh.mjs";
 import { createLocalStorage, individualDiscard } from "./local-storage.mjs";
+import { BUILD_INFO, hasTypecheckCache, saveTypecheckCache, seedTypecheckCache } from "./typecheck-cache.mjs";
 import { fileURLToPath } from "node:url";
 
 const ASK_SERVER = fileURLToPath(new URL("./local-ask-mcp.mjs", import.meta.url));
@@ -98,6 +99,21 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
   const supervisor = { pid: process.pid, instance: randomUUID() };
   const env = () => localEnvironment();
   const { hookMs = 25 * 60_000, pushMs = 5 * 60_000 } = limits;
+  // DLV-183: each Seal's TypeScript incremental state seeds the next run's worktree.
+  const typecheckCache = join(root, ".delivery/v2/typecheck-cache");
+  async function seedTypecheck(id, workspace) {
+    try {
+      if (!hasTypecheckCache(typecheckCache) || existsSync(join(workspace, BUILD_INFO))) return;
+      // Only a file git ignores: anything else would join the candidate's commit.
+      const ignored = await run("git", ["--no-optional-locks", "check-ignore", "-q", BUILD_INFO], { cwd: workspace, env: env(), timeout: 30_000 });
+      if (ignored.status !== 0 || ignored.error) return;
+      const seeded = seedTypecheckCache({ workspace, cacheDir: typecheckCache });
+      if (seeded.seeded) event(id, "Typecheck cache seeded");
+    } catch (error) { event(id, "Typecheck cache skipped: " + error.message); }
+  }
+  function keepTypecheck(workspace) {
+    try { saveTypecheckCache({ workspace, cacheDir: typecheckCache }); } catch { /* a cache only; the next run checks from scratch */ }
+  }
   async function git(cwd, ...args) {
     const out = await run("git", ["--no-optional-locks", ...args], { cwd, env: env(), timeout: 30_000 });
     if (out.status !== 0 || out.error) throw new Error(`git ${args[0]}: ${out.stderr || out.error?.message || out.status}`);
@@ -486,10 +502,13 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     const paused = d.phase === "acceptance-paused" && s().getRun(id)?.lifecycle !== "CLOSED" && !task;
     const acceptanceInterrupted = d.phase === "accepting" && !task && s().getRun(id)?.lifecycle !== "CLOSED";
     const unfinished = lastUnfinished(d);
+    // DLV-184: what the owner's test of this candidate found wrong; it can be revised in place too.
+    const testedFindings = s().getRun(id)?.lifecycle !== "CLOSED" && !task ? ownerTestFindings(d, handover) : [];
+    const revisable = paused || testedFindings.length > 0;
     return { ...d, phase: visiblePhase(d), publication: publicationPlan, run_id: id, current_head: head, clean, risk: changes.risk, patch: changes.patch,
-      revision_limit: revisionLimit, revisions_used: used, attempt: attemptOf(id, d),
-      canRequestChanges: paused && current && used < revisionLimit, canStop: paused,
-      canReuseAttempt: paused && current && used < revisionLimit && !!unfinished?.attempt_patch,
+      revision_limit: revisionLimit, revisions_used: used, attempt: attemptOf(id, d), uat_findings: testedFindings,
+      canRequestChanges: revisable && current && used < revisionLimit, canStop: paused,
+      canReuseAttempt: revisable && current && used < revisionLimit && !!unfinished?.attempt_patch,
       canRecheckAcceptance: (paused && !!d.acceptance?.error) || acceptanceInterrupted,
       activity: localMessageBodies(window.slice(-200), observed), earlier_activity: window.length > 200, usage: observed?.usage || null,
       handover, questions: chat.questions, messages: chat.messages, parked, preview: apps.view(id), activeCommand: activeCommand(id), cancelCleanupCommands,
@@ -581,6 +600,13 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     const last = (d.revisions || []).at(-1);
     return last && !revisionSpent(last) && last.from_head === d.head ? last : null;
   };
+  /** DLV-184: failed or blocked owner tests and open reports on the candidate handed over now. Only an
+   * unsigned ready handover bound to the current head counts, and never once a merge has begun. */
+  function ownerTestFindings(d, handover) {
+    if (d.phase !== "uat-ready" || d.merge_pending || d.applied || d.committed || d.pushed) return [];
+    if (!handover || handover.handover_id !== d.handover_id || handover.status !== "ready" || handover.signoff) return [];
+    return handover.binding?.source_revision === d.head ? uatFindings(handover) : [];
+  }
   /** This run's place among Local runs of the same item: "attempt 2 of 2". */
   function attemptOf(id, d) {
     // A history-only store (no run listing) still opens the run as its own first attempt.
@@ -641,7 +667,7 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
 
   async function checkAcceptance(id, d, signal) {
     const head = d.head, started_at = at();
-    const criteria = [...acceptanceCriteria(d.work), ...noteCriteria(d.revisions), UAT_CRITERION];
+    const criteria = [...acceptanceCriteria(d.work), ...uatCriteria(d.revisions), ...noteCriteria(d.revisions), UAT_CRITERION];
     let content = null, draft;
     const handoverFile = join(d.workspace, HANDOVER_FILE);
     try {
@@ -721,7 +747,8 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     return true;
   }
 
-  /** A failed or cancelled revision restores the candidate it started from and pauses again. */
+  /** A failed or cancelled revision restores the candidate it started from and pauses again.
+   * One the owner's test asked for (DLV-184) returns to that candidate's tests and handover. */
   async function restoreRevision(id, failure, message, cancelled) {
     const d = dataOf(id), entry = revisionOf(d);
     if (!entry) return false;
@@ -742,29 +769,38 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       : item);
     const candidates = (d.candidates || []).map(item => item.revision === entry.n && !item.outcome ? { ...item, outcome: state } : item);
     const p = entry.previous;
-    save(id, { ...d, phase: "acceptance-paused", head: from, checks: p.checks, risk: p.risk, acceptance: p.acceptance,
+    const tested = entry.kind === "uat" && p.phase === "uat-ready" && !!p.handover_id;
+    const restored = { ...d, phase: tested ? "uat-ready" : "acceptance-paused", head: from, checks: p.checks, risk: p.risk, acceptance: p.acceptance,
       reviewed_head: p.reviewed_head ?? null, reviewed_risk: p.reviewed_risk ?? null, native_ref: p.native_ref ?? null,
-      revision: null, revisions, candidates, parked: null, error: null, failure: null, handover_id: null });
+      revision: null, revisions, candidates, parked: null, error: null, failure: null, handover_id: tested ? p.handover_id : null };
+    save(id, tested ? withCandidate(restored, { outcome: "handed-over" }) : restored);
     const where = cancelled ? "" : ` at ${failure?.step || "an unknown step"}${failure?.stage ? ` (${failure.stage})` : ""}`;
     event(id, `Revision ${entry.ordinal ?? entry.n} ${state}${where} · restored ${from.slice(0, 12)} · not counted`);
     return true;
   }
 
   /** The owner's explicit request: one revision of the paused candidate, within the original scope.
+   * DLV-184: also of a handed-over candidate whose owner test failed; its findings drive the revision.
    * A revision that ended without a candidate is not counted; `reuse` reapplies its kept changes.
    * @param {string} id @param {string} expectedHead @param {string} [note] @param {boolean} [reuse] */
   async function requestChanges(id, expectedHead, note = "", reuse = false) {
     return locked("request-changes", id, async () => {
       const d = dataOf(id), row = s().getRun(id);
-      if (row.lifecycle === "CLOSED" || d.phase !== "acceptance-paused" || tasks.has(id)) throw new Error("Request changes needs a paused acceptance check");
+      const view = d.phase === "uat-ready" && d.handover_id ? viewOne({ root, handover_id: d.handover_id, now: at() }) : null;
+      const tested = ownerTestFindings(d, view);
+      if (row.lifecycle === "CLOSED" || tasks.has(id) || (d.phase !== "acceptance-paused" && !tested.length))
+        throw new Error("Request changes needs a paused acceptance check or a failed owner test");
       if (!expectedHead || d.head !== expectedHead) throw new Error("Candidate changed. Reload the run.");
       const limit = d.revision_limit ?? REVISION_LIMIT, used = revisionsUsed(d.revisions);
       if (used >= limit) throw new Error(`revision-limit-reached: ${used} of ${limit}`);
       const text = String(note ?? "").trim();
       if (text.length > 4000) throw new Error("Notes are limited to 4000 characters");
       const current = selected(d.work.file, d.work.id);
-      if (current.brief !== d.work.brief || current.row !== d.work.row) throw new Error("Acceptance changed. Stop this run and start a new one.");
+      if (current.brief !== d.work.brief || current.row !== d.work.row)
+        throw new Error(`Acceptance changed. ${tested.length ? "Discard" : "Stop"} this run and start a new one.`);
       if (await git(d.workspace, "rev-parse", "HEAD") !== d.head || await git(d.workspace, "status", "--porcelain", "--untracked-files=all")) throw new Error("candidate-changed");
+      // The app preview serves this worktree; the revision is about to change it.
+      if (tested.length) apps.stop(id);
       const unfinished = lastUnfinished(d);
       if (reuse) {
         if (!unfinished?.attempt_patch) throw new Error("No kept attempt to reuse");
@@ -777,14 +813,19 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       }
       const n = (d.revisions || []).length + 1, ordinal = used + 1;
       const previous = { head: d.head, checks: (d.checks || []).map(check => ({ ...check, stdout: trimTail(check.stdout), stderr: trimTail(check.stderr) })),
-        risk: d.risk ?? null, acceptance: d.acceptance ?? null, reviewed_head: d.reviewed_head ?? null, reviewed_risk: d.reviewed_risk ?? null, native_ref: d.native_ref ?? null };
+        risk: d.risk ?? null, acceptance: d.acceptance ?? null, reviewed_head: d.reviewed_head ?? null, reviewed_risk: d.reviewed_risk ?? null, native_ref: d.native_ref ?? null,
+        ...(tested.length ? { phase: "uat-ready", handover_id: d.handover_id } : {}) };
       const after = unfinished ? { n: unfinished.n, ordinal: unfinished.ordinal ?? unfinished.n, step: unfinished.failure?.step ?? null, stage: unfinished.failure?.stage ?? null,
         code: unfinished.failure?.code ?? unfinished.state, detail: String(unfinished.failure?.detail ?? "").slice(0, 2000), reused: !!reuse } : null;
-      const entry = { n, ordinal, requested_at: at(), actor: "owner", from_head: d.head, note: text || null, findings: findingsOf(d.acceptance), state: "building",
+      const entry = { n, ordinal, requested_at: at(), actor: "owner", from_head: d.head, note: text || null, state: "building",
+        ...(tested.length
+          ? { kind: "uat", handover: { handover_id: d.handover_id, revision: view.revision }, findings: tested }
+          : { findings: findingsOf(d.acceptance) }),
         ...(after ? { after } : {}), previous };
       save(id, withCandidate({ ...d, revision_limit: limit, revision: n, revisions: [...(d.revisions || []), entry], phase: "building",
         native_ref: null, parked: null, error: null, failure: null, handover_id: null }, { outcome: "revision-requested", revision_requested: n }));
-      event(id, `Owner requested changes · revision ${ordinal} of ${limit}${after ? ` · after revision ${after.ordinal} ${unfinished.state}${reuse ? ", reusing its changes" : ""}` : ""}`);
+      event(id, `Owner requested changes${tested.length ? ` after UAT (${tested.length} finding${tested.length === 1 ? "" : "s"})` : ""} · revision ${ordinal} of ${limit}` +
+        `${after ? ` · after revision ${after.ordinal} ${unfinished.state}${reuse ? ", reusing its changes" : ""}` : ""}`);
       const controller = new AbortController();
       tasks.set(id, { controller, promise: null, send: null, accepting: true });
       tasks.get(id).promise = build(id, controller);
@@ -899,7 +940,8 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     // DLV-175: a revision keeps the original instruction and scope, with the findings first.
     const revision = revisionOf(d);
     return revision ? revisionPreamble({ work: d.work, n: revision.ordinal ?? revision.n, limit: d.revision_limit ?? REVISION_LIMIT, fromHead: revision.from_head,
-      findings: revision.findings, note: revision.note, regressionAsked: bug, earlier: revision.after ?? null }) + instruction : instruction;
+      findings: revision.findings, note: revision.note, regressionAsked: bug, earlier: revision.after ?? null,
+      trigger: revision.kind === "uat" ? "uat" : "acceptance" }) + instruction : instruction;
   }
 
   /** Native activity rows; ordinals restart per segment, so drop only repeats within one. */
@@ -974,6 +1016,7 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
           failure.detail = (install.stderr || install.error?.message || "offline frozen install failed or dependencies do not match the lock").trimEnd().split(/\r?\n/u).slice(-20).join("\n");
           throw new Error(`worktree dependencies unavailable; offline frozen install failed\n${install.stderr || failure.detail}`);
         }
+        await seedTypecheck(id, d.workspace);
       }
       if (controller.signal.aborted) throw new Error("cancelled");
       failure = { code: "secrets", step: "Setup", detail: "" };
@@ -1084,7 +1127,7 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
               event(id, `Seal refused at ${refused.stage || "the commit hook"}\n${refused.detail}`);
             }
             throw error;
-          }
+          } finally { keepTypecheck(d.workspace); }
         };
         // One fix turn per Seal, for whichever refuses first: the fast lint pre-check or the hook.
         let fixed = false;

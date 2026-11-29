@@ -606,6 +606,14 @@ owner: Elio
 
 - ✅ 2026-11-28 — **DLV-182** Keep Stop, Cancel and Discard visible and enable only the one the run's state allows — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-182>) (Stop/Cancel/Discard always shown; exitState enables one by phase + liveness (Stop running, Cancel stale/lost/parked/question or paused check, Discard resting with worktree). local-stop-control 3/3 and vitest related (8 files, 59 tests) passed; typecheck and eslint clean; Chrome check on a discarded run: all greyed in both headers, icon-only at 390 px without overflow. Owner UAT pending.)
 
+### DLV-183
+
+- ✅ 2026-11-28 — **DLV-183** Start each Seal typecheck from the last Seal's incremental state — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-183>) (Seal typecheck starts from the last Seal's tsbuildinfo (dependency prefix rewritten, git-ignored only). HEAD copy seeded from HUB-87: 63-89 s vs 335-413 s cold; same 150 errors seeded and cold after breaking an export. typecheck-cache (real tsc across two worktrees), local-seal 10/10, local-lane + local-storage 113/113 passed; typecheck and eslint clean. Cache pre-seeded from HUB-87. Owner UAT pending.)
+
+### DLV-184
+
+- ✅ 2026-11-28 — **DLV-184** Revise a tested candidate in place when the owner's UAT fails — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-184>) (Request changes after a failed owner UAT (wizard + Test station), Needs changes prefilled per failed result, Drive attention 'UAT failed' with notes. local-lane DLV-175/184 block 11/11 (real worktrees: revise from failed step+note, uat1_1 criterion, r2 handover; failed revision returns to uat-ready uncounted), local-acceptance, uat, uat-model, pm-ui/local-acceptance, pm-drive-publish passed; full delivery-v2+pm-ui+drive run 2544 passed, 2 unrelated (windows-panel label drift logged R142 pain; vault-mirror timing passes alone). Typecheck and eslint clean. Not exercised live: PM restart needed.)
+
 ## State log
 
 _Moved from the Master Book on 2026-11-11._

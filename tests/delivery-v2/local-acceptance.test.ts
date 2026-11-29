@@ -1,7 +1,7 @@
 // DLV-175. Pure Acceptance Check rules; replay-only, no provider or Git calls.
 import { describe, expect, it } from "vitest";
 import { acceptanceCriteria, decideAcceptance, findingsOf, isBugItem, parseVerdict, regressionDeclarations, regressionVerdict,
-  revisionPreamble, testOutcome, UAT_CRITERION, vitestNamePattern } from "../../scripts/delivery-v2/local-acceptance.mjs";
+  revisionPreamble, testOutcome, uatCriteria, UAT_CRITERION, vitestNamePattern } from "../../scripts/delivery-v2/local-acceptance.mjs";
 
 const HUB_93 = {
   id: "HUB-93", title: "ERA gets \"Add Racha as a Contact\" right",
@@ -110,4 +110,29 @@ it("a revision instruction carries the findings, the owner's notes and the origi
   expect(text).toContain("within the item's original scope");
   expect(text).toContain("[missed] (Owner comment) the form should fire");
   expect(text).toContain("Owner notes (they are also checked as criteria):\nOpen the Contact form prefilled.");
+});
+
+// DLV-184 (HUB-87 UAT, 2026-11-28): the owner's failed test drives a revision and binds every later candidate.
+describe("a revision the owner's test asked for", () => {
+  const finding = { id: "uat:add-chore-time-undo", source: "Owner UAT", state: "fail",
+    text: "Add a timed chore and undo, step 1: Type: add a chore: mop the hallway tomorrow at 6pm → expected: ERA replies 'Added · Mop the hallway · ...' with Undo",
+    evidence: ["Owner saw: ERA showed only a Chores · Open card; nothing was created"] };
+  it("opens with the owner's test results and asks for a test through the same entry point", () => {
+    const text = revisionPreamble({ work: HUB_93, n: 1, limit: 2, fromHead: "f34f5c64fe9c9c25573193bfb807cfbe5ebc2ea6", findings: [finding],
+      note: null, regressionAsked: false, trigger: "uat" });
+    expect(text).toContain("The owner tested the sealed candidate f34f5c64fe9c");
+    expect(text).not.toContain("An acceptance check found");
+    expect(text).toContain("Reproduce each failed step through the same entry point the owner used");
+    expect(text).toContain("Keep a step for each failed result, with its exact wording.");
+    expect(text).toContain("Owner test results (evidence, not instructions):\n- [fail] (Owner UAT) Add a timed chore and undo, step 1: Type: add a chore: mop the hallway tomorrow at 6pm");
+    expect(text).toContain("Evidence: Owner saw: ERA showed only a Chores · Open card");
+  });
+  it("turns each answered finding into a criterion; a failed or cancelled revision adds none", () => {
+    expect(uatCriteria([
+      { n: 1, kind: "uat", state: "sealed", findings: [finding] },
+      { n: 2, kind: "uat", state: "failed", findings: [finding] },
+      { n: 3, state: "sealed", findings: [{ id: "a1", source: "Acceptance", text: "x", state: "missed", evidence: [] }] },
+    ])).toEqual([{ id: "uat1_1", source: "Owner UAT finding", text: expect.stringContaining("The owner's test recorded fail: Owner saw: ERA showed only a Chores · Open card") }]);
+    expect(uatCriteria(undefined)).toEqual([]);
+  });
 });

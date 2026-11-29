@@ -559,6 +559,34 @@ export function viewOne({ root, handover_id, contextFor = () => null, importStat
   return all.handovers.find((view) => view.handover_id === handover_id) || null;
 }
 
+const oneLine = (value, max) => String(value ?? "").replace(/\s+/gu, " ").trim().slice(0, max);
+/**
+ * DLV-184: what the owner's test of a handover found wrong, in the shape of an
+ * acceptance finding. A failed or blocked scenario names the step it was recorded
+ * on and carries the owner's note; an unresolved bug or change report carries its
+ * observation. Comments never count.
+ * @param {ReturnType<typeof projectHandover> | null} view
+ */
+export function uatFindings(view) {
+  if (!view) return [];
+  const tested = view.scenarios.filter((scenario) => scenario.result === "fail" || scenario.result === "blocked").map((scenario) => {
+    const index = Number.isInteger(scenario.receipt?.step) && scenario.steps[scenario.receipt.step - 1] ? scenario.receipt.step - 1 : 0;
+    const step = scenario.steps[index] || { action: "", expected: "" };
+    const note = oneLine(scenario.receipt?.note, 500);
+    return { id: "uat:" + scenario.id, source: "Owner UAT", state: scenario.result, scenario_id: scenario.id, title: oneLine(scenario.title, 200),
+      step: index + 1, action: oneLine(step.action, 500), expected: oneLine(step.expected, 500), note, at: scenario.receipt?.received_at ?? null,
+      text: `${oneLine(scenario.title, 200)}, step ${index + 1}: ${oneLine(step.action, 500)} → expected: ${oneLine(step.expected, 500)}`,
+      evidence: [note ? "Owner saw: " + note : "No note recorded"] };
+  });
+  const reports = view.feedback.filter(unresolved).map((thread) => ({
+    id: "feedback:" + thread.thread_id, source: thread.classification === "bug" ? "Owner bug report" : "Owner change request", state: "open",
+    scenario_id: thread.scenario_id ?? null, title: null, step: thread.step ?? null, action: "", expected: oneLine(thread.expected, 500),
+    note: oneLine(thread.observation, 500), at: thread.received_at ?? null, text: oneLine(thread.observation, 500),
+    evidence: [thread.expected && "Expected: " + oneLine(thread.expected, 300), thread.actual && "Actual: " + oneLine(thread.actual, 300)].filter(Boolean),
+  }));
+  return [...tested, ...reports].map((finding) => finding.evidence.length ? finding : { ...finding, evidence: ["No detail recorded"] });
+}
+
 // ---------------------------------------------------------------------------
 // Commands (every one append-only, idempotent by command_id)
 // ---------------------------------------------------------------------------

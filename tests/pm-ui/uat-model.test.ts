@@ -11,6 +11,7 @@ import {
   clearPending,
   clampPosition,
   deviceLabel,
+  failedResults,
   feedbackDefaults,
   feedbackState,
   forRun,
@@ -232,6 +233,18 @@ describe("step navigation", () => {
     const failed = handover({ scenarios: [scenario("A", "fail"), scenario("B")] });
     expect(feedbackDefaults(failed, { scenario_id: "A", step: 1 })).toMatchObject({ classification: "bug", scenario_id: "A", step: 2, action: "Select Save.", expected: "A saved row appears." });
     expect(feedbackDefaults(failed, { scenario_id: "B", step: 0 }).classification).toBe("change");
+  });
+
+  // DLV-184 (HUB-87): standing on a passed step must not file the report against it.
+  it("lists every unreported failed or blocked result with its recorded step and note, wherever the owner stands", () => {
+    const receipt = (note: string, step: number | null) => ({ receipt_id: "r", note, step, device: null, build: null, observed_at: at(1), received_at: at(1), actor: "owner" });
+    const h = handover({ scenarios: [scenario("A", "pass"), scenario("B", "fail", { receipt: receipt("Only a Chores card", 2) }), scenario("C", "blocked", { receipt: receipt("No preview", null) })] });
+    expect(failedResults(h)).toEqual([
+      { scenario_id: "B", title: "Scenario B", result: "fail", step: 2, action: "Select Save.", expected: "A saved row appears.", note: "Only a Chores card" },
+      { scenario_id: "C", title: "Scenario C", result: "blocked", step: 1, action: "Open the C address.", expected: "The home screen appears.", note: "No preview" },
+    ]);
+    expect(failedResults({ ...h, feedback: [thread({ scenario_id: "B" })] }).map((entry) => entry.scenario_id)).toEqual(["C"]);
+    expect(failedResults({ ...h, feedback: [thread({ scenario_id: "B", state: "withdrawn" }), thread({ scenario_id: "C", handover_revision: 0 })] })).toHaveLength(2);
   });
 });
 

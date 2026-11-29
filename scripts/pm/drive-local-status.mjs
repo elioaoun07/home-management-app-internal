@@ -32,6 +32,22 @@ export function matchesLocalHandover(run, view) {
     view.binding?.kind === "source" && !!revision(run.evidence.head) && view.binding.source_revision === run.evidence.head;
 }
 
+const openReport = thread => thread.state === "submitted" && (thread.classification === "bug" || thread.classification === "change");
+const ownerText = (value, max) => {
+  const text = String(value ?? "").replace(/\s+/gu, " ").trim().slice(0, max);
+  return findSecrets(text).length ? "[withheld by the credential scan]" : text;
+};
+/** DLV-184: each failed or blocked scenario with the step and note the owner recorded. */
+export function uatFailures(view) {
+  return view.scenarios.filter(scenario => scenario.result === "fail" || scenario.result === "blocked").map(scenario => {
+    const step = Number.isInteger(scenario.receipt?.step) ? scenario.receipt.step : null;
+    const shown = scenario.steps?.[(step ?? 1) - 1];
+    return { scenario_id: scenario.id, title: ownerText(scenario.title, 200), required: !!scenario.required, result: scenario.result, step,
+      action: ownerText(shown?.action, 300), expected: ownerText(shown?.expected, 300), note: ownerText(scenario.receipt?.note, 500),
+      at: scenario.receipt?.received_at || null };
+  });
+}
+
 export function bindLocalUat(delivery, views) {
   if (!delivery.available || delivery.stale || !views) return delivery;
   const byId = new Map(views.map(view => [view.handover_id, view]));
@@ -40,14 +56,26 @@ export function bindLocalUat(delivery, views) {
     const view = byId.get(run.evidence.handover_id);
     if (!matchesLocalHandover(run, view)) return run;
     const required = view.scenarios.filter(scenario => scenario.required);
+    const failures = uatFailures(view);
     const uat = { revision: view.revision, state: view.acceptance.state, signed_off_at: view.signoff?.received_at || null,
-      passed: required.filter(scenario => scenario.result === "pass").length, required: required.length };
+      passed: required.filter(scenario => scenario.result === "pass").length, required: required.length, failures,
+      open_reports: view.feedback.filter(openReport).length };
     const evidence = { ...run.evidence, uat };
     if (run.phase === "uat-ready" && uat.state === "accepted")
       return { ...run, evidence, ownerActions: [{ kind: "local-merge", key: "local-merge:" + run.run_id, label: "Review merge" }] };
-    if (run.phase === "uat-ready" && uat.state === "needs-changes")
+    if (run.phase === "uat-ready" && uat.state === "needs-changes") {
+      // DLV-184: a failed owner test is its own owner decision, so a supervisor alerts on it.
+      const revisions = run.evidence.revisions, used = revisions?.used ?? run.evidence.acceptance?.revisions_used ?? 0;
+      const action = used < (revisions?.limit ?? 2) ? "Request changes or Discard" : "Discard";
+      const failed = failures.filter(entry => entry.required).length;
+      const since = [...failures.map(entry => entry.at), ...view.feedback.filter(openReport).map(thread => thread.received_at)]
+        .filter(value => typeof value === "string").sort().at(-1) || run.attention?.since || null;
+      const reason = (failed ? `UAT failed · ${failed} of ${uat.required} required` : "UAT needs changes") +
+        (uat.open_reports ? ` · ${uat.open_reports} open report${uat.open_reports === 1 ? "" : "s"}` : "");
       return { ...run, evidence, blockers: [...run.blockers, { kind: "uat", ref: "needs-changes" }],
-        ownerActions: [{ kind: "local-feedback", key: "local-feedback:" + run.run_id, label: "Review UAT feedback" }] };
+        attention: { state: "waiting-owner", reason, since, action },
+        ownerActions: [{ kind: "local-feedback", key: "local-feedback:" + run.run_id, label: action }] };
+    }
     return { ...run, evidence };
   });
   return { ...delivery, runs };

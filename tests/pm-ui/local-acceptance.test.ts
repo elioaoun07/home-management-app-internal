@@ -199,3 +199,29 @@ describe("DLV-175 a failed revision, seen by the owner and by a Drive supervisor
     expect(read()).toEqual({ pid: 7, started_at: "2026-11-25T11:38:27.000Z", restart_needed: true, changed_file: "scripts/pm/drive-local-status.mjs" });
   });
 });
+
+// DLV-184 (HUB-87): a handed-over candidate whose owner test failed is decided at the Test station too.
+describe("DLV-184 failed owner test at the Test station", () => {
+  const tested: LocalRunView = { ...paused, phase: "uat-ready", canStop: false, revisions_used: 0,
+    acceptance: { ...acceptance, state: "passed", counts: { met: 3, missed: 0, unclear: 0 }, criteria: acceptance.criteria.map(entry => ({ ...entry, state: "met" as const })) },
+    uat_findings: [{ id: "uat:add-chore-time-undo", source: "Owner UAT", state: "fail", scenario_id: "add-chore-time-undo", title: "Add a timed chore and undo",
+      step: 1, action: "Type: add a chore: mop the hallway tomorrow at 6pm", expected: "ERA replies 'Added · Mop the hallway · ...' with Undo",
+      note: "Only a Chores · Open card; nothing created", at: "2026-11-28T17:34:44.982Z", text: "Add a timed chore and undo, step 1", evidence: ["Owner saw: Only a Chores · Open card; nothing created"] }] };
+  it("lists the failure in the owner's words and offers Request changes without Stop", () => {
+    const html = render(tested);
+    expect(html).toContain("1 failed");
+    expect(html).toContain("Add a timed chore and undo");
+    expect(html).toContain("Only a Chores · Open card; nothing created");
+    expect(html).toContain("fail · step 1");
+    expect(html).toContain(">Request changes</button>");
+    expect(html).toContain("0 of 2");
+    expect(html).not.toContain("Stop run");
+    expect(localBoardActionAllowed(tested, false, "request-changes")).toBe(true);
+    expect(localBoardActionAllowed({ ...tested, canRequestChanges: false }, false, "request-changes")).toBe(false);
+  });
+  it("shows no decision on a candidate with no failed test", () => {
+    const html = render({ ...tested, uat_findings: [] });
+    expect(html).not.toContain("Request changes");
+    expect(html).not.toContain("UAT findings");
+  });
+});

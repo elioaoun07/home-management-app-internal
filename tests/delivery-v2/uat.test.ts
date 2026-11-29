@@ -21,6 +21,7 @@ import {
   saveDraft,
   signOff,
   submitFeedback,
+  uatFindings,
   validateContent,
   viewOne,
   withdrawFeedback,
@@ -403,5 +404,29 @@ describe("wizard drafts", () => {
     expect(view.draft).toBeNull();
     expect(view.staleDraft).toBe(true);
     expect(readUat({ root }).receipts).toHaveLength(0);
+  });
+});
+
+// DLV-184: the owner's own words drive a Local revision; nothing has to be typed twice.
+describe("findings of the owner's test", () => {
+  it("lists failed and blocked results at the recorded step with the note, then open bug and change reports; never a comment", () => {
+    const root = tempRoot();
+    const h = ready(root);
+    const record = (id: string, result: string, note: string, step: number | null) =>
+      expect(recordResult({ root, handover_id: h.handover_id, revision: h.revision, scenario_id: id, result, note, step, command_id: cmd(), actor: "owner", now: at(2) }).ok).toBe(true);
+    record("T-1", "fail", "The row stayed  empty", 2);
+    record("T-2", "blocked", "No test address", null);
+    const bug: Loose = submitFeedback({ root, handover_id: h.handover_id, revision: 1, scenario_id: "T-1", step: 2, classification: "change",
+      observation: "Show the saved total", expected: "A total", command_id: cmd(), actor: "owner", now: at(3) });
+    submitFeedback({ root, handover_id: h.handover_id, revision: 1, classification: "comment", observation: "Nice colours", command_id: cmd(), actor: "owner", now: at(4) });
+    const findings = uatFindings(viewOne({ root, handover_id: h.handover_id, now: at(5) }));
+    expect(findings).toMatchObject([
+      { id: "uat:T-1", source: "Owner UAT", state: "fail", step: 2, action: "Select Save.", expected: "A saved row appears.", note: "The row stayed empty",
+        text: "Scenario T-1, step 2: Select Save. → expected: A saved row appears.", evidence: ["Owner saw: The row stayed empty"] },
+      { id: "uat:T-2", state: "blocked", step: 1, action: "Open the test address.", evidence: ["Owner saw: No test address"] },
+      { id: "feedback:" + bug.feedback.thread_id, source: "Owner change request", state: "open", text: "Show the saved total", evidence: ["Expected: A total"] },
+    ]);
+    expect(findings).toHaveLength(3);
+    expect(uatFindings(null)).toEqual([]);
   });
 });

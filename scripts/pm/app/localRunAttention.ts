@@ -170,7 +170,12 @@ export function localRunAttention(
       zone: "test",
       title: "Test steps",
       ...(run.handover
-        ? { detail: `${run.handover.scenarios.length} scenarios` }
+        ? {
+            // DLV-184: a failed owner test waits on Request changes or Discard.
+            detail: run.uat_findings?.length
+              ? `${run.uat_findings.filter((finding) => finding.state !== "open").length} failed · ${run.handover.scenarios.length} scenarios`
+              : `${run.handover.scenarios.length} scenarios`,
+          }
         : {}),
       state: run.handover?.acceptance.state === "accepted" ? "done" : "open",
       since: time(ready?.at),

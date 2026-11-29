@@ -1560,6 +1560,72 @@ describe("DLV-175 Acceptance Check, Request changes and Stop", () => {
     expect(await f.lane.detail(id)).toMatchObject({ phase: "uat-ready", revisions_used: 0, acceptance: { state: "passed" } });
   }, 60_000);
 
+  // DLV-184 (HUB-87 UAT, 2026-11-28): a handed-over candidate whose owner test failed is revised in place.
+  describe("Request changes after a failed owner test", () => {
+    const fail = (f: Awaited<ReturnType<typeof fixture>>, handover: { handover_id: string; revision: number }, note = "It still says before") =>
+      expect(recordResult({ root: f.root, handover_id: handover.handover_id, revision: handover.revision, scenario_id: "greeting", result: "fail", note, step: 1,
+        actor: "fixture-owner", command_id: randomUUID(), now: new Date().toISOString() }).ok).toBe(true);
+
+    it("revises the tested candidate from the failed step and note, checks it again and hands over the next revision of the same steps", async () => {
+      const instructions: string[] = [], reviews: ReviewRequest["request"][] = [];
+      const f = await fixture(false, false, false, "claude", { checks: passChecks, session: writer(["after", "after, fixed"], instructions) as never,
+        reviewSession: verdictReview({}, reviews) as never });
+      const { id, view: ready } = await launch(f);
+      expect(ready).toMatchObject({ phase: "uat-ready", canRequestChanges: false, uat_findings: [] });
+      await expect(f.lane.requestChanges(id, ready.head!)).rejects.toThrow("Request changes needs a paused acceptance check or a failed owner test");
+      const tested = ready.handover!;
+      fail(f, tested);
+      const failed: LocalRunView = await f.lane.detail(id);
+      expect(failed).toMatchObject({ phase: "uat-ready", canRequestChanges: true, canStop: false, uat_findings: [{ id: "uat:greeting", source: "Owner UAT",
+        state: "fail", step: 1, action: "Read greeting", expected: "after", note: "It still says before" }] });
+      // The item's acceptance changed since launch: the run cannot be revised against the old text.
+      const book = join(f.root, PM, "Delivery/Delivery — Master Book.md"), original = readFileSync(book, "utf8");
+      writeFileSync(book, original.replace("changed greeting", "changed greeting, twice"));
+      await expect(f.lane.requestChanges(id, ready.head!)).rejects.toThrow("Acceptance changed. Discard this run and start a new one.");
+      writeFileSync(book, original);
+      const routed = await routeLocal({ method: "POST", path: "/api/delivery/v2/local", loopbackPeer: true,
+        body: { action: "request-changes", run_id: id, expected_head: ready.head, note: "Read it aloud." } }, { kind: "browser" }, { local: f.lane });
+      expect(routed).toMatchObject({ status: 200, json: { ok: true, run_id: id } });
+      await f.lane.wait(id);
+      const revised: LocalRunView = await f.lane.detail(id);
+      expect(revised).toMatchObject({ phase: "uat-ready", revisions_used: 1, revision: null, uat_findings: [], canRequestChanges: false });
+      expect(revised.head).not.toBe(ready.head);
+      expect(git(revised.workspace, "rev-parse", "HEAD~1")).toBe(ready.head);
+      expect(revised.handover).toMatchObject({ handover_id: tested.handover_id, revision: tested.revision + 1, binding: { source_revision: revised.head } });
+      expect(revised.handover!.scenarios[0].result).toBe("pending");
+      expect(instructions[1]).toContain("This is revision 1 of 2 of DLV-900. The owner tested the sealed candidate " + ready.head!.slice(0, 12));
+      expect(instructions[1]).toContain("[fail] (Owner UAT) Greeting, step 1: Read greeting → expected: after\n  Evidence: Owner saw: It still says before");
+      expect(instructions[1]).toContain("Owner notes (they are also checked as criteria):\nRead it aloud.");
+      expect(criterionIds(reviews[1].instruction)).toEqual(["outcome", "a1", "uat1_1", "note1", "uat"]);
+      expect(reviews[1].instruction).toContain("[uat1_1] (Owner UAT finding) Greeting, step 1: Read greeting");
+      expect(revised.revisions).toMatchObject([{ n: 1, kind: "uat", state: "sealed", from_head: ready.head, to_head: revised.head, note: "Read it aloud.",
+        findings: [{ id: "uat:greeting", state: "fail" }] }]);
+      expect(revised.candidates).toMatchObject([
+        { n: 1, head: ready.head, outcome: "revision-requested" },
+        { n: 2, head: revised.head, source: "revision", revision: 1, outcome: "handed-over" }]);
+    }, 90_000);
+
+    it("returns to the tested candidate and its failed handover when the revision fails Verify, without counting it", async () => {
+      let call = 0;
+      const f = await fixture(false, false, false, "claude", {
+        checks: async () => { const results = await passChecks(); if (++call === 2) results[2] = { ...results[2], exit: 1, stdout: "revision broke a test" }; return results; },
+        session: writer(["after", "after, broken"]) as never });
+      const { id, view: ready } = await launch(f);
+      const tested = ready.handover!;
+      fail(f, tested);
+      await f.lane.requestChanges(id, ready.head!);
+      await f.lane.wait(id);
+      const view: LocalRunView = await f.lane.detail(id);
+      expect(view).toMatchObject({ phase: "uat-ready", head: ready.head, revision: null, revisions_used: 0, canRequestChanges: true, canReuseAttempt: true,
+        handover: { handover_id: tested.handover_id, revision: tested.revision }, uat_findings: [{ id: "uat:greeting" }],
+        revisions: [{ n: 1, kind: "uat", state: "failed", failure: { code: "checks", step: "Verify" } }] });
+      expect(view.candidates).toMatchObject([{ n: 1, head: ready.head, outcome: "handed-over" }]);
+      expect(git(view.workspace, "rev-parse", "HEAD")).toBe(ready.head);
+      expect(git(view.workspace, "status", "--porcelain", "--untracked-files=all")).toBe("");
+      expect(f.store.getRun(id).lifecycle).toBe("ACTIVE");
+    }, 90_000);
+  });
+
   describe("regression proof for bug items", () => {
     // A stand-in for Vitest's JSON reporter: the "test" compares one file with an expected value.
     const FAKE_VITEST = [

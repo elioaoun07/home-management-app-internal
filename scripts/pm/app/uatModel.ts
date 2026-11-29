@@ -145,6 +145,39 @@ export const isLastStep = (scenario: Pick<UatScenario, "steps">, position: Posit
 /** Fail and Blocked need the one short feedback field; Pass does not. */
 export const noteRequired = (result: string) => result === "fail" || result === "blocked";
 
+export interface FailedResult {
+  scenario_id: string;
+  title: string;
+  result: "fail" | "blocked";
+  /** 1-based: the step the result was recorded on. */
+  step: number;
+  action: string;
+  expected: string;
+  note: string;
+}
+/** DLV-184: each failed or blocked result of this revision not yet reported, with the step and
+ * note recorded, so Needs changes reuses what the owner already wrote. */
+export function failedResults(handover: Pick<UatHandover, "scenarios" | "feedback" | "revision">): FailedResult[] {
+  const reported = new Set(handover.feedback
+    .filter((thread) => thread.handover_revision === handover.revision && thread.state !== "withdrawn")
+    .map((thread) => thread.scenario_id));
+  return handover.scenarios
+    .filter((scenario) => (scenario.result === "fail" || scenario.result === "blocked") && !reported.has(scenario.id))
+    .map((scenario) => {
+      const recorded = scenario.receipt?.step;
+      const index = recorded && scenario.steps[recorded - 1] ? recorded - 1 : 0;
+      return {
+        scenario_id: scenario.id,
+        title: scenario.title,
+        result: scenario.result as "fail" | "blocked",
+        step: index + 1,
+        action: scenario.steps[index]?.action ?? "",
+        expected: scenario.steps[index]?.expected ?? "",
+        note: scenario.receipt?.note ?? "",
+      };
+    });
+}
+
 /** What the Needs-changes form starts with, from the failed scenario and step. */
 export function feedbackDefaults(handover: Pick<UatHandover, "scenarios">, position: Position) {
   const scenario = handover.scenarios.find((entry) => entry.id === position.scenario_id);

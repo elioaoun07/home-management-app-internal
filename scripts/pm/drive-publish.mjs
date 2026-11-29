@@ -334,6 +334,11 @@ export function renderHandoverMarkdown(view) {
   if (view.problems.length) lines.push("## Problems", "", ...view.problems.map((p) => `- ${p.scenario || ""}${p.step ? " step " + p.step : ""} ${p.code}`), "");
   for (const scenario of view.scenarios) {
     lines.push(`## ${scenario.title} (${scenario.id})`, "", `${scenario.required ? "Required" : "Optional"} · ${scenario.result}${scenario.receipt ? " · " + scenario.receipt.received_at : ""}`, "");
+    // DLV-184: the owner's own words on a failed or blocked result, credential-scanned.
+    if ((scenario.result === "fail" || scenario.result === "blocked") && scenario.receipt?.note) {
+      const note = oneLine(scenario.receipt.note, 500);
+      lines.push(`Owner${scenario.receipt.step ? ` at step ${scenario.receipt.step}` : ""}: ${findSecrets(note).length ? "[withheld by the credential scan]" : note}`, "");
+    }
     scenario.steps.forEach((step, index) => lines.push(`${index + 1}. ${step.action}`, `   Expected: ${step.expected}`));
     if (scenario.cleanup) lines.push("", `Reset: ${scenario.cleanup}`);
     lines.push("");
@@ -399,6 +404,8 @@ function renderNow(status, lines) {
     lines.push(`- **${STATE_LABEL[entry.state] || entry.state}** · ${cell(entry.work_id)}${attempt} · ${cell(entry.reason)} · since ${entry.since || "unknown"}${entry.action ? " · next: " + cell(entry.action) : ""} · run ${entry.run_id}`);
     for (const finding of evidence.acceptance?.state === "paused" ? evidence.acceptance.findings || [] : [])
       lines.push(`  - ${finding.state} · ${cell(finding.source)} · ${cell(finding.text).slice(0, 200)}${finding.evidence.length ? " — " + finding.evidence.map(cell).join(" · ") : ""}`);
+    for (const failure of evidence.uat?.state === "needs-changes" ? evidence.uat.failures || [] : [])
+      lines.push(`  - UAT ${failure.result} · ${cell(failure.title)}${failure.step ? " · step " + failure.step : ""}${failure.note ? " — " + cell(failure.note).slice(0, 300) : ""}`);
     const last = evidence.revisions?.history?.at(-1);
     if (last?.failure) lines.push(`  - Revision ${last.ordinal} failed at ${cell(last.failure.step)}${last.failure.stage ? " (" + cell(last.failure.stage) + ")" : ""}: ${cell(last.failure.detail)}`);
     if (last?.note) lines.push(`  - Owner note (revision ${last.ordinal}): ${cell(last.note).slice(0, 300)}`);

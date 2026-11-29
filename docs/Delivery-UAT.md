@@ -16,6 +16,16 @@
 
 **Not witnessed:** a live reviewer session (fixture reviewers only), Game-mode placement of the decision in the Owner room, a real Vitest regression run (a stand-in reporter exercised the base/candidate export), and a real seal fix turn (a fixture hook and session exercised it).
 
+## Request changes after a failed test — DLV-184
+
+**Owner witness pending.** Restart PM once so it loads this code. HUB-87's open run (`local-62e2da5d`, test 2 failed) is the first real case.
+
+1. **Request changes.** Open the run's Test steps. A failed or blocked result shows **Request changes** above Save, with **0 of 2**. Add notes if you like, then press it. Expected: you return to the run. The session builds again in the same worktree, then Seal, Verify and the Acceptance check run. The activity reads "Owner requested changes after UAT (1 finding) · revision 1 of 2".
+2. **Next candidate.** Expected: the run reaches Ready to test again, with the same Test steps at **r2**. Every result is Pending. The acceptance verdict lists an **Owner UAT finding** line for each failure you recorded. Retest the failed step.
+3. **Failed revision.** If the revision fails Seal or Verify, the run returns to Ready to test on the tested candidate. Your failed result is still there and the counter is unchanged. The button reads **Retry revision**.
+4. **Needs changes.** With a failed result, press **Needs changes**. Expected: one row per failed result, your note already filled in, and a Bug, Change or Comment choice for each, wherever you are in the steps. Without failures it is the single form as before.
+5. **Drive.** After the next publish, `status.json` `attention` for the run reads **UAT failed · 1 of 3 required**, with next action **Request changes or Discard**. `status.md` **Now**, `UAT/<handover>.md` and the session review show your note.
+
 ## Local delivery from Start to Push — DLV-168
 
 **Find the current step.** At handover, open the Owner room. The board identifies **Test** by name and number. Open **Review** and check that Test keeps its marker. Follow a sign-off through Merge, Commit and Push to see the marker advance. Switch to the AI room and scrub the recorder to an earlier edit. The readout should show the recorded step. With **Low motion** or device reduced motion enabled, the cue stays visible and steady.

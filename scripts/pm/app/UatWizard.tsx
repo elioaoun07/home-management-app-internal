@@ -14,6 +14,7 @@ import { Back, Empty, ErrorNotice } from "./components";
 import { PairV2, useV2Session } from "./BrowserSession";
 import { client, message, pmKeys, useWorld } from "./state";
 import { LocalPreview } from "./LocalPreview";
+import { LocalUatRevision } from "./LocalUatRevision";
 import { useClock } from "./StewardRequests";
 import { PendingCommand as PendingError, PmError, transport } from "./transport";
 import type { UatHandover, UatScenario, UatSummary } from "./types";
@@ -24,6 +25,7 @@ import {
   clampPosition,
   clearLocalDraft,
   deviceLabel,
+  failedResults,
   feedbackDefaults,
   feedbackState,
   initialPosition,
@@ -40,6 +42,7 @@ import {
   workHref,
   writeLocalDraft,
   writePending,
+  type FailedResult,
   type Position,
 } from "./uatModel";
 import "./uat.css";
@@ -518,6 +521,13 @@ export function Wizard({ handover, refreshError, offline, readOnly = false, onRe
             )}
           </section>
 
+          {!readOnly && localRun && !handover.signoff && (
+            <LocalUatRevision
+              runId={localRun}
+              onRequested={() => (onReturn ? onReturn() : (location.hash = `#/delivery/run/${encodeURIComponent(localRun)}`))}
+            />
+          )}
+
           {!readOnly && <div className="uat-actions">
             <button className="secondary" onClick={() => void saveDraft()} disabled={busy || offline || !!handover.signoff}>
               <Save size={16} aria-hidden />
@@ -670,7 +680,103 @@ const writeText = (handoverId: string, value: string) => {
   }
 };
 
-function FeedbackSheet({ open, onOpenChange, handover, position, sender, offline }: { open: boolean; onOpenChange: (open: boolean) => void; handover: UatHandover; position: Position; sender: Sender; offline: boolean }) {
+type SheetProps = { open: boolean; onOpenChange: (open: boolean) => void; handover: UatHandover; position: Position; sender: Sender; offline: boolean };
+type Kind = "bug" | "change" | "comment";
+const KIND_LABEL: Record<Kind, string> = { bug: "Bug", change: "Change", comment: "Comment" };
+
+/** DLV-184: with failed results to report, the sheet lists each one with the owner's note
+ * already filled in; otherwise it is the single form at the current step. */
+function FeedbackSheet(props: SheetProps) {
+  const failed = useMemo(() => failedResults(props.handover), [props.handover]);
+  const reporting = props.sender.pending.some((entry) => entry.intent.startsWith("feedback:"));
+  return failed.length || reporting ? <FailedResultsSheet {...props} failed={failed} /> : <SingleFeedbackSheet {...props} />;
+}
+
+function FailedResultsSheet({ open, onOpenChange, handover, sender, offline, failed }: SheetProps & { failed: FailedResult[] }) {
+  const [rows, setRows] = useState<Record<string, { kind: Kind; text: string }>>({});
+  const row = (entry: FailedResult) => rows[entry.scenario_id] ?? { kind: "bug" as Kind, text: entry.note };
+  const update = (entry: FailedResult, change: Partial<{ kind: Kind; text: string }>) =>
+    setRows((current) => ({ ...current, [entry.scenario_id]: { ...row(entry), ...change } }));
+  const pending = sender.pending.filter((entry) => entry.intent.startsWith("feedback:"));
+  const busy = sender.phase.kind === "saving";
+  const submit = async () => {
+    for (const entry of failed) {
+      const { kind, text } = row(entry);
+      if (!text.trim()) continue;
+      const reply = await sender.send(`feedback:${entry.scenario_id}`, {
+        action: "feedback",
+        handover_id: handover.handover_id,
+        revision: handover.revision,
+        scenario_id: entry.scenario_id,
+        step: entry.step,
+        classification: kind,
+        urgency: "next",
+        observation: text.trim(),
+        expected: entry.expected,
+        actual: "",
+        details: "",
+        evidence: [],
+        build: handover.environment.build ?? undefined,
+        device: deviceLabel(navigator.userAgent),
+      });
+      if (!reply?.ok) return;
+    }
+    setRows({});
+    onOpenChange(false);
+  };
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="sheet-shade" />
+        <Dialog.Content className="sheet uat-sheet" aria-describedby={undefined}>
+          <div className="sheet-title">
+            <Dialog.Title>Needs changes</Dialog.Title>
+          </div>
+          {pending.length > 0 ? (
+            <div className="uat-note">
+              {pending.map((entry) => (
+                <p className="uat-pre" key={entry.intent}>{String((entry.command.body as { observation?: string }).observation ?? "")}</p>
+              ))}
+              <StatusLine sender={sender} />
+            </div>
+          ) : (
+            <>
+              {failed.map((entry) => (
+                <fieldset className="uat-failed-row" key={entry.scenario_id}>
+                  <p className="uat-context-line">
+                    {entry.title} · step {entry.step}
+                    <br />
+                    <span className="uat-muted">{entry.expected}</span>
+                  </p>
+                  <div className="uat-kind" role="radiogroup" aria-label={`Kind · ${entry.title}`}>
+                    {(["bug", "change", "comment"] as const).map((value) => (
+                      <button key={value} role="radio" aria-checked={row(entry).kind === value} onClick={() => update(entry, { kind: value })}>
+                        {KIND_LABEL[value]}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="uat-field">
+                    <span>What happened</span>
+                    <textarea value={row(entry).text} maxLength={1000} rows={3} onChange={(event) => update(entry, { text: event.target.value })} />
+                  </label>
+                </fieldset>
+              ))}
+              <StatusLine sender={sender} />
+              <div className="uat-sheet-actions">
+                <Dialog.Close className="secondary">Cancel</Dialog.Close>
+                <button className="primary" disabled={!failed.some((entry) => row(entry).text.trim()) || busy || offline} onClick={() => void submit()}>
+                  Submit
+                </button>
+              </div>
+            </>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function SingleFeedbackSheet({ open, onOpenChange, handover, position, sender, offline }: SheetProps) {
   const defaults = useMemo(() => feedbackDefaults(handover, position), [handover, position]);
   const [kind, setKind] = useState<"bug" | "change" | "comment">(defaults.classification);
   const [text, setText] = useState(() => readText(handover.handover_id));

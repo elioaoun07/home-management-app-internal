@@ -170,6 +170,37 @@ describe("temporary Local session review", () => {
     publisher.stop();
   });
 
+  // DLV-184 (HUB-87, 2026-11-28): Dot read "Ready for owner UAT" for a run whose required test had failed.
+  it("turns a failed owner test into the run's attention and carries the owner's note to status, the UAT document and the review", async () => {
+    const run: Loose = { ...active(), phase: "uat-ready",
+      attention: { state: "waiting-owner", reason: "Ready for owner UAT", since: "2026-11-28T16:17:15.329Z", action: "Review candidate and UAT" } };
+    run.evidence.head = "a".repeat(40);
+    const frozen: Loose = freezeHandover({ root: base, subject: { delivery_ref: "local:" + id, work_id: run.work_id, title: run.title },
+      binding: bindDirect({ source_revision: run.evidence.head, delivery_ref: "local:" + id }), environment: { target: "local", build: run.evidence.head },
+      ready: true, now: run.updated_at, content: { summary: "Chores", scenarios: [
+        { id: "S1", title: "Timed chore", steps: [{ action: "Type: add a chore at 6pm", expected: "Added with Undo" }] },
+        { id: "S2", title: "Today", steps: [{ action: "Add Mop", expected: "Added" }] }] } });
+    run.evidence.handover_id = frozen.handover.handover_id;
+    expect(recordResult({ root: base, handover_id: frozen.handover.handover_id, revision: 1, scenario_id: "S1", result: "fail", note: "Only a Chores card",
+      step: 1, command_id: "c-fail", actor: "owner", now: "2026-11-28T17:34:44.982Z" }).ok).toBe(true);
+    const views = () => listUat({ root: base, now: "2026-11-28T17:40:00.000Z" }).handovers;
+    const { publisher } = build({ delivery: observed(run), publisher: { readUat: views } });
+    const result: Loose = await publisher.publishNow();
+    expect(result.status.delivery.runs[0].evidence.uat).toMatchObject({ state: "needs-changes", passed: 0, required: 2, open_reports: 0,
+      failures: [{ scenario_id: "S1", title: "Timed chore", required: true, result: "fail", step: 1, action: "Type: add a chore at 6pm",
+        expected: "Added with Undo", note: "Only a Chores card", at: "2026-11-28T17:34:44.982Z" }] });
+    expect(result.status.attention).toEqual([{ run_id: id, work_id: "BUD-95", state: "waiting-owner", reason: "UAT failed · 1 of 2 required",
+      since: "2026-11-28T17:34:44.982Z", action: "Request changes or Discard" }]);
+    expect(result.status.paused).toBe(true);
+    expect(result.status.pendingOwnerActions).toContainEqual(expect.objectContaining({ run_id: id, label: "Request changes or Discard" }));
+    const now = readFileSync(join(drive, FOLDERS.status, "status.md"), "utf8");
+    expect(now).toContain("UAT failed · 1 of 2 required");
+    expect(now).toContain("  - UAT fail · Timed chore · step 1 — Only a Chores card");
+    expect(readFileSync(join(drive, FOLDERS.status, "UAT", `${frozen.handover.handover_id}.md`), "utf8")).toContain("Owner at step 1: Only a Chores card");
+    expect(readFileSync(target(), "utf8")).toContain("- fail · Timed chore · step 1: Type: add a chore at 6pm → expected: Added with Undo — Owner: Only a Chores card");
+    publisher.stop();
+  });
+
   it("keeps an active or blocked run through an outage and prunes only closed packets on recovery and restart", async () => {
     const running = active(), blocked = { ...active(other), phase: "parked" };
     const { publisher, setDelivery } = build({ delivery: observed(running, blocked) });
