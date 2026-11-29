@@ -1598,10 +1598,10 @@ describe("DLV-175 AI check, Request changes and Stop", () => {
       expect(revised.handover).toMatchObject({ handover_id: tested.handover_id, revision: tested.revision + 1, binding: { source_revision: revised.head } });
       expect(revised.handover!.scenarios[0].result).toBe("pending");
       expect(instructions[1]).toContain("This is revision 1 of 2 of DLV-900. The owner tested the sealed candidate " + ready.head!.slice(0, 12));
-      expect(instructions[1]).toContain("[fail] (Owner UAT) Greeting, step 1: Read greeting → expected: after\n  Evidence: Owner saw: It still says before");
+      expect(instructions[1]).toContain("Owner test results (requirements; each is also checked as a criterion):\n- [fail] (Owner UAT) Greeting, step 1: Read greeting → expected: after\n  Evidence: Owner saw: It still says before");
       expect(instructions[1]).toContain("Owner notes (they are also checked as criteria):\nRead it aloud.");
       expect(criterionIds(reviews[1].instruction)).toEqual(["outcome", "a1", "uat1_1", "note1", "uat"]);
-      expect(reviews[1].instruction).toContain("[uat1_1] (Owner UAT finding) Greeting, step 1: Read greeting");
+      expect(reviews[1].instruction).toContain("[uat1_1] (Owner UAT finding) Greeting, step 1: Read greeting. The owner's test recorded fail: \"It still says before\". Met only when");
       expect(revised.revisions).toMatchObject([{ n: 1, kind: "uat", state: "sealed", from_head: ready.head, to_head: revised.head, note: "Read it aloud.",
         findings: [{ id: "uat:greeting", state: "fail" }] }]);
       expect(revised.candidates).toMatchObject([

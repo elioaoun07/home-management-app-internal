@@ -40,15 +40,34 @@ const render = (run: LocalRunView, readOnly = false) =>
 
 describe("DLV-175 paused Acceptance Check", () => {
   // 2026-11-29 owner: the AI check informs the owner's test; a paused run goes to testing as it is.
-  it("folds the AI check away and offers Start testing or Stop on a run paused before Handover", () => {
+  it("opens the AI criteria before handover, with the allowed owner actions outside the disclosure", () => {
     const html = render({ ...paused, canHandOver: true });
-    expect(html).toContain("<summary>AI check · 2 met · 1 missed</summary>");
+    expect(html).toContain('<details class="local-acceptance-ai" open="">');
+    expect(html).toContain("<summary><strong>AI check</strong><span>1 missed · 2 met</span></summary>");
+    expect(html).toContain('class="local-verdict-group" data-state="missed"');
+    expect(html).toContain('class="local-verdict-group" data-state="met"');
+    expect(html).not.toContain('class="local-verdict-group" data-state="unclear"');
+    expect(html.indexOf(">Start testing</button>")).toBeLessThan(html.indexOf("local-verdict-groups"));
+    expect(html).not.toContain("Only an Open link is added");
+    expect(html).toContain('class="local-verdict-toggle" aria-expanded="false"');
     expect(html).toContain("the form for creating a Contact should fire");
     expect(html).toContain(">Start testing</button>");
     expect(html).toContain(">Stop run</button>");
     expect(html).not.toContain("Request changes");
     expect(html).not.toContain("<textarea");
-    expect(render({ ...paused, canHandOver: true }, true)).not.toContain("<button");
+    expect(render({ ...paused, canHandOver: true }, true)).not.toContain('class="gate-actions"');
+  });
+  it("includes unclear checks in totals and keeps their recorded proof behind the criterion", () => {
+    const html = render({ ...paused, acceptance: { ...acceptance, counts: { missed: 1, unclear: 1, met: 2 }, criteria: [
+      ...acceptance.criteria,
+      { id: "proof", source: "Regression test", text: "Fails on the base", state: "unclear",
+        by: "supervisor", evidence: ["Could not load the base module", "tests/contacts.test.ts:12"] },
+    ] } });
+    expect(html.indexOf('class="local-verdict-group" data-state="missed"')).toBeLessThan(html.indexOf('class="local-verdict-group" data-state="unclear"'));
+    expect(html).toContain("<span>1 missed · 1 unclear · 2 met</span>");
+    expect(html).toContain('aria-expanded="false">Fails on the base</button>');
+    expect(html).not.toContain("Could not load the base module");
+    expect(html).not.toContain("tests/contacts.test.ts:12");
   });
   it("asks for a revision only when the test steps could not be frozen", () => {
     const html = render({ ...paused, acceptance: { ...acceptance, handover_error: ".delivery-handover.json missing" } });
@@ -145,6 +164,8 @@ describe("DLV-175 a failed revision, seen by the owner and by a Drive supervisor
     const html = render(afterFailure);
     expect(html.indexOf("Revision 1 failed")).toBeLessThan(html.indexOf("AI check"));
     expect(html).toContain("<strong>Revision 1 failed · Seal · lint</strong>");
+    expect(html).not.toContain('class="local-verdict-candidate"');
+    expect(html).toContain("<summary>Failure details</summary><pre>");
     // Repository-relative, without the worktree path.
     expect(html).toContain("<pre>src\\components\\web\\WebCatalogue.tsx\n  354:9  warning  &#x27;handleToggleFavorite&#x27;");
     expect(html).not.toContain("budget-app-delivery");
@@ -218,13 +239,14 @@ describe("DLV-184 failed owner test at the Test station", () => {
     uat_findings: [{ id: "uat:add-chore-time-undo", source: "Owner UAT", state: "fail", scenario_id: "add-chore-time-undo", title: "Add a timed chore and undo",
       step: 1, action: "Type: add a chore: mop the hallway tomorrow at 6pm", expected: "ERA replies 'Added · Mop the hallway · ...' with Undo",
       note: "Only a Chores · Open card; nothing created", at: "2026-11-28T17:34:44.982Z", text: "Add a timed chore and undo, step 1", evidence: ["Owner saw: Only a Chores · Open card; nothing created"] }] };
-  it("says where the owner's test stands in one line and leaves Request changes to Test steps", () => {
+  it("keeps owner test results and Request changes out of the advisory verdict", () => {
     const scenario = (id: string, result: string) => ({ id, title: id, required: true, result, steps: [] });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const handover = { scenarios: [scenario("a", "pass"), scenario("b", "fail"), scenario("c", "pending")], signoff: null } as any;
     const html = render({ ...tested, handover });
-    expect(html).toContain("<h3>UAT</h3><span>1 of 3 passed · 1 failed</span>");
-    expect(html).toContain("<summary>AI check · 3 met</summary>");
+    expect(html).not.toContain("1 of 3 passed");
+    expect(html).toContain('<details class="local-acceptance-ai"><summary><strong>AI check</strong><span>3 met</span></summary>');
+    expect(html).not.toContain('class="local-acceptance-history"');
     expect(html).not.toContain("Only a Chores · Open card; nothing created");
     // 2026-11-29 owner: a station button could be pressed without looking at the results.
     expect(html).not.toContain("Request changes");
@@ -232,9 +254,43 @@ describe("DLV-184 failed owner test at the Test station", () => {
     expect(localBoardActionAllowed(tested, false, "request-changes")).toBe(false);
     expect(localBoardActionAllowed({ ...paused, canRequestChanges: true }, false, "request-changes")).toBe(true);
   });
+  it("retains a recorded revision count when an older history has no rows", () => {
+    const html = render({ ...tested, revisions: undefined, revisions_used: 1 });
+    expect(html).toContain('<details class="local-acceptance-history"><summary><strong>Revisions</strong><span>1 of 2 used</span></summary>');
+    expect(html).toContain("No revision details recorded");
+  });
   it("shows no decision on a candidate with no failed test", () => {
     const html = render({ ...tested, uat_findings: [] });
     expect(html).not.toContain("Request changes");
     expect(html).not.toContain("UAT findings");
+  });
+  it("shows the latest revision reason even when the AI verdict and owner note are absent", () => {
+    const html = render({ ...tested, acceptance: null, revisions_used: 2, revisions: [
+      { n: 1, from_head: head, note: "First request", requested_at: "", findings: [], state: "sealed", to_head: "abc12345" },
+      { n: 2, kind: "uat", from_head: "abc12345", note: null, requested_at: "", state: "building",
+        findings: [{ id: "timer", source: "Owner UAT", text: "The reminder did not fire", state: "fail", evidence: [] }] },
+    ] });
+    expect(html.indexOf("Revision 2")).toBeLessThan(html.indexOf("Revision 1"));
+    expect(html).toContain("<p>The reminder did not fire</p>");
+    expect(html).toContain("Owner test · <code>abc12345</code>");
+    expect(html).not.toContain("AI check");
+  });
+  it("keeps candidate verdicts, revisions and owner findings out of earlier replay frames", () => {
+    const at = "2026-11-28T17:34:44.982Z", time = Date.parse(at);
+    const run: LocalRunView = { ...tested, revisions_used: 1, revisions: [
+      { n: 1, from_head: head, note: "After testing", findings: [], requested_at: at, state: "sealed" },
+    ], activity: [
+      { at, kind: "status", summary: "Host checks started", job_id: "test", seq: 1 },
+      { at, kind: "status", summary: "Ready for owner UAT", job_id: "test", seq: 2 },
+    ] };
+    const timeline = buildTimeline(run);
+    const before = sceneAt(timeline, time, "test:1").run;
+    expect(before).toMatchObject({ acceptance: null, revisions: undefined, revisions_used: undefined, uat_findings: undefined });
+    expect(render(before, true)).toBe("");
+    const final = sceneAt(timeline, time, "test:2").run;
+    expect(final.acceptance).toBe(run.acceptance);
+    expect(final.revisions).toEqual(run.revisions);
+    expect(final.uat_findings).toEqual(run.uat_findings);
+    expect(render(final, true)).not.toContain('class="gate-actions"');
   });
 });

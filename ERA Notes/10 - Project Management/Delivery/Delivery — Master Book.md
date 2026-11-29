@@ -364,7 +364,7 @@ No live provider run.
 - **Acceptance:** A run paused under the earlier rule offers **Start testing**, which hands that candidate over unchanged.
 - **Acceptance:** Revisions are spent only by the owner's Request changes. Each one restarts at Build in the same worktree, then Seal, Verify, AI check and Handover. With no revision left after a failed test, Test steps offers **Mark failed**, which discards the run and keeps its patch.
 - **Acceptance:** The Test station shows the owner's test as one line ("n of m passed · k failed") plus the folded AI check and revisions, with no decision buttons at uat-ready.
-- **Implementation:** done (2026-11-29).
+- **Implementation:** done (2026-11-29). Later the same day, owner on HUB-87 attempt 5: "my AC messages of failure only as evidence feels a bit weak … drop the notes section". The note on a failed step is now a requirement. The revision instruction says the owner's words override the item text and the step's expected result. Each `uat<n>_<k>` criterion quotes the note and is met only when the candidate does what the owner expects. Test steps no longer has a Notes box.
 - **UAT:** pending. [Owner walkthrough](<../../../docs/Delivery-UAT.md#your-test-decides--dlv-185>).
 
 ### DLV-184

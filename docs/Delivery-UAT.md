@@ -6,9 +6,9 @@ The flow: the AI builds, Seals, Verifies and runs its **AI check**, then hands t
 
 **Owner witness pending.** Rebuild PM first. HUB-87's run (`local-62e2da5d`) is the first case.
 
-1. **AI check is advice.** A candidate the AI check marks missed or unclear still reaches **Ready to test**. At **Test**, the check is one folded line, **AI check · n met · n missed · n unclear**. Expected: you never need to act on it.
+1. **Open Owner room → Test.** **Owner tests** shows how many required tests passed. Failures appear first, followed in priority by blocked tests, untested tests and passes. Select an outcome to see those scenarios and any failure or blocker notes. **Test steps** opens the guided test. The **AI check** summary shows its verdict counts. Open it and select a criterion to read the evidence. Missed or unclear AI criteria still reach **Ready to test**. Only your test receipts count toward sign-off.
 2. **Paused run.** A run paused before this change (HUB-87) shows **Start testing** at **Test**. Press it. Expected: **Test steps** open for that candidate. A run pauses before Handover now only when its test steps are incomplete. It then reads **Test steps incomplete** and offers **Request changes** or **Stop run**.
-3. **One action.** On **Test steps**: a failed step shows **Request changes** with how many revisions are left. With none left, it shows **Mark failed → Confirm**, which discards the run and keeps its patch. Otherwise it shows **Sign off**.
+3. **One action.** On **Test steps**: a failed step shows **Request changes** with how many revisions are left. There is no separate Notes box. What you write on each failed step goes to the AI as a requirement, and the AI check judges the next candidate against it. Where your words differ from the step's expected result, your words win. Write what you saw and what you expected. With none left, it shows **Mark failed → Confirm**, which discards the run and keeps its patch. Otherwise it shows **Sign off**.
 
 ## Acceptance Check and Request changes — DLV-175
 
@@ -32,7 +32,7 @@ Steps 2 to 5 are superseded by DLV-185: the AI check no longer pauses a candidat
 
 **Owner witness pending.** Restart PM once so it loads this code. HUB-87's open run (`local-62e2da5d`, test 2 failed) is the first real case.
 
-1. **Request changes.** Open the run's Test steps. A failed or blocked result replaces **Sign off** with a Notes box and **Request changes**, with **2 left**. Notes survive a reload. Add notes if you like, then press it. The run's Test station lists the failure but has no Request changes button. Expected: you return to the run. The session builds again in the same worktree, then Seal, Verify and the Acceptance check run. The activity reads "Owner requested changes after UAT (1 finding) · revision 1 of 2".
+1. **Request changes.** Open the run's Test steps. A failed or blocked result replaces **Sign off** with **Request changes**, with **2 left**. Press it. The run's Test station lists the failure but has no Request changes button. Expected: you return to the run. The session builds again in the same worktree, then Seal, Verify and the Acceptance check run. The activity reads "Owner requested changes after UAT (1 finding) · revision 1 of 2".
 2. **Next candidate.** Expected: the run reaches Ready to test again, with the same Test steps at **r2**. Every result is Pending. The acceptance verdict lists an **Owner UAT finding** line for each failure you recorded. Retest the failed step.
 3. **Failed revision.** If the revision fails Seal or Verify, the run returns to Ready to test on the tested candidate. Your failed result is still there and the counter is unchanged. The button reads **Retry revision**.
 4. **One action at a time.** On a Local run's Test steps there is no Save, Needs changes, status chip or build confirmation. Before every step passes, the page shows a disabled **Sign off** and one line such as "2 to pass". A report from an earlier revision is gone from r2. On other handovers, **Needs changes** lists one row per failed result with your note filled in.

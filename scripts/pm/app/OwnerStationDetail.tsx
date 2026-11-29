@@ -9,6 +9,7 @@ import type { LocalAct, LocalRunView } from "./LocalDelivery";
 import { LocalActions } from "./LocalWorkflow";
 import { LocalAcceptance } from "./LocalAcceptance";
 import { OwnerDiff } from "./OwnerDiff";
+import { OwnerTestResults } from "./OwnerTestResults";
 import {
   OWNER_STATIONS,
   needsManualCommit,
@@ -33,34 +34,6 @@ const dependsOn: Record<OwnerStation, string> = {
   cleanup: "Available after the session ends",
 };
 
-function TestEvidence({ run }: { run: LocalRunView }) {
-  if (!run.handover) return <p className="quiet">{dependsOn.test}</p>;
-  return (
-    <div className="owner-test-evidence">
-      {run.handover.scenarios?.map((scenario) => (
-        <details key={scenario.id}>
-          <summary>
-            <span>{scenario.title}</span>
-            <small>{scenario.result}</small>
-          </summary>
-          <ol>
-            {scenario.steps.map((step, index) => (
-              <li key={index}>
-                <strong>{step.action}</strong>
-                {step.expected && <p>{step.expected}</p>}
-              </li>
-            ))}
-          </ol>
-          {scenario.receipt?.note && <p>{scenario.receipt.note}</p>}
-        </details>
-      ))}
-      {run.handover.signoff && (
-        <small>Signed off · {run.handover.signoff.actor}</small>
-      )}
-    </div>
-  );
-}
-
 function Receipt({ name, value }: { name: string; value?: string | null }) {
   if (!value) return null;
   return (
@@ -78,6 +51,7 @@ export function OwnerStationDetail({
   act,
   patch,
   readOnly = false,
+  showTestDiscard = true,
   onPatchViewed,
   onSelectStation,
 }: {
@@ -87,6 +61,7 @@ export function OwnerStationDetail({
   act: LocalAct;
   patch: string | null;
   readOnly?: boolean;
+  showTestDiscard?: boolean;
   onPatchViewed?: (patch: string | null) => void;
   onSelectStation?: (station: OwnerStation) => void;
 }) {
@@ -116,8 +91,8 @@ export function OwnerStationDetail({
     );
   const comparison = station === "review" || station === "merge";
   return (
-    <section className="owner-station-detail" aria-label={label + " station"}>
-      <header className="owner-station-heading">
+    <section className="owner-station-detail" data-station={station} aria-label={label + " station"}>
+      {!(station === "test" && run.handover) && <header className="owner-station-heading">
         <h2>{label}</h2>
         <span className="owner-stage-status" data-state={state}>
           {status}
@@ -125,12 +100,24 @@ export function OwnerStationDetail({
             ? "Manual"
             : statusText[state]}
         </span>
-      </header>
-      {station === "test" && <LocalAcceptance run={run} busy={busy} act={act} readOnly={readOnly} />}
-      {/* Without an AI check record the station still says where the test stands. */}
-      {station === "test" && !run.acceptance && !["accepting", "acceptance-paused", "stopped"].includes(run.phase) && <TestEvidence run={run} />}
+      </header>}
+      {station === "test" && (
+        <>
+          {run.handover && (
+            <OwnerTestResults
+              key={run.handover.handover_id + ":" + run.handover.revision}
+              handover={run.handover}
+              action={actions(false)}
+            />
+          )}
+          {!run.handover && !run.acceptance && !["accepting", "acceptance-paused", "stopped"].includes(run.phase) && (
+            <p className="quiet">{dependsOn.test}</p>
+          )}
+          <LocalAcceptance run={run} busy={busy} act={act} readOnly={readOnly} />
+        </>
+      )}
       {/* An unmerged candidate can be thrown away from where the owner judges it; Clean up owns the preview. */}
-      {station === "test" && !readOnly && onSelectStation && run.phase === "uat-ready" && !run.applied && !run.merge_pending && !run.cleaned_at && (
+      {station === "test" && showTestDiscard && !readOnly && onSelectStation && run.phase === "uat-ready" && !run.applied && !run.merge_pending && !run.cleaned_at && (
         <div className="gate-actions">
           <button className="secondary" disabled={busy} onClick={() => onSelectStation("cleanup")}>Discard</button>
         </div>
@@ -200,7 +187,7 @@ export function OwnerStationDetail({
       ) : comparison && readOnly ? (
         <p className="quiet">Comparison available in Live</p>
       ) : (
-        actions(false)
+        (station !== "test" || !run.handover) && actions(false)
       )}
     </section>
   );

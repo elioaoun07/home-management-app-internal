@@ -46,24 +46,10 @@
   font-size: 13px;
   color: var(--ink);
 }
-.owner-test-evidence details {
-  border-bottom: 1px solid var(--line);
-}
-.owner-test-evidence ol,
 .owner-station-detail ul {
   margin: 0 0 8px;
   padding-inline-start: 22px;
 }
-.owner-test-evidence li {
-  padding: 4px;
-}
-.owner-test-evidence summary span {
-  flex: 1;
-}
-.owner-test-evidence summary::after {
-  margin-left: 0;
-}
-.owner-test-evidence p,
 .owner-receipt span {
   color: var(--ink-muted);
 }

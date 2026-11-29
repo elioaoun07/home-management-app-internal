@@ -254,6 +254,13 @@ export function sceneAt(
     error: final ? timeline.run.error : undefined,
     failure: final ? timeline.run.failure : undefined,
     handover: final ? timeline.run.handover : null,
+    // Test evidence belongs to the delivered candidate. Earlier cursors have
+    // no complete candidate-bound owner results or revision history.
+    acceptance: final ? timeline.run.acceptance : null,
+    revisions: final ? timeline.run.revisions : undefined,
+    revisions_used: final ? timeline.run.revisions_used : undefined,
+    revision: final ? timeline.run.revision : null,
+    uat_findings: final ? timeline.run.uat_findings : undefined,
     usage: final ? timeline.run.usage : null,
     // Replay shows a question only once asked, and its answer only once given.
     questions: final

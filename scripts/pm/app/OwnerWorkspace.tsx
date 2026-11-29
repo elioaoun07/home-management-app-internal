@@ -269,6 +269,7 @@ export function OwnerWorkspace({
             patch={patch}
             busy={busy}
             readOnly={readOnly}
+            showTestDiscard={calm}
             onPatchViewed={setDisplayedPatch}
             onSelectStation={openStation}
           />

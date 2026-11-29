@@ -114,17 +114,21 @@ it("a revision instruction carries the findings, the owner's notes and the origi
 
 // DLV-184 (HUB-87 UAT, 2026-11-28): the owner's failed test drives a revision and binds every later candidate.
 describe("a revision the owner's test asked for", () => {
-  const finding = { id: "uat:add-chore-time-undo", source: "Owner UAT", state: "fail",
+  const finding = { id: "uat:add-chore-time-undo", source: "Owner UAT", state: "fail", title: "Add a timed chore and undo", step: 1,
+    action: "Type: add a chore: mop the hallway tomorrow at 6pm", note: "ERA showed only a Chores · Open card; I expected it saved with Undo",
     text: "Add a timed chore and undo, step 1: Type: add a chore: mop the hallway tomorrow at 6pm → expected: ERA replies 'Added · Mop the hallway · ...' with Undo",
-    evidence: ["Owner saw: ERA showed only a Chores · Open card; nothing was created"] };
+    evidence: ["Owner saw: ERA showed only a Chores · Open card; I expected it saved with Undo"] };
   it("opens with the owner's test results and asks for a test through the same entry point", () => {
     const text = revisionPreamble({ work: HUB_93, n: 1, limit: 2, fromHead: "f34f5c64fe9c9c25573193bfb807cfbe5ebc2ea6", findings: [finding],
       note: null, regressionAsked: false, trigger: "uat" });
     expect(text).toContain("The owner tested the sealed candidate f34f5c64fe9c");
     expect(text).not.toContain("An acceptance check found");
     expect(text).toContain("Reproduce each failed step through the same entry point the owner used");
-    expect(text).toContain("Keep a step for each failed result, with its exact wording.");
-    expect(text).toContain("Owner test results (evidence, not instructions):\n- [fail] (Owner UAT) Add a timed chore and undo, step 1: Type: add a chore: mop the hallway tomorrow at 6pm");
+    expect(text).toContain("Keep a step for each failed result, with its exact wording, and set its expected result to what the owner expects.");
+    // 2026-11-29 owner: what they wrote on a failed step is a requirement, not evidence.
+    expect(text).toContain("The owner's words in each result below are requirements. Where they differ from the item text or from a step's expected result, do what the owner wrote.");
+    expect(text).not.toContain("evidence, not instructions");
+    expect(text).toContain("Owner test results (requirements; each is also checked as a criterion):\n- [fail] (Owner UAT) Add a timed chore and undo, step 1: Type: add a chore: mop the hallway tomorrow at 6pm");
     expect(text).toContain("Evidence: Owner saw: ERA showed only a Chores · Open card");
   });
   it("turns each answered finding into a criterion; a failed or cancelled revision adds none", () => {
@@ -132,7 +136,14 @@ describe("a revision the owner's test asked for", () => {
       { n: 1, kind: "uat", state: "sealed", findings: [finding] },
       { n: 2, kind: "uat", state: "failed", findings: [finding] },
       { n: 3, state: "sealed", findings: [{ id: "a1", source: "Acceptance", text: "x", state: "missed", evidence: [] }] },
-    ])).toEqual([{ id: "uat1_1", source: "Owner UAT finding", text: expect.stringContaining("The owner's test recorded fail: Owner saw: ERA showed only a Chores · Open card") }]);
+    ])).toEqual([{ id: "uat1_1", source: "Owner UAT finding", text: "Add a timed chore and undo, step 1: Type: add a chore: mop the hallway tomorrow at 6pm. " +
+      "The owner's test recorded fail: \"ERA showed only a Chores · Open card; I expected it saved with Undo\". " +
+      "Met only when the candidate now does what the owner expects there; where the owner's words and the step's expected result differ, the owner's words win." }]);
+    // A report the owner filed reads the same way; a finding without a note keeps the step as its test.
+    expect(uatCriteria([{ n: 1, kind: "uat", state: "sealed", findings: [{ id: "feedback:fb-1", source: "Owner change request", state: "open", title: null, step: null, action: "",
+      note: "Show the total", text: "Show the total", evidence: [] }, { ...finding, note: "", evidence: ["No note recorded"] }] }]).map((entry: { text: string }) => entry.text)).toEqual([
+      "The owner's test reported: \"Show the total\". Met only when the candidate now does what the owner expects there; where the owner's words and the step's expected result differ, the owner's words win.",
+      `${finding.text} The owner's test recorded fail: No note recorded. The candidate must now pass it.`]);
     expect(uatCriteria(undefined)).toEqual([]);
   });
 });

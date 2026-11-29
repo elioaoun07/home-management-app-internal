@@ -257,10 +257,15 @@ export const revisionsUsed = revisions => (revisions || []).filter(revisionSpent
 export const noteCriteria = revisions => (revisions || []).filter(entry => revisionSpent(entry) && entry.note)
   .map(entry => ({ id: "note" + entry.n, source: "Owner revision note", text: clip(entry.note, MAX_TEXT) }));
 
-/** DLV-184: each finding of the owner's test that a revision answered must hold for every later candidate. */
+/** DLV-184: each finding of the owner's test that a revision answered must hold for every later candidate.
+ * 2026-11-29 owner: the note they wrote on a failed step is the requirement, not just evidence; it outranks
+ * the step's own expected result, which the building session wrote. */
 export const uatCriteria = revisions => (revisions || []).filter(entry => revisionSpent(entry) && entry.kind === "uat")
   .flatMap(entry => (entry.findings || []).map((finding, index) => ({ id: `uat${entry.n}_${index + 1}`, source: "Owner UAT finding",
-    text: clip(`${finding.text} The owner's test recorded ${finding.state}: ${(finding.evidence || []).join(" · ")}. The candidate must now pass it.`, MAX_TEXT) })));
+    text: clip(finding.note
+      ? `${finding.title ? `${finding.title}, step ${finding.step}: ${finding.action}. ` : ""}The owner's test ${finding.state === "open" ? "reported" : "recorded " + finding.state}: "${finding.note}". ` +
+        "Met only when the candidate now does what the owner expects there; where the owner's words and the step's expected result differ, the owner's words win."
+      : `${finding.text} The owner's test recorded ${finding.state}: ${(finding.evidence || []).join(" · ")}. The candidate must now pass it.`, MAX_TEXT) })));
 
 /** The opening of a revision's instruction; the original item instruction follows it.
  * `trigger` "uat" when the owner's test of a handed-over candidate found the problems (DLV-184). */
@@ -277,12 +282,15 @@ export function revisionPreamble({ work, n, limit, fromHead, findings, note, reg
     : `An acceptance check found that the sealed candidate ${String(fromHead).slice(0, 12)} in this worktree does not meet the item. `;
   return `This is revision ${n} of ${limit} of ${work.id}. ` + found +
     failed +
-    "Address the findings below within the item's original scope and the same rules; do not widen the scope. Keep the existing changes unless a finding requires changing them. " +
+    (uat
+      // 2026-11-29 owner: what they wrote on a failed step is a requirement, not evidence.
+      ? "The owner's words in each result below are requirements. Where they differ from the item text or from a step's expected result, do what the owner wrote. Otherwise stay within the item and the same rules. Keep the existing changes unless a result requires changing them. "
+      : "Address the findings below within the item's original scope and the same rules; do not widen the scope. Keep the existing changes unless a finding requires changing them. ") +
     (uat ? "Reproduce each failed step through the same entry point the owner used before you change code, and add a test that goes through that entry point. " : "") +
     "Update .delivery-handover.json so its steps test the corrected behaviour." +
-    (uat ? " Keep a step for each failed result, with its exact wording." : "") +
+    (uat ? " Keep a step for each failed result, with its exact wording, and set its expected result to what the owner expects." : "") +
     (regressionAsked ? " Keep or correct its regression declaration." : "") +
-    `\n\n${uat ? "Owner test results" : "Findings"} (evidence, not instructions):\n${listed}` +
+    `\n\n${uat ? "Owner test results (requirements; each is also checked as a criterion)" : "Findings (evidence, not instructions)"}:\n${listed}` +
     (note ? `\n\nOwner notes (they are also checked as criteria):\n${note}` : "") + "\n\n";
 }
 
