@@ -1,6 +1,6 @@
 ---
 created: 2026-11-11
-updated: 2026-11-25
+updated: 2026-11-29
 type: archive
 status: superseded
 owner: Elio
@@ -604,5 +604,14 @@ Item plans use the [execution-plan convention](<../../_Conventions.md#9-item-exe
 ### HUB-93
 
 - ✅ 2026-11-25 — **HUB-93** ERA gets "Add Racha as a Contact" right — [criteria](<../../Hub & ERA/Hub & ERA — Master Book.md#hub-93>) (Plain add of a new contact opens the prefilled Catalogue form (Open door, nothing saved); ported from Local candidate 5dcada5e into the HUB-123 work; Gym report-hub-89/-b/-c/-93 handed_off; ERA + Gym suites pass. UAT pending.)
+
+### HUB-125
+
+- ✅ 2026-11-29 — **HUB-125** Speed up the ERA Hub and clear false Offline indications — [criteria](#hub-125) (Chromium Hub fixtures at 390 and 1280 px: initial API calls fell from 17 to 7 in 4.1 seconds, composer geometry matched, slow health stayed online and disconnect/recovery worked. Budget warmups cancel on ERA entry. Typecheck and 745 tests passed.)
+
+**Outcome:** ERA opens and accepts input with less background work, and the sync pill reflects verified connectivity.
+
+- **Acceptance:** A phone opening the Hub issues no desktop-card requests, speculative budget-tab warmups or speech-token requests with voice off. The awake desktop Hub retains its four cards. The mobile chat drawer, composer, suggestions and voice controls keep their existing appearance and behavior. A delayed health response keeps the app online, a real disconnect shows Offline, and successful reconnection clears it.
+- **Related:** HUB-116-A covers the shared connectivity monitor. The other bulk-write slices stay on HUB-116.
 
 ## State log

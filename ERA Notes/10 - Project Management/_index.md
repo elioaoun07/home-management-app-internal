@@ -102,7 +102,7 @@ Built and logged as shipped; the item's section still reads `UAT: pending`. Reco
 
 | Campaign | Now | Next | Later | Shipped | Open |
 |---|---:|---:|---:|---:|---|
-| **Hub & ERA** | 2 | 26 | 30 | 73 | [Checklist](<Hub & ERA/4 - Checklist.md>) · [Master Book](<Hub & ERA/Hub & ERA — Master Book.md>) |
+| **Hub & ERA** | 2 | 26 | 30 | 74 | [Checklist](<Hub & ERA/4 - Checklist.md>) · [Master Book](<Hub & ERA/Hub & ERA — Master Book.md>) |
 | **Budget** | 0 | 21 | 17 | 76 | [Checklist](<Budget/4 - Checklist.md>) · [Master Book](<Budget/Budget — Master Book.md>) |
 | **Schedule** | 0 | 12 | 21 | 32 | [Checklist](<Schedule/4 - Checklist.md>) · [Master Book](<Schedule/Schedule — Master Book.md>) |
 | **Kitchen** | 0 | 12 | 10 | 4 | [Checklist](<Kitchen/4 - Checklist.md>) · [Master Book](<Kitchen/Kitchen — Master Book.md>) |
@@ -113,7 +113,7 @@ Built and logged as shipped; the item's section still reads `UAT: pending`. Reco
 | **Native App** | 0 | 2 | 6 | 1 | [Checklist](<Native App/4 - Checklist.md>) · [Master Book](<Native App/Native App — Master Book.md>) |
 | **Delivery** | 0 | 7 | 12 | 142 | [Checklist](<Delivery/4 - Checklist.md>) · [Master Book](<Delivery/Delivery — Master Book.md>) |
 | **PM Tooling** | 1 | 11 | 12 | 108 | [Checklist](<PM Tooling/4 - Checklist.md>) · [Master Book](<PM Tooling/PM Tooling — Master Book.md>) |
-| **Total** | 4 | 121 | 140 | 489 | |
+| **Total** | 4 | 121 | 140 | 490 | |
 
 <!-- pm:generated:end -->
 

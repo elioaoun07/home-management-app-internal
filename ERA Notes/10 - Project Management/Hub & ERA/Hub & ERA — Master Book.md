@@ -73,6 +73,10 @@ Unresolved policy choices live in the [decision register](<../_Decisions.md>); o
 
 ## Pain Inventory
 
+🟠 **HUB-87** 2026-11-29. The preview parsed “Add Mop Chores today” as an all-day chore. Eight requests to the item route took 9–59 s against an 8 s client timeout. Their traces contain no receipt for the reported chore. Main skips Calendar setup for tasks without a linked event and distinguishes offline refusal before dispatch. In development, ERA now gives a single item create 75 s to return its receipt. A 59 s simulated response completes with one POST. Candidate `a4c3d099` still needs the shared fixes and owner acceptance. [Acceptance](<#hub-87>).
+
+🟠 **HUB-125** Resolved 2026-11-29. Opening the phone Hub used to start hidden desktop summaries, budget prefetches and voice setup. One slow health check could switch the sync pill to Offline. [Verification](<../_Archive/Shipped/Hub & ERA.md#hub-125>).
+
 🔴 **HUB-118** Require host sign-in for Guest Portal bulk reads. Filed 2026-11-10 from [Major Bug Sweep S1](<../Research/Major Bug Sweep.md#s1>) (2026-11-04: evidence, fix, test and UAT); re-verified 2026-11-10: [Fable 2 note](<../Fable 2/02 - Standalone Modules/Guest Portal/Guest Data Exposure Still Unqueued.md>). See [acceptance](<#hub-118>).
 
 🔴 **HUB-119** Keep every queued offline write until the user decides. Filed 2026-11-10 from [Major Bug Sweep O1](<../Research/Major Bug Sweep.md#o1>) (2026-11-04: evidence, fix, test and UAT). See [acceptance](<#hub-119>).
@@ -298,6 +302,7 @@ The remaining retained defects, decisions and enhancements are indexed below and
 - **Why:** SCH-25 (2026-10-17) showed the shape: N requests, N refetches and a probe that shares the saturated origin. The pattern now exists for item creation and Undo; the same failure waits in every other loop of writes.
 - **Split before dispatch — ordered sheets, each its own change, completing one never completes the parent:**
   - **A. Connectivity.** A write-path timeout must not flip global offline while other requests are in flight (defer or repeat the probe, or require consecutive failures — pick with a test, do not guess). Extend `safeFetch.test.ts` / `connectivityManager.test.ts`. Touches every module: land alone.
+    - Implemented 2026-11-29 with HUB-125. Concurrent timeouts share one verification, a slow response preserves connectivity and a confirmed outage recovers on a healthy response. Covered by `connectivityManager.test.ts`.
   - **B. Item multi-create callers.** Hub bulk convert (`BulkConvertReviewSheet`, with HUB-58/67), flexible assignment dialogs, the day planner and ERA multi-step plans use `createItemsBulk`/`deleteItemsBulk`. Chores' desktop per-row assign joins the same path.
   - **C. Flexible-slot and undated placements.** `item_flexible_schedules` upserts and undated `due_at` updates in Chores (`placeFlexible`, `placeUndated`) are direct and sequential; they need a bulk RPC with the same client-id contract.
   - **D. Inventory.** Search for loops of writes in other modules (shopping list, trips packing, meal plan, recipes→list, catalogue, inventory) and record per site: migrate, already fine, or not applicable — evidence, not assumption.
@@ -3098,6 +3103,7 @@ The remaining retained defects, decisions and enhancements are indexed below and
 - ✅ 2026-11-21 — **HUB-118** Require host sign-in for Guest Portal bulk reads → [record](<../_Archive/Shipped/Hub & ERA.md#hub-118>)
 - ✅ 2026-11-25 — **HUB-123** Contacts file under a category from ERA and Catalogue → [record](<../_Archive/Shipped/Hub & ERA.md#hub-123>)
 - ✅ 2026-11-25 — **HUB-93** ERA gets "Add Racha as a Contact" right → [record](<../_Archive/Shipped/Hub & ERA.md#hub-93>)
+- ✅ 2026-11-29 — **HUB-125** Speed up the ERA Hub and clear false Offline indications → [record](<../_Archive/Shipped/Hub & ERA.md#hub-125>)
 
 ## Delivery session log
 

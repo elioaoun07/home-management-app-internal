@@ -79,7 +79,7 @@ Unresolved policy choices live in the [decision register](<../_Decisions.md>); o
 
 ## Pain Inventory
 
-🟡 **R142 panel test out of step with the panel (found 2026-11-28 during DLV-184).** `tests/pm-ui/windows-panel.test.ts` expects the phone tile to read "On". `scripts/pm/windows/PmDesktopWindow.ps1:491,521` renders "Private" ("Tailscale configured"). Both were committed in `9cfe84c2`, and the test fails on every run, alone or in the full suite. Either the test or the label is stale. Untouched; the owner decides which wording is intended.
+🟡 **R142 panel test out of step with the panel (found 2026-11-28 during DLV-184).** `tests/pm-ui/windows-panel.test.ts` expects the phone tile to read "On". `scripts/pm/windows/PmDesktopWindow.ps1:491,521` renders "Private" ("Tailscale configured"). Both were committed in `9cfe84c2`, and the test fails on every run, alone or in the full suite. Resolved 2026-11-29: the test now expects "Private", the label the panel shows, so commits on main pass the suite again.
 
 🔴 **R143 — PM phone sync repeatedly uploaded a large snapshot during the 2026-11-28 disk I/O incident.** The PM bridge sent the full dashboard manifest to the same `pm_live` row. From 09:31 to 12:31 Beirut time, that endpoint accounted for 2,444.37 MB of the 2,444.41 MB received by PostgREST. Database I/O wait reached 84.4% at 10:32 during six manifest write timeouts. The owner requested that production phone sync be suspended.
 

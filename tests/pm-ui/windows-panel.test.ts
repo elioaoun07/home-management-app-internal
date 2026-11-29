@@ -16,7 +16,7 @@ describe.skipIf(process.platform !== "win32")("Windows Command Center panel", ()
         ["-NoLogo", "-NoProfile", "-STA", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", resolve("tests/pm-ui/fixtures/render-desktop-panel.ps1"), "-Repo", resolve("."), "-Out", out],
         { timeout: 90_000, windowsHide: true }, (error, text, err) => error ? reject(new Error(err || error.message)) : done(text)));
       const states = Object.fromEntries((JSON.parse(stdout.trim()) as Rendered[]).map(state => [state.name, state]));
-      expect(states.current).toMatchObject({ headline: "Running", server: "Current", chrome: "Current", phone: "On", reload: "Collapsed" });
+      expect(states.current).toMatchObject({ headline: "Running", server: "Current", chrome: "Current", phone: "Private", reload: "Collapsed" });
       expect(states.current.detail).toMatch(/^Since ([A-Z][a-z]{2} \d{1,2}, )?\d\d:\d\d$/);
       expect(states.older).toMatchObject({ server: "Restart needed", chrome: "Older version", phone: "Off", reload: "Visible" });
       expect(states.broken).toMatchObject({ chrome: "Build failing", reload: "Collapsed" });
