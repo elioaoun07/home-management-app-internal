@@ -3,7 +3,7 @@
 // see src/lib/gcal/sync.ts. Requires GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
 // GOOGLE_REDIRECT_URI (see docs/ENV.md).
 
-import { google } from "googleapis";
+import { auth, calendar } from "googleapis/build/src/apis/calendar";
 
 // Single granular scope covering the entire API surface we use:
 // calendars.insert (the dedicated "ERA" calendar) + events.insert/patch/delete
@@ -22,7 +22,7 @@ export function isGoogleCalendarConfigured(): boolean {
 }
 
 export function getOAuth2Client() {
-  return new google.auth.OAuth2(
+  return new auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
     process.env.GOOGLE_REDIRECT_URI,
@@ -50,7 +50,7 @@ export async function exchangeCodeForTokens(code: string) {
 export function getCalendarClientForUser(refreshToken: string) {
   const oauth2Client = getOAuth2Client();
   oauth2Client.setCredentials({ refresh_token: refreshToken });
-  return google.calendar({ version: "v3", auth: oauth2Client });
+  return calendar({ version: "v3", auth: oauth2Client });
 }
 
 export function isGoogleNotFoundError(err: unknown): boolean {

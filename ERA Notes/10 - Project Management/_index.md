@@ -28,7 +28,6 @@ _Generated 2026-11-29 by `pnpm pm:ship` / `pnpm pm:index`. Edit the checklists, 
 
 Also in Now:
 
-- [HUB-87](<Hub & ERA/Hub & ERA — Master Book.md#hub-87>) ERA handles "Add Mop Chores today" · ERA reports _(friction - S)_
 - [HUB-117](<Hub & ERA/Hub & ERA — Master Book.md#hub-117>) ERA handles "Location for Women's night is Kobeize" · ERA reports _(friction - S)_
 - [TRIP-33](<Trips/Trips — Master Book.md#trip-33>) Attach a saved document snapshot to a trip _(friction - M)_
 - [R144](<PM Tooling/PM Tooling — Master Book.md#r144>) Read live PM files and start Delivery from a paired phone over Tailscale _(friction - M)_
@@ -102,7 +101,7 @@ Built and logged as shipped; the item's section still reads `UAT: pending`. Reco
 
 | Campaign | Now | Next | Later | Shipped | Open |
 |---|---:|---:|---:|---:|---|
-| **Hub & ERA** | 2 | 26 | 30 | 74 | [Checklist](<Hub & ERA/4 - Checklist.md>) · [Master Book](<Hub & ERA/Hub & ERA — Master Book.md>) |
+| **Hub & ERA** | 1 | 26 | 30 | 75 | [Checklist](<Hub & ERA/4 - Checklist.md>) · [Master Book](<Hub & ERA/Hub & ERA — Master Book.md>) |
 | **Budget** | 0 | 21 | 17 | 76 | [Checklist](<Budget/4 - Checklist.md>) · [Master Book](<Budget/Budget — Master Book.md>) |
 | **Schedule** | 0 | 12 | 21 | 32 | [Checklist](<Schedule/4 - Checklist.md>) · [Master Book](<Schedule/Schedule — Master Book.md>) |
 | **Kitchen** | 0 | 12 | 10 | 4 | [Checklist](<Kitchen/4 - Checklist.md>) · [Master Book](<Kitchen/Kitchen — Master Book.md>) |
@@ -113,7 +112,7 @@ Built and logged as shipped; the item's section still reads `UAT: pending`. Reco
 | **Native App** | 0 | 2 | 6 | 1 | [Checklist](<Native App/4 - Checklist.md>) · [Master Book](<Native App/Native App — Master Book.md>) |
 | **Delivery** | 0 | 7 | 12 | 142 | [Checklist](<Delivery/4 - Checklist.md>) · [Master Book](<Delivery/Delivery — Master Book.md>) |
 | **PM Tooling** | 1 | 11 | 12 | 108 | [Checklist](<PM Tooling/4 - Checklist.md>) · [Master Book](<PM Tooling/PM Tooling — Master Book.md>) |
-| **Total** | 4 | 121 | 140 | 490 | |
+| **Total** | 3 | 121 | 140 | 491 | |
 
 <!-- pm:generated:end -->
 

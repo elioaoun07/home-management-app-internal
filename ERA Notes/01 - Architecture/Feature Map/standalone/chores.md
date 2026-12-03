@@ -49,6 +49,8 @@ Responsive chore agenda: Me | Both | partner tabs, collapsible week strip, focus
 - **"Group a chore across rooms / done for every room at once"** → Layers toggle in `ChoresView.tsx` (`renderAgenda`, localStorage `chores.groupByChore`), `ChoreGroupRow.tsx`, pure grouping `src/features/chores/choreGroups.ts` (+ test), `useChoreGroupComplete` in `useChoreActions.ts` → `src/features/items/bulkComplete.ts` → `src/app/api/items/bulk/complete/route.ts` (shared server logic `src/lib/items/completeItems.ts`, also used by `/api/items/[id]/complete`) — SCH-26.
 - **"Chores by room / tag a chore with rooms"** → `ChoreItemDialog.tsx` (dedicated chore form: rooms, per-room steps/minutes, N× per period), `RoomsDialog.tsx`, `useHomeRooms` (`src/features/catalogue/hooks.ts`); one to-do per (template, room) in `choreWeek.ts` (`rooms` input), grouping in `ChoresView.tsx` (`todoGroups`), instance title/`room_id` in `src/lib/schedule/catalogueInstance.ts`.
 
+- **"Add Mop chores today" in ERA** → grammar `parseChoreIntent` (`src/features/era/intents/schedule.ts`) → `resolvers/chores.ts` (POST `/api/items`, `is_chore`, all-day unless a time is said, Undo = DELETE, artifact `chore`).
+
 ## Connected modules
 
 - **Items / Schedule** — data, occurrence actions, flexible engine (`useFlexibleRoutines`), shared expander (`dayOccurrences`).

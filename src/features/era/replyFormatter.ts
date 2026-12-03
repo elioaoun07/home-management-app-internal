@@ -201,6 +201,7 @@ export function formatReply(intent: Intent): string {
     case "addContact":
     case "moveContact":
     case "addPlace":
+    case "addChore":
     case "draftEvent":
       return "Adding that.";
     case "captureIncome":

@@ -3,7 +3,8 @@
 import { isReallyOnline } from "@/lib/connectivityManager";
 import { qk } from "@/lib/queryKeys";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect } from "react";
 
 /**
  * Eagerly prefetch critical data on app startup.
@@ -12,13 +13,11 @@ import { useEffect, useRef } from "react";
  */
 export function EagerDataPrefetch() {
   const queryClient = useQueryClient();
-  const hasPrefetched = useRef(false);
+  const inEra = usePathname() === "/era";
 
   useEffect(() => {
-    if (hasPrefetched.current) return;
-    // Don't prefetch when offline — use persisted cache
-    if (!isReallyOnline()) return;
-    hasPrefetched.current = true;
+    // ERA loads its own data. Leave the connection free for the active Hub.
+    if (inEra || !isReallyOnline()) return;
 
     // Tier 1 — critical data needed for the expense form first step.
     // Fire immediately, but non-blocking (fire-and-forget).
@@ -47,7 +46,7 @@ export function EagerDataPrefetch() {
     // Tier 2 — secondary data not needed until the user interacts with edit
     // mode or opens the drafts list. Delayed 3s to avoid bandwidth contention
     // with the critical tier on 3G connections.
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (!isReallyOnline()) return;
       Promise.allSettled([
         queryClient.prefetchQuery({
@@ -81,7 +80,8 @@ export function EagerDataPrefetch() {
         }),
       ]).catch(() => {});
     }, 3000);
-  }, [queryClient]);
+    return () => clearTimeout(timer);
+  }, [queryClient, inEra]);
 
   return null;
 }

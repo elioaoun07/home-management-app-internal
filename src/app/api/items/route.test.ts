@@ -40,6 +40,19 @@ it("an incomplete source receipt remains unknown", async () => {
   mock.rpc.mockResolvedValue({ data: { item: { id } }, error: null });
   const res = await send({ type: "reminder", title: "Bins" }); expect(res.status).toBe(502);
 });
+it.each([
+  ["task", null, 0],
+  ["task", "existing-google-event", 1],
+  ["reminder", null, 1],
+  ["event", null, 1],
+] as const)("checks Calendar for a saved %s with Google event %s only when needed", async (type, googleId, calls) => {
+  mock.rpc.mockResolvedValue({ data: { item: { id, type, google_event_id: googleId }, completion: { status: "complete" } }, error: null });
+  const schedule = type === "event" ? { start_at: "2026-11-29T10:00:00Z", end_at: "2026-11-29T11:00:00Z" } : { due_at: "2026-11-29T10:00:00Z" };
+  const res = await send({ type, title: "Mop", is_chore: true, ...schedule });
+  expect(res.status).toBe(201);
+  expect((await res.json()).completion.status).toBe("complete");
+  expect(mock.sync).toHaveBeenCalledTimes(calls);
+});
 it("returned transport errors cannot prove a rollback", async () => {
   mock.rpc.mockResolvedValue({ data: null, error: { code: "", message: "TypeError: fetch failed" } });
   const res = await send({ type: "reminder", title: "Bins" });

@@ -38,6 +38,7 @@ import {
   resolveAmend,
   resolveAmendByName,
 } from "@/features/era/intents/resolvers/amend";
+import { resolveAddChore } from "@/features/era/intents/resolvers/chores";
 import { resolveAddContact, resolveMoveContact } from "@/features/era/intents/resolvers/contacts";
 import { resolveDraftEvent } from "@/features/era/intents/resolvers/events";
 import { resolveAddPlace } from "@/features/era/intents/resolvers/places";
@@ -808,6 +809,12 @@ export async function resolveRouted(
         via,
         effect: { cap: "navigate", to: intent.to },
       };
+    case "addChore": {
+      const r = await resolveAddChore(intent.name, intent.dateISO, intent.time);
+      return r.ok
+        ? { outcome: "done", tier: "act", via, effect: { cap: "chore.create", name: intent.name } }
+        : { outcome: "honest_limit", via };
+    }
     case "timeNow":
       return {
         outcome: "answered",

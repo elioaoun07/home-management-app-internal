@@ -823,6 +823,40 @@ describe("rootIntentRouter", () => {
     expect(intent).not.toHaveProperty("categoryHint");
   });
 
+  it.each([
+    "Add Mop Chores today",
+    "add mop chore today",
+  ])("HUB-87: %s is a chore, not a page request", (text) => {
+    for (const face of ["budget", "chef", "schedule", "brain"] as const) {
+      useEraStore.setState({ activeFaceKey: face });
+      expect(rootIntentRouter.parse(text)).toMatchObject({
+        kind: "addChore",
+        name: "Mop",
+        dateISO: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      });
+    }
+  });
+
+  it("HUB-87: a timed chore keeps its title, day and time", () => {
+    useEraStore.setState({ activeFaceKey: "brain" });
+    expect(rootIntentRouter.parse("add a chore: mop the hallway tomorrow at 6pm")).toMatchObject({
+      kind: "addChore",
+      name: "Mop the hallway",
+      dateISO: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      time: "18:00",
+    });
+  });
+
+  it("HUB-87: a negated chore sentence writes nothing", () => {
+    useEraStore.setState({ activeFaceKey: "schedule" });
+    expect(rootIntentRouter.parse("Don't add Mop Chores today")).toMatchObject({ kind: "clarify" });
+  });
+
+  it("HUB-87: a bare chores page request still navigates", () => {
+    useEraStore.setState({ activeFaceKey: "schedule" });
+    expect(rootIntentRouter.parse("what are my chores")).not.toMatchObject({ kind: "addChore" });
+  });
+
   it("HUB-123: only an asked-for switch is explicit; a keyword echo says nothing was done", () => {
     useEraStore.setState({ activeFaceKey: "budget" });
     const asked = rootIntentRouter.parse("open brain");

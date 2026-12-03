@@ -21,6 +21,13 @@ export class OfflineError extends Error {
   }
 }
 
+/** The connection was already offline before fetch was called. */
+export class RequestNotSentError extends OfflineError {
+  constructor() {
+    super("Pre-flight: connectivity manager reports offline");
+  }
+}
+
 /** A request exceeded its latency budget, but the network may still be fine. */
 export class RequestTimeoutError extends Error {
   constructor(public readonly timeoutMs: number) {
@@ -73,7 +80,7 @@ export async function safeFetch(
   const { timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchInit } = init ?? {};
 
   if (!isReallyOnline()) {
-    throw new OfflineError("Pre-flight: connectivity manager reports offline");
+    throw new RequestNotSentError();
   }
 
   const controller = new AbortController();

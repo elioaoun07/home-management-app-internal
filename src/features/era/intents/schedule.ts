@@ -122,6 +122,35 @@ function scheduleDateISO(text: string): string | undefined {
   return parsed.dueDate ?? parsed.startDate;
 }
 
+const ADD_CHORE_RES: RegExp[] = [
+  /^\s*(?:please\s+|(?:don'?t|do\s+not|never)\s+)?(?:add|assign|put)\s+(?:a\s+|an\s+|the\s+|some\s+)?(?:new\s+)?(.+?)\s+chores?\b(.*)$/i,
+  /^\s*(?:please\s+|(?:don'?t|do\s+not|never)\s+)?(?:add|create|new)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?chores?(?:\s*[:\-]\s*|\s+)(?:called\s+|named\s+|for\s+|to\s+)?(.+)$/i,
+];
+
+/** "Add Mop chores today" — a chore sentence; the resolver writes it for that day. */
+export function parseChoreIntent(text: string): Intent | null {
+  for (const re of ADD_CHORE_RES) {
+    const m = text.match(re);
+    if (!m) continue;
+    const named = m[2] !== undefined;
+    const parsed = parseSmartText(named ? m[2].trim() || "." : m[1]);
+    const name = (named ? m[1].trim() : (parsed.title?.trim() ?? "")).replace(/[.!?]+$/, "");
+    if (name.length < 1 || name.length > 60 || /[\d$€£]/.test(name) || /^(?:it|that|this|them|those|my|the|our|a|an|some|new)$/i.test(name)) {
+      continue;
+    }
+    const dateISO = parsed.confidence.date > 0 ? (parsed.dueDate ?? parsed.startDate) : undefined;
+    return {
+      kind: "addChore",
+      face: "schedule",
+      name: name.charAt(0).toUpperCase() + name.slice(1),
+      ...(dateISO ? { dateISO } : {}),
+      ...(dateISO && parsed.dueTime ? { time: parsed.dueTime } : {}),
+      rawText: text,
+    };
+  }
+  return null;
+}
+
 /** Named-target regex match, gated by OTHER_FACE_RE — see its doc comment. */
 function namedMatch(text: string, re: RegExp): RegExpMatchArray | null {
   // HUB-78 — creation wording always wins over a named follow-up: "remind me

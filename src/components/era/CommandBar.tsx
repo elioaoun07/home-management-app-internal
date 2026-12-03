@@ -97,7 +97,7 @@ export function CommandBar({
 
   const { runTurn } = useEraTurn();
   const { askAI, askingAI } = useEraAskAI();
-  const { play: speakReply } = useEraReplyTTS();
+  const { play: speakReply } = useEraReplyTTS(active && voiceReplyEnabled);
   const [busy, setBusy] = useState(false);
   // Focus primes ERA's typing memory, so completions are ready by the first word.
   const [primed, setPrimed] = useState(false);

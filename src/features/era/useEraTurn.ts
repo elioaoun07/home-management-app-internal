@@ -495,6 +495,21 @@ export function useEraTurn() {
           };
         }
       }
+      // HUB-87 — a chore and its Undo show on Chores without waiting for the cache.
+      if (intent.kind === "addChore" && artifacts?.length) {
+        const refreshChores = () => queryClient.invalidateQueries({ queryKey: qk.scheduleItems() });
+        refreshChores();
+        if (resolution.undo) {
+          const inverse = resolution.undo;
+          resolution.undo = async () => {
+            try {
+              return await inverse();
+            } finally {
+              refreshChores();
+            }
+          };
+        }
+      }
       if (currentChat)
         pushFocusFromResult(
           intent,

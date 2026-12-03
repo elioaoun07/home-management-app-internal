@@ -71,6 +71,12 @@ export const ERA_ARTIFACT_ENTITIES = {
     bin: "items",
     href: itemOr((id, ref) => `/reminders?openId=${enc(id)}${ref.date ? `&date=${ref.date}` : ""}`, "/reminders"),
   },
+  chore: {
+    label: "Chore",
+    module: "schedule",
+    bin: "items",
+    href: (_id, action, ref) => (action === "deleted" ? RECYCLE_BIN : ref.date ? `/chores?date=${ref.date}` : "/chores"),
+  },
   transaction: { label: "Transaction", module: "budget", href: itemOr((id) => `/dashboard?openId=${enc(id)}`, "/dashboard") },
   draft: { label: "Draft", module: "budget", bin: "drafts", href: () => "/expense" },
   transfer: { label: "Transfer", module: "budget", bin: "transfers", href: () => "/expense" },

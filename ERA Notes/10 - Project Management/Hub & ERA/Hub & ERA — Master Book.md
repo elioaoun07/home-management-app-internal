@@ -73,7 +73,7 @@ Unresolved policy choices live in the [decision register](<../_Decisions.md>); o
 
 ## Pain Inventory
 
-🟠 **HUB-87** 2026-11-29. The preview parsed “Add Mop Chores today” as an all-day chore. Eight requests to the item route took 9–59 s against an 8 s client timeout. Their traces contain no receipt for the reported chore. Main skips Calendar setup for tasks without a linked event and distinguishes offline refusal before dispatch. In development, ERA now gives a single item create 75 s to return its receipt. A 59 s simulated response completes with one POST. Candidate `a4c3d099` still needs the shared fixes and owner acceptance. [Acceptance](<#hub-87>).
+🟠 **HUB-87** 2026-11-29. The preview parsed “Add Mop Chores today” as an all-day chore. Eight requests to the item route took 9–59 s against an 8 s client timeout. Their traces contain no receipt for the reported chore. Main skips Calendar setup for tasks without a linked event and distinguishes offline refusal before dispatch. In development, ERA now gives a single item create 75 s to return its receipt. A 59 s simulated response completes with one POST. Candidate `a4c3d099` still needs the shared fixes and owner acceptance. [Acceptance](<../_Archive/Shipped/Hub & ERA.md#hub-87>).
 
 🟠 **HUB-125** Resolved 2026-11-29. Opening the phone Hub used to start hidden desktop summaries, budget prefetches and voice setup. One slow health check could switch the sync pill to Offline. [Verification](<../_Archive/Shipped/Hub & ERA.md#hub-125>).
 
@@ -123,7 +123,7 @@ Unresolved policy choices live in the [decision register](<../_Decisions.md>); o
 
 🟠 **HUB-88** ERA missed "Add Kobeize as a location" (ERA report, 2026-10-03). Cause: ERA had no place grammar or Places store. Resolved in repository 2026-10-04 by HUB-94 (Catalogue → Places). See [acceptance](<../_Archive/Shipped/Hub & ERA.md#hub-88>).
 
-🟠 **HUB-87** ERA missed "Add Mop Chores today" (ERA report, 2026-10-03). See [acceptance](<#hub-87>).
+🟠 **HUB-87** ERA missed "Add Mop Chores today" (ERA report, 2026-10-03). See [acceptance](<../_Archive/Shipped/Hub & ERA.md#hub-87>).
 
 🟠 **HUB-84** A follow-up about something that isn't a reminder was read as a reschedule. Owner screenshot 2026-09-27: "Add salt to my shopping list" → "Added · Salt"; "make it under Spinneys group" → "I'm not sure what \"that\" refers to — what should I reschedule?". Cause: focus memory only held reminders, the "make it …" grammar was fixed to reminder reschedule, and the shopping adapter had no edit contract. Resolved in repository 2026-09-27 (typed focus + per-type edit contracts); device witness in HUB-83.
 
@@ -179,7 +179,7 @@ The remaining retained defects, decisions and enhancements are indexed below and
 **Source:** UAT feedback fb-fd7a18c242f54e · change · 2026-11-29 07:50 (Asia/Beirut)
 
 - **Acceptance:** The failure below no longer occurs. A fresh candidate-bound handover repeats the failed scenario from step 3 and its adjacent regression cases, then the owner signs off the new version.
-- **Original:** [HUB-87](#hub-87)
+- **Original:** [HUB-87](<../_Archive/Shipped/Hub & ERA.md#hub-87>)
 - **Observed:** Typed "add a chore: mop the hallway tomorrow at 6pm" → ERA showed only a "Chores · Open" card; nothing was created. parseChore (schedule.ts) rejects any sentence containing a digit, so timed chores fall back to the Chores shortcut. Spelled-out times ("at six pm") end up in the title instead.
 - **Scenario:** Repeating and negated sentences (chore-edge) step 3 — Type: open chores
 - **Expected:** The Chores page opens as before
@@ -418,22 +418,6 @@ The remaining retained defects, decisions and enhancements are indexed below and
 **Touches:** src/lib/era/artifacts.ts
 
 - **Acceptance:** Transfer, debt, draft, meal plan, memory, recurring payment and shopping artifacts each open their own row (detail, highlight or scroll-to) via a page URL parameter; the registry row switches from the module home to that URL; `src/lib/era/artifacts.test.ts` covers each.
-
-### HUB-87
-
-**Outcome:** ERA handles "Add Mop Chores today".
-
-**Kind:** bug
-**Source:** ERA report 747f8f21-6e74-4e8f-8ee8-992c928ac19e · missed · owner · 2026-10-03 18:10 (Asia/Beirut)
-
-- **Acceptance:** This request ends in the right outcome — done with Undo, one confirm card, one question with chips, a prefilled form, or an honest limit with a door — never a wrong action or a dead end. An ERA Gym case replays the transcript below.
-- **Expected:** It should have added Mop Chores today and/or ask me for the time i want to add it, and how is responsible of it
-- **Reading guide:** start at `src/features/era/useEraTurn.ts` (one turn), then the router in `src/features/era/intents/` and the capability's resolver; add the sentence to `tests/era-gym/`.
-
-**Transcript**
-
-- You · 18:09 — Add Mop Chores today _(navigate)_
-- ERA · 18:09 — Chores _(navigate · handed\_off)_ ← reported
 
 ### HUB-83
 
@@ -3104,6 +3088,7 @@ The remaining retained defects, decisions and enhancements are indexed below and
 - ✅ 2026-11-25 — **HUB-123** Contacts file under a category from ERA and Catalogue → [record](<../_Archive/Shipped/Hub & ERA.md#hub-123>)
 - ✅ 2026-11-25 — **HUB-93** ERA gets "Add Racha as a Contact" right → [record](<../_Archive/Shipped/Hub & ERA.md#hub-93>)
 - ✅ 2026-11-29 — **HUB-125** Speed up the ERA Hub and clear false Offline indications → [record](<../_Archive/Shipped/Hub & ERA.md#hub-125>)
+- ✅ 2026-11-29 — **HUB-87** ERA handles "Add Mop Chores today" → [record](<../_Archive/Shipped/Hub & ERA.md#hub-87>)
 
 ## Delivery session log
 

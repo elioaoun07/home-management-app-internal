@@ -22,6 +22,7 @@ const MIN_TIER: Record<string, EraTier> = {
   "event.create": "act",
   "event.when": "act",
   "event.location": "act",
+  "chore.create": "act",
   "place.create": "act",
   "place.save": "act",
   // HUB-123 — contacts: create, file under a category, create a missing category.
@@ -81,6 +82,7 @@ const INTENT_CAPABILITY: Partial<Record<Intent["kind"], string>> = {
   coverRecurring: "recurring.cover",
   timeNow: "time.now",
   navigate: "navigate",
+  addChore: "chore.create",
   forgetRule: "lexicon.forget",
   defineAlias: "lexicon.alias",
   amendLast: "result.amend",

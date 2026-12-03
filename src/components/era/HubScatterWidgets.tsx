@@ -1,8 +1,7 @@
 "use client";
 
 // HubScatterWidgets — 4 compact floating stat cards positioned around the ERA DOT in hub view.
-// Each card manages its own AnimatePresence and settles into place on wake.
-// Desktop only (hidden on mobile via "hidden md:block").
+// Mount summary queries only while the desktop cards can be seen.
 
 import { useEraStore } from "@/features/era/useEraStore";
 import { useBrainSummary } from "@/features/era/widgets/useBrainSummary";
@@ -35,69 +34,62 @@ interface CardProps {
 }
 
 function HubCard({ hue, pos, delay, label, children }: CardProps) {
-  const isHub   = useEraStore((s) => s.activeView === "hub");
-  const isAwake = useEraStore((s) => s.isAwake);
-  const show    = isHub && isAwake;
   const reducedMotion = useReducedMotion();
 
   return (
-    <AnimatePresence>
-      {show && (
-        <motion.div
-          className={`era-scatter-card absolute hidden md:flex w-[340px] flex-col rounded-2xl overflow-hidden ${styles.card}`}
-          style={{
-            ...POS[pos],
-            "--card-hue": hue,
-            background: `hsla(${hue}, 20%, 7%, 0.92)`,
-            border: `1px solid hsla(${hue}, 55%, 50%, 0.28)`,
-            backdropFilter: "blur(18px)",
-          } as React.CSSProperties}
-          initial={reducedMotion ? false : { y: pos.startsWith("t") ? -12 : 12, scale: 0.975, opacity: 0 }}
-          animate={{
-            y: 0,
-            scale: 1,
-            opacity: 1,
-            transition: { delay: reducedMotion ? 0 : delay, duration: reducedMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] },
-          }}
-          exit={{
-            opacity: 0,
-            transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeIn" },
-          }}
-        >
-          {/* Top accent edge */}
-          <div
-            className="absolute inset-x-0 top-0 h-px rounded-t-2xl"
-            style={{ background: `hsl(${hue}, 75%, 65%)`, opacity: 0.9 }}
-          />
-          {/* Bottom accent edge */}
-          <div
-            className="absolute inset-x-0 bottom-0 h-px rounded-b-2xl"
-            style={{ background: `hsl(${hue}, 70%, 62%)`, opacity: 0.35 }}
-          />
+    <motion.div
+      className={`era-scatter-card absolute hidden md:flex w-[340px] flex-col rounded-2xl overflow-hidden ${styles.card}`}
+      style={{
+        ...POS[pos],
+        "--card-hue": hue,
+        background: `hsla(${hue}, 20%, 7%, 0.92)`,
+        border: `1px solid hsla(${hue}, 55%, 50%, 0.28)`,
+        backdropFilter: "blur(18px)",
+      } as React.CSSProperties}
+      initial={reducedMotion ? false : { y: pos.startsWith("t") ? -12 : 12, scale: 0.975, opacity: 0 }}
+      animate={{
+        y: 0,
+        scale: 1,
+        opacity: 1,
+        transition: { delay: reducedMotion ? 0 : delay, duration: reducedMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] },
+      }}
+      exit={{
+        opacity: 0,
+        transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeIn" },
+      }}
+    >
+      {/* Top accent edge */}
+      <div
+        className="absolute inset-x-0 top-0 h-px rounded-t-2xl"
+        style={{ background: `hsl(${hue}, 75%, 65%)`, opacity: 0.9 }}
+      />
+      {/* Bottom accent edge */}
+      <div
+        className="absolute inset-x-0 bottom-0 h-px rounded-b-2xl"
+        style={{ background: `hsl(${hue}, 70%, 62%)`, opacity: 0.35 }}
+      />
 
-          {/* A single quiet light pass, never a repeating sweep over the data. */}
-          {!reducedMotion && (
-            <div className={styles.cardSheen} aria-hidden="true">
-              <motion.span
-                initial={{ x: "-120%" }}
-                animate={{ x: "120%" }}
-                transition={{ delay: delay + 0.2, duration: 0.9, ease: [0.4, 0, 0.2, 1] }}
-              />
-            </div>
-          )}
-
-          <div className="flex flex-col gap-3 p-5 w-full">
-            <span
-              className="text-[11px] font-bold uppercase tracking-[0.18em]"
-              style={{ color: `hsla(${hue}, 65%, 68%, 0.55)` }}
-            >
-              {label}
-            </span>
-            {children}
-          </div>
-        </motion.div>
+      {/* A single quiet light pass, never a repeating sweep over the data. */}
+      {!reducedMotion && (
+        <div className={styles.cardSheen} aria-hidden="true">
+          <motion.span
+            initial={{ x: "-120%" }}
+            animate={{ x: "120%" }}
+            transition={{ delay: delay + 0.2, duration: 0.9, ease: [0.4, 0, 0.2, 1] }}
+          />
+        </div>
       )}
-    </AnimatePresence>
+
+      <div className="flex flex-col gap-3 p-5 w-full">
+        <span
+          className="text-[11px] font-bold uppercase tracking-[0.18em]"
+          style={{ color: `hsla(${hue}, 65%, 68%, 0.55)` }}
+        >
+          {label}
+        </span>
+        {children}
+      </div>
+    </motion.div>
   );
 }
 
@@ -487,8 +479,10 @@ function BrainCard({ delay }: { delay: number }) {
   );
 }
 
-export function HubScatterWidgets() {
+export function HubScatterWidgets({ desktop }: { desktop: boolean }) {
   const isAwake = useEraStore((s) => s.isAwake);
+  const isHub = useEraStore((s) => s.activeView === "hub");
+  const visible = desktop && isAwake && isHub;
 
   // Shuffle the appearance order every time ERA wakes — keeps each wake-up feeling fresh.
   const [d0, d1, d2, d3] = useMemo(() => {
@@ -502,11 +496,11 @@ export function HubScatterWidgets() {
   }, [isAwake]);
 
   return (
-    <>
-      <BudgetCard delay={d0} />
-      <ScheduleCard delay={d1} />
-      <ChefCard delay={d2} />
-      <BrainCard delay={d3} />
-    </>
+    <AnimatePresence>
+      {visible && <BudgetCard key="budget" delay={d0} />}
+      {visible && <ScheduleCard key="schedule" delay={d1} />}
+      {visible && <ChefCard key="chef" delay={d2} />}
+      {visible && <BrainCard key="brain" delay={d3} />}
+    </AnimatePresence>
   );
 }

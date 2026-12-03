@@ -333,13 +333,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
           if (!isReallyOnline()) return;
           processLegacyPendingOperations();
           syncEngineRef.current?.processQueue();
-          // Only refreshAll if it hasn't run in the last 30 s. Otherwise a
-          // flapping connection (probe online \u2192 timeout offline \u2192 probe online)
-          // re-invalidates the world every few seconds.
-          if (Date.now() - lastRefreshAllRef.current > 30_000) {
-            lastRefreshAllRef.current = Date.now();
-            refreshAll();
-          }
+          // refreshAll owns the throttle. Stamping it here would skip this refresh.
+          void refreshAll();
         }, 500);
       } else {
         setStatus("offline");
@@ -368,10 +363,11 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === "undefined") return;
 
     const handleVisibilityChange = () => {
-      if (!document.hidden && isOnline) {
+      if (!document.hidden) {
         // Probe connectivity on return to tab (catches WiFi changes while backgrounded)
         probeNow().then((actuallyOnline) => {
-          if (!actuallyOnline) return;
+          // Recovery already triggers sync through connectivity-changed.
+          if (!actuallyOnline || !isOnline) return;
           // User returned to the app - check for updates
           if (allStale.current) {
             refreshAll();
@@ -410,18 +406,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     };
 
     // Also check focus (for mobile apps)
-    const handleFocus = () => {
-      if (isOnline) {
-        handleVisibilityChange();
-      }
-    };
-
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("focus", handleFocus);
+    window.addEventListener("focus", handleVisibilityChange);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("focus", handleVisibilityChange);
     };
   }, [isOnline, threadSubscriptions]);
 
@@ -745,12 +735,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       setLastSyncTime(new Date());
-      setStatus(isOnline ? "connected" : "offline");
+      setStatus(isReallyOnline() ? "connected" : "offline");
     } catch (error) {
       console.error("Failed to refresh:", error);
       setStatus("error");
     }
-  }, [queryClient, isOnline]);
+  }, [queryClient]);
 
   // Refresh specific thread
   const refreshThread = useCallback(

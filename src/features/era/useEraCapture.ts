@@ -17,7 +17,7 @@ import {
 } from "@/lib/era/captureMemory";
 import { matchMerchantMapping, resolveCategoryRef } from "@/lib/merchantMatch";
 import { parseSpeechExpense } from "@/lib/nlp/speechExpense";
-import { parseSmartText } from "@/lib/smartTextParser";
+import { parseRecurrence, parseSmartText } from "@/lib/smartTextParser";
 import { safeFetch } from "@/lib/safeFetch";
 import { qk } from "@/lib/queryKeys";
 import { CACHE_TIMES } from "@/lib/queryConfig";
@@ -121,32 +121,45 @@ export function useEraCapture(
   const [editedKind, setEditedKind] = useState<CaptureKind | null>(null);
   const [reference, setReference] = useState(() => new Date());
   const memory = useEraCaptureMemory(primed || text.trim() !== "");
-  const kind =
-    mode === "off"
-      ? null
-      : (mode ?? (text.trim() ? detectCapture(text, memory) : null));
+  const kind = useMemo(
+    () => {
+      if (mode === "off") return null;
+      return mode ?? (text.trim() ? detectCapture(text, memory) : null);
+    },
+    [mode, text, memory],
+  );
   const edits = editedKind === kind ? savedEdits : {};
-  const { data: allAccounts = [] } = useMyAccounts();
-  const accounts = allAccounts.filter((a) => a.type === "expense");
+  const { data: allAccounts } = useMyAccounts();
+  const accounts = useMemo(
+    () => allAccounts?.filter((a) => a.type === "expense") ?? [],
+    [allAccounts],
+  );
   const currencyOf = (id: string) =>
     accounts.find((a) => a.id === id)?.currency ?? "USD";
   // Only spends on accounts the person can post to are useful suggestions.
-  const expenses = memory.expenses.filter((e) =>
-    accounts.some((a) => a.id === e.accountId),
+  const expenses = useMemo(
+    () => {
+      const ownIds = new Set(accounts.map((a) => a.id));
+      return memory.expenses.filter((e) => ownIds.has(e.accountId));
+    },
+    [accounts, memory.expenses],
   );
-  const seed = kind
-    ? captureSeed(kind, text, reference, { accounts, shopping: memory.shopping })
-    : {};
+  const seed = useMemo(
+    () => kind
+      ? captureSeed(kind, text, reference, { accounts, shopping: memory.shopping })
+      : {},
+    [kind, text, reference, accounts, memory.shopping],
+  );
 
   // ── Expense: account → categories → inferred category ──
-  const target = pickDraftAccount(accounts, text);
+  const target = kind === "expense" ? pickDraftAccount(accounts, text) : null;
   const remembered =
     kind === "expense" ? recallExpense(seed.description ?? "", expenses) : null;
   // Memory may pick another account only in the currency the amount already
   // has, so a remembered account never changes what the number means.
   const rememberedAccount =
     remembered &&
-    target.ok &&
+    target?.ok &&
     currencyOf(remembered.accountId) === currencyOf(target.accountId)
       ? remembered.accountId
       : undefined;
@@ -154,7 +167,7 @@ export function useEraCapture(
     edits.accountId ??
     seed.accountId ??
     rememberedAccount ??
-    (target.ok ? target.accountId : "");
+    (target?.ok ? target.accountId : "");
   const categoriesQuery = useCategories(
     kind === "expense" ? accountId : undefined,
   );
@@ -163,15 +176,15 @@ export function useEraCapture(
     [categoriesQuery.data],
   );
   const expense = useMemo(
-    () => parseSpeechExpense(text, categories),
-    [text, categories],
+    () => kind === "expense" ? parseSpeechExpense(text, categories) : null,
+    [kind, text, categories],
   );
   const { data: merchants = [] } = useMerchantMappings({
     household: true,
     enabled: kind === "expense",
   });
   const learned =
-    kind === "expense" && !expense.categoryId
+    expense && !expense.categoryId
       ? learnedCategory(
           seed.description ?? "",
           accountId,
@@ -188,21 +201,21 @@ export function useEraCapture(
     enabled: kind === "shopping",
     staleTime: CACHE_TIMES.DRAFTS,
   });
-  const threads = (threadsQuery.data?.threads ?? []).filter(
-    (t) => t.purpose === "shopping" && !t.is_archived,
+  const threads = useMemo(
+    () => (threadsQuery.data?.threads ?? []).filter(
+      (t) => t.purpose === "shopping" && !t.is_archived,
+    ),
+    [threadsQuery.data],
   );
   const typedItems = shoppingLines(seed.items ?? "");
   // A unique list is used silently; several lists follow where these items
   // (or most items) usually go, and otherwise ask.
-  const threadId =
-    edits.threadId ??
-    (threads.length === 1
-      ? threads[0].id
-      : (preferredThread(
-          threads.map((t) => t.id),
-          typedItems,
-          memory.shopping,
-        ) ?? ""));
+  let threadId = edits.threadId ?? "";
+  if (kind === "shopping" && edits.threadId === undefined) {
+    threadId = threads.length <= 1
+      ? (threads[0]?.id ?? "")
+      : (preferredThread(threads.map((t) => t.id), typedItems, memory.shopping) ?? "");
+  }
   const groupsQuery = useQuery({
     queryKey: qk.shoppingGroups(threadId),
     queryFn: () =>
@@ -217,7 +230,7 @@ export function useEraCapture(
 
   const fields: Record<string, string> = {
     ...seed,
-    ...(kind === "expense"
+    ...(expense
       ? {
           accountId,
           categoryId: expense.categoryId ?? learned.categoryId ?? "",
@@ -259,9 +272,10 @@ export function useEraCapture(
   const parents = categories.filter((c) => !c.parent_id);
   const children = categories.filter((c) => c.parent_id === fields.categoryId);
   const items = shoppingLines(fields.items ?? "");
-  const recurring =
-    !!parseSmartText(text, reference).recurrenceRule ||
-    !!(fields.when && parseSmartText(fields.when, reference).recurrenceRule);
+  const recurring = !!kind && (
+    !!parseRecurrence(text.trim()) ||
+    !!(fields.when && parseRecurrence(fields.when.trim()))
+  );
   const result = kind
     ? captureSchema.safeParse(
         kind === "expense"

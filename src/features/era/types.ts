@@ -225,6 +225,8 @@ export type Intent =
   | { kind: "addContact"; face: "brain"; name: string; categoryHint?: string; rawText: string }
   /** HUB-123 — file an existing contact under a category ("move Racha contact under Family"). */
   | { kind: "moveContact"; face: "brain"; name: string; categoryHint: string; rawText: string }
+  /** HUB-87 — "add Mop chores today": one chore on that day (all day unless a time is said), with Undo. */
+  | { kind: "addChore"; face: "schedule"; name: string; dateISO?: string; time?: string; rawText: string }
   /** HUB-88/94 — save a Catalogue place ("add Kobeize as a location"). */
   | { kind: "addPlace"; face: "brain"; name: string; rawText: string }
   /**

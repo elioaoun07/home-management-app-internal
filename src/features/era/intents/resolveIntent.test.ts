@@ -17,14 +17,16 @@ import type { EraBudgetSubmitResult } from "../useEraBudgetSubmit";
 import type { Intent } from "../types";
 import { resolveIntent } from "./resolveIntent";
 import { resolvePendingReminderAnswer } from "./resolvers/schedule";
+import { routeWrite } from "./resolvers/routeWrite";
 import { scheduleRouter } from "./schedule";
 
 // safeFetch pre-flights every request through the connectivity manager, whose
 // module-level state is seeded from `navigator.onLine` at import time — which
 // under vitest's node environment is `undefined`, i.e. permanently "offline".
 // Connectivity is not what these tests are about, so pin it online.
+const connectivity = vi.hoisted(() => vi.fn(() => true));
 vi.mock("@/lib/connectivityManager", () => ({
-  isReallyOnline: () => true,
+  isReallyOnline: connectivity,
   markOffline: () => {},
 }));
 
@@ -109,6 +111,7 @@ function callTo(path: string, method: string): RecordedCall | undefined {
 
 beforeEach(() => {
   calls.length = 0;
+  connectivity.mockReturnValue(true);
   // safeFetch narrates every request; keep the suite output readable.
   vi.spyOn(console, "log").mockImplementation(() => {});
   // Default: no user resolvable — resolveMonthSpend/resolveShowAnalytics's
@@ -118,6 +121,36 @@ beforeEach(() => {
   mockRpc.mockResolvedValue({ data: { items: [] }, error: null });
   mockOccurrenceActionsSelect.mockResolvedValue({ data: [], error: null });
   mockMaybeSingleByTable.mockResolvedValue({ data: null, error: null });
+});
+
+describe("item save receipt when the connection drops", () => {
+  const create = () => routeWrite({
+    call: { url: "/api/items", method: "POST", body: { type: "task", title: "Mop", is_chore: true } },
+    pickId: () => null,
+    artifact: { entity: "reminder", action: "created", title: "Mop" },
+    reply: "Added",
+    idKey: "itemId",
+  });
+  it("distinguishes a preflight refusal from a lost response to a dispatched write", async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetch);
+    connectivity.mockReturnValue(false);
+    const offline = await create();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(offline).toMatchObject({ ok: false, metadata: { completion: "failed", notDispatched: true, retryable: true } });
+    expect(offline.text).toContain("Nothing was sent");
+    connectivity.mockReturnValue(true);
+    const lost = await create();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(lost.metadata).toEqual({ completion: "unknown" });
+    expect(lost.artifacts).toBeUndefined();
+  });
+  it.each(["today at 4pm", "unsure"])("keeps the original question if the reply %s could not be sent", async (answer) => {
+    const pending = { kind: "draftReminder", title: "Mop", priority: "normal", rawText: "Remind me to mop", createdAt: Date.now() } as const;
+    connectivity.mockReturnValue(false);
+    const result = await resolvePendingReminderAnswer(pending, answer);
+    expect(result).toMatchObject({ ok: false, pending, metadata: { notDispatched: true, retryable: true } });
+  });
 });
 
 // ---------------------------------------------------------------------------

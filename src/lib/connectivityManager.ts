@@ -1,192 +1,126 @@
-// src/lib/connectivityManager.ts
-// Active connectivity detection that doesn't trust navigator.onLine
-//
-// Problem: On many devices/browsers, navigator.onLine stays `true` for seconds
-// (or forever) after WiFi is toggled off. This module uses real HTTP probes
-// to detect actual connectivity, and exposes a shared reactive signal.
-
+// Shared reachability for the sync indicator, mutation preflight and offline queue.
 const PROBE_URL = "/api/health";
-const PROBE_TIMEOUT_MS = 3000;
-
-/** How often to probe when we think we're online (ms) */
-const ONLINE_PROBE_INTERVAL = 30_000; // 30s
-
-/** How often to probe when we think we're offline (ms) */
-const OFFLINE_PROBE_INTERVAL = 5_000; // 5s — check more often to detect recovery
-
-/** Custom event fired when our real connectivity state changes */
+const PROBE_TIMEOUT_MS = 3_000;
+const CONFIRM_TIMEOUT_MS = 8_000;
+const ONLINE_PROBE_INTERVAL = 30_000;
+const OFFLINE_PROBE_INTERVAL = 5_000;
 const CONNECTIVITY_EVENT = "connectivity-changed";
 
-type ConnectivityState = {
-  /** True when we have verified or believe we can reach the server */
-  online: boolean;
-  /** Timestamp of last successful probe */
-  lastOnline: number;
-  /** Timestamp of last failed probe */
-  lastOffline: number;
-};
-
-const state: ConnectivityState = {
-  online: typeof navigator !== "undefined" ? navigator.onLine : true,
-  lastOnline: Date.now(),
-  lastOffline: 0,
-};
-
-let probeTimer: ReturnType<typeof setInterval> | null = null;
-let probeInFlight: Promise<boolean> | null = null;
+let online = typeof navigator === "undefined" || navigator.onLine !== false;
 let started = false;
+let probeTimer: ReturnType<typeof setTimeout> | undefined;
+let probeInFlight: Promise<boolean> | undefined;
+// A disconnect (or provider cleanup) supersedes any outstanding health response.
+let generation = 0;
 
-// ── Public API ──────────────────────────────────────────────
-
-/** Is the app actually online (based on active probes, not just navigator.onLine)? */
 export function isReallyOnline(): boolean {
-  return state.online;
+  return online;
 }
 
-/**
- * Called by code that detected a confirmed network failure.
- * Immediately transitions to offline state without waiting for a probe.
- */
-export function markOffline(): void {
-  if (!state.online) return; // already offline
-  state.online = false;
-  state.lastOffline = Date.now();
-  notify();
-  // Switch to faster polling to detect recovery
-  restartProbing();
-}
-
-/**
- * Force a connectivity probe right now this instant.
- * Returns the result.
- */
-export async function probeNow(): Promise<boolean> {
-  if (probeInFlight) return probeInFlight;
-
-  probeInFlight = (async () => {
-    const result = await doProbe();
-    const changed = result !== state.online;
-    state.online = result;
-    if (result) {
-      state.lastOnline = Date.now();
-    } else {
-      state.lastOffline = Date.now();
-    }
-    if (changed) {
-      notify();
-      restartProbing();
-    }
-    return result;
-  })();
-
-  try {
-    return await probeInFlight;
-  } finally {
-    probeInFlight = null;
+function scheduleProbe(
+  delay = online ? ONLINE_PROBE_INTERVAL : OFFLINE_PROBE_INTERVAL,
+) {
+  clearTimeout(probeTimer);
+  if (started) {
+    probeTimer = setTimeout(() => void probeNow(), delay);
   }
 }
 
-/** Start the background probing loop. Call once from SyncProvider. */
-export function startProbing(): void {
-  if (started) return;
-  started = true;
-
-  // Listen to browser online/offline events as hints (but verify with probe)
-  if (typeof window !== "undefined") {
-    window.addEventListener("online", handleBrowserOnline);
-    window.addEventListener("offline", handleBrowserOffline);
-  }
-
-  // Start interval
-  restartProbing();
-
-  // Defer the initial probe so it doesn't compete with critical data fetches
-  // on slow 3G connections. Trust navigator.onLine for the first few seconds.
-  setTimeout(() => probeNow(), 5000);
-}
-
-/** Stop probing (cleanup). */
-export function stopProbing(): void {
-  started = false;
-  if (probeTimer) {
-    clearInterval(probeTimer);
-    probeTimer = null;
-  }
-  if (typeof window !== "undefined") {
-    window.removeEventListener("online", handleBrowserOnline);
-    window.removeEventListener("offline", handleBrowserOffline);
-  }
-}
-
-// ── Internals ───────────────────────────────────────────────
-
-function notify() {
+function setOnline(next: boolean) {
+  if (online === next) return;
+  online = next;
   if (typeof window !== "undefined") {
     window.dispatchEvent(
-      new CustomEvent(CONNECTIVITY_EVENT, { detail: { online: state.online } }),
+      new CustomEvent(CONNECTIVITY_EVENT, { detail: { online } }),
     );
   }
 }
 
-function restartProbing() {
-  if (probeTimer) clearInterval(probeTimer);
-  const interval = state.online
-    ? ONLINE_PROBE_INTERVAL
-    : OFFLINE_PROBE_INTERVAL;
-  probeTimer = setInterval(async () => {
-    const result = await doProbe();
-    const changed = result !== state.online;
-    state.online = result;
-    if (result) {
-      state.lastOnline = Date.now();
-    } else {
-      state.lastOffline = Date.now();
-    }
-    if (changed) {
-      notify();
-      restartProbing(); // adjust interval
-    }
-  }, interval);
+/** An explicit browser disconnect or confirmed network failure takes effect immediately. */
+export function markOffline(): void {
+  generation++;
+  probeInFlight = undefined;
+  setOnline(false);
+  scheduleProbe();
 }
 
-/**
- * Perform a lightweight HEAD request to /api/health to test real connectivity.
- * Returns true if the server responds within PROBE_TIMEOUT_MS.
- */
-async function doProbe(): Promise<boolean> {
-  // Quick check: if browser says offline, trust it (it's never wrong in that direction)
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
-    return false;
-  }
-
+/** undefined means no response arrived. HTTP errors still establish reachability,
+ * but only a healthy response should restart an offline queue. */
+async function healthResponse(
+  timeoutMs: number,
+): Promise<Response | undefined> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(PROBE_URL, {
+    return await fetch(PROBE_URL, {
       method: "HEAD",
       signal: controller.signal,
-      // Bypass service worker cache – we need a real network response
       cache: "no-store",
     });
-    clearTimeout(timeout);
-    return res.ok;
   } catch {
-    clearTimeout(timeout);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifyReachability(atGeneration: number): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    setOnline(false);
     return false;
   }
+
+  let response = await healthResponse(
+    online ? PROBE_TIMEOUT_MS : CONFIRM_TIMEOUT_MS,
+  );
+  if (!response && online && atGeneration === generation) {
+    // A busy origin can miss the short probe while a burst of writes completes.
+    // Give a separate network request time to distinguish congestion from loss.
+    response = await healthResponse(CONFIRM_TIMEOUT_MS);
+  }
+  if (atGeneration === generation) {
+    if (!response) setOnline(false);
+    else if (response.ok) setOnline(true);
+  }
+  return online;
+}
+
+/** All callers, including background polling, share the entire verification. */
+export function probeNow(): Promise<boolean> {
+  if (!probeInFlight) {
+    const atGeneration = generation;
+    probeInFlight = verifyReachability(atGeneration).finally(() => {
+      if (atGeneration === generation) {
+        probeInFlight = undefined;
+        scheduleProbe();
+      }
+    });
+  }
+  return probeInFlight;
 }
 
 function handleBrowserOnline() {
-  // Browser thinks we're online — verify with a probe
-  // Small delay for network stack to actually be ready
-  setTimeout(() => probeNow(), 500);
+  scheduleProbe(500);
 }
 
-function handleBrowserOffline() {
-  // Browser says offline — trust this immediately (it's never a false negative)
-  state.online = false;
-  state.lastOffline = Date.now();
-  notify();
-  restartProbing();
+export function startProbing(): void {
+  if (started) return;
+  started = true;
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", handleBrowserOnline);
+    window.addEventListener("offline", markOffline);
+  }
+  // Avoid competing with critical data fetches on cold launch.
+  scheduleProbe(5_000);
+}
+
+export function stopProbing(): void {
+  started = false;
+  clearTimeout(probeTimer);
+  generation++;
+  probeInFlight = undefined;
+  if (typeof window !== "undefined") {
+    window.removeEventListener("online", handleBrowserOnline);
+    window.removeEventListener("offline", markOffline);
+  }
 }

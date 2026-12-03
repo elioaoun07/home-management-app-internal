@@ -33,6 +33,7 @@ import {
   resolveReminderReschedule,
   resolveScheduleForDay,
 } from "./resolvers/schedule";
+import { resolveAddChore } from "./resolvers/chores";
 import { resolveAddContact, resolveMoveContact } from "./resolvers/contacts";
 import { resolveDraftEvent } from "./resolvers/events";
 import { resolveAddPlace } from "./resolvers/places";
@@ -229,6 +230,10 @@ export async function resolveIntent(
 
     case "moveContact":
       return resolveMoveContact(intent.name, intent.categoryHint, intent.rawText);
+
+    // HUB-87 — the chore is added on that day, with Undo.
+    case "addChore":
+      return resolveAddChore(intent.name, intent.dateISO, intent.time);
 
     // HUB-88 / HUB-94 — places and events.
     case "addPlace":

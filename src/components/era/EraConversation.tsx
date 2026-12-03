@@ -42,7 +42,6 @@ import {
 import {
   useActiveEraConversation,
   useEraMessages,
-  useEraMessagesRealtime,
   useStartNewEraChat,
 } from "@/features/era/useEraConversation";
 import { useEraStore } from "@/features/era/useEraStore";
@@ -163,7 +162,6 @@ export function EraConversation({
   const { data: active } = useActiveEraConversation();
   const conversationId = live ? (active?.id ?? null) : previewId;
   const { data, isSuccess } = useEraMessages(conversationId);
-  useEraMessagesRealtime(live ? conversationId : null);
   const messages: ThreadMessage[] = data?.messages ?? EMPTY;
 
   const now = useMinuteClock();

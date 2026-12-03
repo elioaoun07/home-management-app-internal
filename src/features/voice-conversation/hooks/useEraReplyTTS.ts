@@ -21,15 +21,16 @@ function cleanForBrowserSpeech(text: string): string {
  * sentence; browser speech synthesis is the silent fallback when Azure is
  * unavailable. Briefing audio keeps its separate full-document hook.
  */
-export function useEraReplyTTS() {
+export function useEraReplyTTS(enabled: boolean) {
   const queueRef = useRef<TTSQueue | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
     prewarmAzureSpeech();
     prewarmTTSWorklet();
-  }, []);
+  }, [enabled]);
 
   const stop = useCallback(() => {
     queueRef.current?.stop();

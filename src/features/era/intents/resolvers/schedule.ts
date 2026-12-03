@@ -1,4 +1,5 @@
 import { waitingForConsent, type BeforeWrite } from "../../capabilities/effectiveAction";
+import { itemWriteTransportFailure } from "./routeWrite";
 import { itemCreateReceiptSchema, createdItemIdentitySchema } from "@/lib/items/createContract";
 // Schedule resolver — fetches a day's items + overdue via the shared items
 // bundle, and creates real reminders from natural language (draftReminder).
@@ -250,8 +251,8 @@ async function writeReminder(
       artifacts: item?.id ? [eraArtifact("reminder", "created", item.id, title, { date: dueDate })] : undefined,
       pending: null,
     };
-  } catch {
-    return { text: "Save unverified. Check Schedule before retrying.", ok: false, metadata: { completion: "unknown" } };
+  } catch (error) {
+    return itemWriteTransportFailure(error);
   }
 }
 
@@ -275,7 +276,8 @@ export async function resolvePendingReminderAnswer(
   if (parsed.recurrenceRule) return recurringReminderNeedsSchedule();
 
   if (parsed.confidence.date > 0 && parsed.dueDate) {
-    return writeReminder(pending.title, pending.priority, parsed.dueDate, parsed.dueTime, parsed.recurrenceRule);
+    const result = await writeReminder(pending.title, pending.priority, parsed.dueDate, parsed.dueTime, parsed.recurrenceRule);
+    return result.metadata?.notDispatched ? { ...result, pending } : result;
   }
 
   try {
@@ -313,8 +315,9 @@ export async function resolvePendingReminderAnswer(
       artifacts: item?.id ? [eraArtifact("reminder", "created", item.id, pending.title)] : undefined,
       pending: null,
     };
-  } catch {
-    return { text: "Save unverified. Check Schedule before retrying.", ok: false, pending: null, metadata: { completion: "unknown" } };
+  } catch (error) {
+    const failure = itemWriteTransportFailure(error);
+    return { ...failure, pending: failure.metadata?.notDispatched ? pending : null };
   }
 }
 

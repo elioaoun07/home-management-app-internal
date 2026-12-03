@@ -10,6 +10,12 @@ tags:
 
 # AI Assistant
 
+## Hub startup and typing (HUB-125)
+
+The awake desktop Hub mounts the four corner summaries. Phones and other views skip those reads. Each dashboard loads its code when opened. The mobile drawer mounts its transcript and composer on first open and keeps the draft across close and reopen. The awake shell owns one realtime listener for the active conversation across layouts.
+
+The expense form and tab prefetchers skip `/era`. ERA still reads the own accounts and categories needed for capture. Turning on voice replies or the microphone starts speech prewarming. The composer runs the expense parser for expense input and consults shopping-list preferences for shopping input.
+
 ## Top-layer motion — 2026-10-12 (HUB-115)
 
 The existing centered mark and corner-card layout remain. `EraMotion.module.css` adds slow module-colored aurora drift, faint desktop gridwork, counter-rotating ring trails and a single wake ripple. Ambient movement pauses outside the idle hub and the atmosphere dims while reading a conversation/dashboard. The mark stays mounted when the detected module changes, allowing its existing hue/cue transitions to morph continuously rather than fading through an empty space. The shell retains its 1.8 s identity transition; the shared mark's actual palette transition is 3.5 s in `globals.css`.

@@ -9,7 +9,7 @@ import { brainRouter, parseContactIntent } from "./brain";
 import { budgetRouter } from "./budget";
 import { chefRouter } from "./chef";
 import type { FaceIntentRouter } from "./schedule";
-import { scheduleRouter } from "./schedule";
+import { parseChoreIntent, scheduleRouter } from "./schedule";
 import { explicitNavTarget, implicitNavTarget } from "../reach";
 import { classifySpeechAct } from "./speechAct";
 import { isFollowUp, parseEdits } from "./followUp";
@@ -168,6 +168,7 @@ const OTHER_WRITES: ReadonlySet<Intent["kind"]> = new Set([
   "addContact",
   "moveContact",
   "addPlace",
+  "addChore",
   "draftEvent",
   "defineAlias",
   "amendLast",
@@ -261,6 +262,10 @@ function routeIntent(text: string): Intent {
   // Family") is a Catalogue contact write, never a shopping-list edit.
   const contactHit = parseContactIntent(trimmed);
   if (contactHit) return contactHit;
+
+  // HUB-87 — "add Mop chores today" is a chore, not a page request.
+  const choreHit = parseChoreIntent(trimmed);
+  if (choreHit) return choreHit;
 
   // HUB-84 — an edit that NAMES the item: "move salt under Spinneys group",
   // "put the salt in the Spinneys group". Only with "under" or "… group"

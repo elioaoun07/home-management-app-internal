@@ -10,6 +10,7 @@ import { resolveMemorySave } from "./intents/resolvers/brain";
 import { executeRecordDebt, executeTransfer, resolveConfirmDraft, resolveDraftTransaction } from "./intents/resolvers/budget";
 import { executeCoverRecurring } from "./intents/resolvers/budgetFamilies";
 import { resolveAssignMeal } from "./intents/resolvers/chef";
+import { resolveAddChore } from "./intents/resolvers/chores";
 import {
   answerContactCategory,
   answerContactNewCategory,
@@ -204,6 +205,7 @@ const WRITES: Row[] = [
     ID.newCategory,
   ],
   ["place.create", () => resolveAddPlace("Kobeize"), "place", "created", ID.contact],
+  ["chore.create", () => resolveAddChore("Mop", "2026-10-05"), "chore", "created", ID.item],
   [
     "event.create",
     () => resolveDraftEvent({ title: "Dinner", rawText: "add an event dinner tomorrow at 8pm" }),

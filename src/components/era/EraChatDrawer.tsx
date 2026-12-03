@@ -14,23 +14,28 @@
 
 import { motion, useReducedMotion } from "framer-motion";
 import { MessageCircle, X } from "lucide-react";
+import { useState } from "react";
 import { useStartNewEraChat } from "@/features/era/useEraConversation";
 import { useEraStore } from "@/features/era/useEraStore";
 import { CommandBar } from "./CommandBar";
-import { ChatIconButton, EraHistoryIcon, EraNewChatIcon, useActiveThreadState } from "./EraChatToolbar";
+import { ChatIconButton, EraHistoryIcon, EraNewChatIcon } from "./EraChatToolbar";
 import { EraConversation } from "./EraConversation";
 import styles from "./EraMotion.module.css";
 
 export function EraChatDrawer({
   open,
   onOpenChange,
+  hasTurns,
+  quiet,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  hasTurns: boolean;
+  quiet: boolean;
 }) {
   const setHistoryOpen = useEraStore((s) => s.setHistoryOpen);
   const startNewChat = useStartNewEraChat();
-  const { hasTurns, quiet } = useActiveThreadState();
+  const [hasOpened, setHasOpened] = useState(open);
   const reducedMotion = useReducedMotion();
 
   return (
@@ -38,7 +43,10 @@ export function EraChatDrawer({
       <button
         type="button"
         aria-label="Open chat with ERA"
-        onClick={() => onOpenChange(true)}
+        onClick={() => {
+          setHasOpened(true);
+          onOpenChange(true);
+        }}
         className={`${styles.chatLauncher} fixed right-4 bottom-24 z-30 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full md:hidden`}
         style={{
           background: `linear-gradient(155deg, hsl(var(--era-hue) var(--era-sat) calc(var(--era-lum) + 16%)) 0%, hsl(var(--era-hue) var(--era-sat) var(--era-lum)) 55%, hsl(var(--era-hue) calc(var(--era-sat) + 8%) calc(var(--era-lum) - 14%)) 100%)`,
@@ -76,6 +84,7 @@ export function EraChatDrawer({
 
       <motion.div
         aria-hidden={!open}
+        inert={!open}
         className="fixed inset-x-0 bottom-0 z-50 flex h-[80vh] flex-col rounded-t-3xl md:hidden"
         style={{
           background: "rgba(13, 18, 32, 0.97)",
@@ -107,11 +116,11 @@ export function EraChatDrawer({
 
         {/* HUB-76 — the confirm card and chips render as the thread's newest turn. */}
         <div className="min-h-0 flex-1">
-          <EraConversation layout="sheet" />
+          {(open || hasOpened) && <EraConversation layout="sheet" />}
         </div>
 
         <div className="p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-          <CommandBar variant="embedded" active={open} />
+          {(open || hasOpened) && <CommandBar variant="embedded" active={open} />}
         </div>
       </motion.div>
     </>

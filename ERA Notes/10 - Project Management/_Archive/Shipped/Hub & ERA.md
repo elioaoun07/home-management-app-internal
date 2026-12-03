@@ -614,4 +614,22 @@ Item plans use the [execution-plan convention](<../../_Conventions.md#9-item-exe
 - **Acceptance:** A phone opening the Hub issues no desktop-card requests, speculative budget-tab warmups or speech-token requests with voice off. The awake desktop Hub retains its four cards. The mobile chat drawer, composer, suggestions and voice controls keep their existing appearance and behavior. A delayed health response keeps the app online, a real disconnect shows Offline, and successful reconnection clears it.
 - **Related:** HUB-116-A covers the shared connectivity monitor. The other bulk-write slices stay on HUB-116.
 
+### HUB-87
+
+- ✅ 2026-11-29 — **HUB-87** ERA handles "Add Mop Chores today" — [criteria](#hub-87) (merged from Local run local-07a77235-6858-483f-8391-44e84b7526e1)
+
+**Outcome:** ERA handles "Add Mop Chores today".
+
+**Kind:** bug
+**Source:** ERA report 747f8f21-6e74-4e8f-8ee8-992c928ac19e · missed · owner · 2026-10-03 18:10 (Asia/Beirut)
+
+- **Acceptance:** This request ends in the right outcome — done with Undo, one confirm card, one question with chips, a prefilled form, or an honest limit with a door — never a wrong action or a dead end. An ERA Gym case replays the transcript below.
+- **Expected:** It should have added Mop Chores today and/or ask me for the time i want to add it, and how is responsible of it
+- **Reading guide:** start at `src/features/era/useEraTurn.ts` (one turn), then the router in `src/features/era/intents/` and the capability's resolver; add the sentence to `tests/era-gym/`.
+
+**Transcript**
+
+- You · 18:09 — Add Mop Chores today _(navigate)_
+- ERA · 18:09 — Chores _(navigate · handed\_off)_ ← reported
+
 ## State log

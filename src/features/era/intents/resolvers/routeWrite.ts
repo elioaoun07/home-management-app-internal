@@ -12,7 +12,7 @@ import {
   type EraArtifactRef,
   eraArtifact,
 } from "@/lib/era/artifacts";
-import { safeFetch } from "@/lib/safeFetch";
+import { RequestNotSentError, safeFetch } from "@/lib/safeFetch";
 import { itemCreateReceiptSchema, createdItemIdentitySchema } from "@/lib/items/createContract";
 
 export interface RouteWriteResult {
@@ -46,13 +46,28 @@ export interface RouteWriteSpec {
 }
 
 function send(call: RouteCall) {
+  // next dev compiles the item route on demand. A cold local create can spend
+  // almost a minute compiling before it has a chance to return its receipt.
+  const coldItemCreate = process.env.NODE_ENV === "development"
+    && call.method === "POST" && call.url === "/api/items";
   return safeFetch(call.url, {
     method: call.method,
     ...(call.body !== undefined
       ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(call.body) }
       : {}),
-    timeoutMs: 8_000,
+    timeoutMs: coldItemCreate ? 75_000 : undefined,
   });
+}
+
+export function itemWriteTransportFailure(error: unknown): RouteWriteResult {
+  if (error instanceof RequestNotSentError) {
+    return {
+      text: "Offline. Nothing was sent.",
+      ok: false,
+      metadata: { completion: "failed", notDispatched: true, retryable: true },
+    };
+  }
+  return { text: "Save unverified. Check Schedule before retrying.", ok: false, metadata: { completion: "unknown" } };
 }
 
 export async function routeWrite(spec: RouteWriteSpec): Promise<RouteWriteResult> {
@@ -82,9 +97,9 @@ export async function routeWrite(spec: RouteWriteSpec): Promise<RouteWriteResult
       artifacts: [eraArtifact(spec.artifact.entity, spec.artifact.action, id, spec.artifact.title, spec.artifact.ref)],
       undo: inverse ? async () => (await send(inverse).catch(() => null))?.ok ?? false : undefined,
     };
-  } catch {
+  } catch (error) {
     return spec.call.url === "/api/items"
-      ? { ...fail, text: "Save unverified. Check Schedule before retrying.", metadata: { completion: "unknown" } }
+      ? itemWriteTransportFailure(error)
       : fail;
   }
 }

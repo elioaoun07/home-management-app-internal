@@ -5,7 +5,6 @@
  */
 "use client";
 
-import DraftsDrawer from "@/components/expense/DraftsDrawer";
 import type { Template } from "@/components/expense/TemplateDrawer";
 import TemplateDrawer from "@/components/expense/TemplateDrawer";
 import {
@@ -15,7 +14,6 @@ import {
 import SemiDonutFAB, {
   type FABSelection,
 } from "@/components/navigation/SemiDonutFAB";
-import QRScannerDrawer from "@/components/scanner/QRScannerDrawer";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -72,8 +70,6 @@ export default function MobileNav() {
   const queryClient = useQueryClient();
   const addTransactionMutation = useAddTransaction();
   const [showTemplateDrawer, setShowTemplateDrawer] = useState(false);
-  const [showDraftsDrawer, setShowDraftsDrawer] = useState(false);
-  const [showQRScanner, setShowQRScanner] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(
     null,
   );
@@ -81,6 +77,7 @@ export default function MobileNav() {
   const [templateDescription, setTemplateDescription] = useState("");
   const { viewMode } = useViewMode();
   const pathname = usePathname();
+  const inEra = pathname === "/era";
   const prefetchedRef = useRef({
     dashboard: false,
     expense: false,
@@ -141,15 +138,14 @@ export default function MobileNav() {
 
   // Prefetch all tabs on initial mount for instant switching
   useEffect(() => {
-    if (!prefetchedRef.current.all) {
+    if (inEra || prefetchedRef.current.all) return;
+    // A navigation into ERA cancels speculative budget reads before they start.
+    const timer = setTimeout(() => {
       prefetchedRef.current.all = true;
-      // Prefetch in the background well after mount — on 3G the initial
-      // data fetches take 4-6s, so firing more requests at 3s competes.
-      setTimeout(() => {
-        prefetchAllTabs(queryClient);
-      }, 10_000);
-    }
-  }, [queryClient]);
+      void prefetchAllTabs(queryClient);
+    }, 10_000);
+    return () => clearTimeout(timer);
+  }, [queryClient, inEra]);
 
   // Prefetch expense data on hover/touch for instant navigation
   const handleExpensePrefetch = () => {
@@ -256,15 +252,6 @@ export default function MobileNav() {
 
   return (
     <>
-      {/* QR Scanner Drawer */}
-      <QRScannerDrawer open={showQRScanner} onOpenChange={setShowQRScanner} />
-
-      {/* Drafts Drawer */}
-      <DraftsDrawer
-        open={showDraftsDrawer}
-        onOpenChange={setShowDraftsDrawer}
-      />
-
       {/* Bottom Navigation */}
       <nav
         className="fixed bottom-0 left-0 right-0 z-50 bg-[hsl(var(--header-bg)/0.95)] backdrop-blur-md pb-safe shadow-2xl"

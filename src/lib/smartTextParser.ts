@@ -861,7 +861,7 @@ export function parseTime(text: string): { time: string; matched: string } | nul
 /**
  * Parses recurrence patterns and returns iCal RRULE format
  */
-function parseRecurrence(
+export function parseRecurrence(
   text: string,
 ): { rrule: string; matched: string } | null {
   const lowerText = text.toLowerCase();

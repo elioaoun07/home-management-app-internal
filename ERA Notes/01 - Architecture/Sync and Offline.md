@@ -22,7 +22,8 @@ The app uses a **foreground sync** strategy (not Background Sync API — unsuppo
 `safeFetch()` has separate failure classes because an endpoint exceeding its latency budget is not evidence that the network is gone:
 
 - Known-offline preflight, browser `offline` events, and fetch-level network failures throw `OfflineError` and may enter the offline queue.
-- A request timeout throws `RequestTimeoutError`, starts a de-duplicated `/api/health` probe, and leaves global connectivity unchanged unless that probe also fails.
+- A request timeout throws `RequestTimeoutError`. Timeouts, periodic checks and foreground checks share one `HEAD /api/health` verification. While online, a missing response after 3 seconds starts a separate check with an 8-second budget. Two missing responses establish an outage. Browser disconnects and confirmed fetch-level network failures take effect immediately.
+- While offline, a successful health response within 8 seconds restores connectivity. An HTTP error preserves the previous state. Returning to a visible tab triggers verification even if the app last saw an outage.
 - A caller-owned abort remains a caller cancellation. It neither marks the app offline nor queues a mutation.
 
 The normal CRUD budget is 8 seconds. AI, uploads, imports, and other long operations must pass an explicit `timeoutMs` appropriate to the endpoint.

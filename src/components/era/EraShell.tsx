@@ -14,7 +14,8 @@
 // between it and the command bar. New chat brings the DOT and greeting back
 // to the centre. With no conversation the hub is unchanged.
 
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion";
 import { getFace } from "@/features/era/faceRegistry";
 import { useEraAskAI } from "@/features/era/useEraAskAI";
@@ -28,13 +29,7 @@ import { unlockAudioContext } from "@/features/voice-conversation/audioContext";
 import { preloadGreetings } from "@/features/voice-conversation/greetingCache";
 import { ERAMark } from "@/components/shared/ERAMark";
 import { useUser } from "@/contexts/UserContext";
-import { useIsMobile } from "@/hooks/use-mobile";
-import { BudgetDashboard } from "./dashboards/BudgetDashboard";
-import { ScheduleDashboard } from "./dashboards/ScheduleDashboard";
-import { ChefDashboard } from "./dashboards/ChefDashboard";
-import { BrainDashboard } from "./dashboards/BrainDashboard";
-import { ArtifactsView } from "./dashboards/ArtifactsView";
-import { AiUsageView } from "./dashboards/AiUsageView";
+import { useMobileViewport } from "@/hooks/use-mobile";
 import { CommandBar } from "./CommandBar";
 import { EraAskChips } from "./EraAskChips";
 import { EraChatDrawer } from "./EraChatDrawer";
@@ -51,6 +46,13 @@ import motionStyles from "./EraMotion.module.css";
 
 // Kept for existing imports; the card now lives in its own file (HUB-86).
 export { EraProposalCard };
+
+const BudgetDashboard = dynamic(() => import("./dashboards/BudgetDashboard").then(m => m.BudgetDashboard));
+const ScheduleDashboard = dynamic(() => import("./dashboards/ScheduleDashboard").then(m => m.ScheduleDashboard));
+const ChefDashboard = dynamic(() => import("./dashboards/ChefDashboard").then(m => m.ChefDashboard));
+const BrainDashboard = dynamic(() => import("./dashboards/BrainDashboard").then(m => m.BrainDashboard));
+const ArtifactsView = dynamic(() => import("./dashboards/ArtifactsView").then(m => m.ArtifactsView));
+const AiUsageView = dynamic(() => import("./dashboards/AiUsageView").then(m => m.AiUsageView));
 
 // Heights used to centre the ERA DOT block in hub mode.
 // The motion.div contains: greeting (~80px) + ring (500px) + label (~40px).
@@ -117,7 +119,7 @@ export function EraShell() {
   const wake          = useEraStore((s) => s.wake);
   const setEraReply   = useEraStore((s) => s.setEraReply);
   const user          = useUser();
-  const isMobile       = useIsMobile();
+  const isMobile       = useMobileViewport();
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
 
   // The one entry point from "a sentence" to "a reply" — shared with
@@ -191,10 +193,10 @@ export function EraShell() {
   // AI Usage is desktop-only — a phone never shows it.
   const isUsage    = activeView === "usage" && isMobile === false;
   const turnInFlight = useEraStore((s) => s.turnInFlight);
-  const { hasTurns: cachedTurns } = useActiveThreadState();
+  const { hasTurns: cachedTurns, quiet } = useActiveThreadState(isAwake);
   // Restored query-cache messages exist on the first client render but not in
   // the server HTML — gate until hydrated so the tree (and useId) matches.
-  const hydrated = useSyncExternalStore(() => () => {}, () => true, () => false);
+  const hydrated = isMobile !== undefined;
   const hasTurns = hydrated && cachedTurns;
   // HUB-86 — the hub shows a conversation (DOT risen, thread below it).
   const conversing = hydrated && isAwake && isHub && (hasTurns || turnInFlight);
@@ -404,7 +406,7 @@ export function EraShell() {
           </motion.div>
 
           {/* ─── Hub scatter widgets (desktop, hub mode) ─────────────────── */}
-          <HubScatterWidgets />
+          <HubScatterWidgets desktop={isMobile === false} />
 
           {/* ─── HUB-86 — the conversation, below the risen ERA DOT ──────────
               Mounted only while conversing; no exit animation (the DOT's
@@ -450,7 +452,7 @@ export function EraShell() {
 
       {/* ── Desktop module/activity views: the conversation as a compact
           panel above the command bar (pointer events only on the panel). ── */}
-      {!isMobile && !isHub && isAwake && (
+      {isMobile === false && !isHub && isAwake && (
         <div className={`pointer-events-none absolute inset-x-0 z-20 flex justify-center px-5 ${composerStyles.panel} [&>*]:pointer-events-auto`}>
           <EraConversation layout="panel" />
         </div>
@@ -469,14 +471,14 @@ export function EraShell() {
       </AnimatePresence>
 
       {/* ── History / New chat (hub) ── */}
-      <EraChatToolbar />
+      {isAwake && isHub && <EraChatToolbar hasTurns={hasTurns} quiet={quiet} />}
 
       {/* ── Floating command bar — same gating as the thread above ── */}
-      {(!isMobile || isHub) && <CommandBar />}
+      {(isMobile === false || isHub) && <CommandBar />}
 
       {/* ── Mobile module/activity chat bubble + bottom sheet ── */}
       {isMobile && !isHub && isAwake && (
-        <EraChatDrawer open={chatDrawerOpen} onOpenChange={setChatDrawerOpen} />
+        <EraChatDrawer open={chatDrawerOpen} onOpenChange={setChatDrawerOpen} hasTurns={hasTurns} quiet={quiet} />
       )}
 
       {/* ── HUB-52 — past chats ── */}

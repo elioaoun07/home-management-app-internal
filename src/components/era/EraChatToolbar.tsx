@@ -12,6 +12,7 @@ import { isQuiet, visibleMessages } from "@/features/era/thread";
 import {
   useActiveEraConversation,
   useEraMessages,
+  useEraMessagesRealtime,
   useStartNewEraChat,
 } from "@/features/era/useEraConversation";
 import { useEraStore } from "@/features/era/useEraStore";
@@ -94,23 +95,21 @@ export function ChatIconButton({
 }
 
 /** Whether the active conversation has turns, and whether it has gone quiet. */
-export function useActiveThreadState() {
+export function useActiveThreadState(awake: boolean) {
   const { data: active } = useActiveEraConversation();
   const { data } = useEraMessages(active?.id ?? null);
+  // Keep the shared cache current across face changes and before the phone
+  // first opens its drawer. Only the visible transcript needs to render.
+  useEraMessagesRealtime(awake ? active?.id ?? null : null);
   const now = useMinuteClock();
   const messages = data?.messages ?? [];
   const hasTurns = visibleMessages(messages).length > 0;
   return { hasTurns, quiet: hasTurns && isQuiet(messages, now) };
 }
 
-export function EraChatToolbar() {
-  const isAwake = useEraStore((s) => s.isAwake);
-  const isHub = useEraStore((s) => s.activeView === "hub");
+export function EraChatToolbar({ hasTurns, quiet }: { hasTurns: boolean; quiet: boolean }) {
   const setHistoryOpen = useEraStore((s) => s.setHistoryOpen);
   const startNewChat = useStartNewEraChat();
-  const { hasTurns, quiet } = useActiveThreadState();
-
-  if (!isAwake || !isHub) return null;
 
   return (
     <div

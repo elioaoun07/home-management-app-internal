@@ -274,8 +274,6 @@ export function captureSeed(
   context: SeedContext = {},
 ): Record<string, string> {
   text = commandText(text);
-  const parsed = parseSmartText(text, now);
-  const today = formatDate(now);
   if (kind === "shopping") {
     if (!text.includes("\n")) {
       const intent = chefRouter.parse(text, { activeFaceKey: "chef" });
@@ -320,10 +318,12 @@ export function captureSeed(
     return {
       amount: located ? String(located.value) : "",
       description: cleanExpenseDescription(body, { allowBare: true }),
-      date: today,
+      date: formatDate(now),
       ...(usable ? { accountId: usable.account.id } : {}),
     };
   }
+  const parsed = parseSmartText(text, now);
+  const today = formatDate(now);
   const leadless = text
     .replace(
       /^(?:add|create|set|make|new)\s+(?:an?\s+|the\s+)?(?:new\s+)?(?:reminders?|alarms?|tasks?|to-?dos?)\b\s*(?:(?:to|for|about)\b\s*)?/i,

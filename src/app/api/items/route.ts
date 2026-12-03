@@ -1,5 +1,4 @@
 // One source transaction serves ERA, precision forms and offline replay.
-import { syncItemToGoogleCalendar } from "@/lib/gcal/sync";
 import { supabaseServer } from "@/lib/supabase/server";
 import { createItemSchema, prepareItemCreate, sourceFailure } from "@/lib/items/createContract";
 import { NextRequest, NextResponse } from "next/server";
@@ -28,8 +27,13 @@ export async function POST(request: NextRequest) {
     }
     if (!data?.item?.id || data.completion?.status !== "complete")
       return NextResponse.json({ error: "Save unverified. Check Schedule before retrying.", completion: { status: "unknown" } }, { status: 502 });
-    // External backup is explicitly best effort, outside the source receipt.
-    await syncItemToGoogleCalendar(supabase, data.item.id).catch(() => {});
+    // Tasks never publish to Calendar. A replay can return an existing row
+    // with a stale Google event; keep its usual cleanup path.
+    if (data.item.type !== "task" || data.item.google_event_id !== null) {
+      await import("@/lib/gcal/sync")
+        .then(({ syncItemToGoogleCalendar }) => syncItemToGoogleCalendar(supabase, data.item.id))
+        .catch(() => {});
+    }
     return NextResponse.json(data, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Save unverified. Check Schedule before retrying.", completion: { status: "unknown" } }, { status: 500 });
