@@ -47,6 +47,13 @@ describe("shared desktop/phone Steward status", () => {
       collection: { stages: [{ name: "native-model", outcome: "blocked", code: "native-model-unavailable", durationMs: 10000 }] } };
     expect(render({ ...request, status: "blocked", blocker: { code: "delivery-not-ready", readiness } })).toContain("Model check timed out");
   });
+  it("renders a local-lane blocked receipt, which has no blockers list", () => {
+    const readiness = { lane: "local", ready: false, facts: {
+      source: { state: "blocked", code: "commit-or-stash-changes" },
+      authentication: { state: "pass", code: "subscription-login" },
+    } } as unknown as V2Readiness;
+    expect(render({ ...request, status: "blocked", blocker: { code: "local-preflight-failed", readiness } })).toContain("Commit or stash pending changes");
+  });
   it("preserves ordinary owner attribution for the same request receipt", () => {
     expect(render({ ...request, initiatedBy: "Owner" })).toContain("Initiated by Owner");
     expect(render({ ...request, initiatedBy: "Owner" })).not.toContain("Initiated by ERA Steward");

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { localFix } from "./readinessModel";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { isLoopbackOrigin } from "../../delivery-v2/local-auth-browser.mjs";
 import { read, v2Post } from "./api";
@@ -222,13 +223,6 @@ export function LocalReadinessPanel({ data }: { data: LocalReadiness }) {
     modelAvailability: "Model",
     budget: "Usage",
   };
-  const fixes: Record<string, string> = {
-    "commit-or-stash-changes": "Commit or stash pending changes",
-    "checkout-main": "Switch to the main branch",
-    "base-unknown": "Main branch unavailable",
-    "subscription-sign-in-required-no-api-keys": "Sign in to your subscription",
-    "install-frozen-dependencies": "Install dependencies from the lockfile",
-  };
   const blockers = Object.entries(data.facts).filter(
     ([, fact]) => !["pass", "advisory"].includes(fact.state),
   );
@@ -238,7 +232,7 @@ export function LocalReadinessPanel({ data }: { data: LocalReadiness }) {
       aria-label="Local readiness"
     >
       {blockers.map(([name, fact]) => (
-        <p key={name}>{fixes[fact.code] || fact.code.replaceAll("-", " ")}</p>
+        <p key={name}>{localFix(fact.code)}</p>
       ))}
       <details className="launch-check-details">
         <summary>Check details</summary>

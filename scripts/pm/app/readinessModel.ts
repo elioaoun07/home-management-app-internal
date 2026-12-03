@@ -80,7 +80,19 @@ export function readinessIssues(result: V2Readiness | null | undefined, rows = r
   return [...issues];
 }
 
+export const LOCAL_FIXES: Record<string, string> = {
+  "commit-or-stash-changes": "Commit or stash pending changes",
+  "checkout-main": "Switch to the main branch",
+  "base-unknown": "Main branch unavailable",
+  "subscription-sign-in-required-no-api-keys": "Sign in to your subscription",
+  "install-frozen-dependencies": "Install dependencies from the lockfile",
+};
+export const localFix = (code: string) => LOCAL_FIXES[code] || code.replaceAll("-", " ");
+
 /** Start already attempted the live checks; missing evidence is now a blocker. */
 export function startReadinessIssues(result: V2Readiness | null | undefined) {
+  // A local-lane receipt carries facts only: no gates, no blockers list.
+  if (result && !Array.isArray(result.blockers))
+    return Object.values(result.facts || {}).filter(fact => !["pass", "advisory"].includes(fact.state)).map(fact => localFix(fact.code));
   return readinessIssues(result, readinessRows(result).map(row => ({ ...row, state: row.state === "start" ? "fix" : row.state })));
 }
