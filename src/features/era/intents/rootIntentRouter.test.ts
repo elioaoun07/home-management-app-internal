@@ -857,6 +857,51 @@ describe("rootIntentRouter", () => {
     expect(rootIntentRouter.parse("what are my chores")).not.toMatchObject({ kind: "addChore" });
   });
 
+  it("HUB-117: the reported sentence is an event-location command, not a miss", () => {
+    useEraStore.setState({ activeFaceKey: "brain" });
+    expect(rootIntentRouter.parse("Location for Women's night is Kobeize")).toEqual({
+      kind: "setEventLocation",
+      face: "schedule",
+      targetHint: "Women's night",
+      place: "Kobeize",
+      rawText: "Location for Women's night is Kobeize",
+    });
+  });
+
+  it.each([
+    ["Location for Women's night is Kobeize", "Women's night", "Kobeize"],
+    ["location for the Women's night is Kobeize.", "Women's night", "Kobeize"],
+    ["Women's night location is Kobeize", "Women's night", "Kobeize"],
+    ["Women's night event venue will be Rami's place", "Women's night", "Rami's place"],
+    ["Set the location of Trip to Byblos to Kobeize", "Trip to Byblos", "Kobeize"],
+    ["please change the location for dinner to Spinneys Achrafieh", "dinner", "Spinneys Achrafieh"],
+  ])("HUB-117: %s sets an event's place", (text, targetHint, place) => {
+    for (const face of ["budget", "chef", "schedule", "brain"] as const) {
+      useEraStore.setState({ activeFaceKey: face });
+      expect(rootIntentRouter.parse(text)).toMatchObject({ kind: "setEventLocation", targetHint, place });
+    }
+  });
+
+  it.each([
+    "Don't set the location of Women's night to Kobeize",
+    "Never change the location for dinner to Spinneys",
+  ])("HUB-117: negated %s writes nothing", (text) => {
+    useEraStore.setState({ activeFaceKey: "schedule" });
+    expect(rootIntentRouter.parse(text)).toMatchObject({ kind: "clarify", blocked: "setEventLocation" });
+  });
+
+  it.each([
+    "my location is Beirut",
+    "Where is the location for Women's night?",
+    "Location for it is Kobeize",
+    "Location for Women's night is not Kobeize",
+    "What is the location of the party",
+    "Women's night is at Kobeize",
+  ])("HUB-117: %s is not an event-location command", (text) => {
+    useEraStore.setState({ activeFaceKey: "schedule" });
+    expect(rootIntentRouter.parse(text)).not.toMatchObject({ kind: "setEventLocation" });
+  });
+
   it("HUB-123: only an asked-for switch is explicit; a keyword echo says nothing was done", () => {
     useEraStore.setState({ activeFaceKey: "budget" });
     const asked = rootIntentRouter.parse("open brain");

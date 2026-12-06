@@ -89,7 +89,7 @@ Unresolved policy choices live in the [decision register](<../_Decisions.md>); o
 
 - 🟠 **HUB-94 acceptance gap — source review, 2026-10-25.** The current typed event composer passes structured capture through `useEraTurn` → `resolveIntent` → `resolveScheduleCapture`; that path returns the event receipt without the older event resolver's Where?/Save-to-Places follow-up. [H06](<../../../docs/Delivery-UAT-Hub-2026-10-25.md#h06--create-a-placecontact-use-the-place-and-open-its-artifact>) retains the accepted expectation and labels the divergence. No runtime reproduction or owner FAIL is claimed; a bounded follow-up needs its own engineering scope before implementation.
 
-🟠 **HUB-117** ERA missed "Location for Women's night is Kobeize" (ERA report, 2026-10-18). See [acceptance](<#hub-117>).
+🟠 **HUB-117** ERA missed "Location for Women's night is Kobeize" (ERA report, 2026-10-18). See [acceptance](<../_Archive/Shipped/Hub & ERA.md#hub-117>).
 
 - 🟠 **HUB-116 — A burst of slow writes can flip the whole app offline, and other multi-write flows still fan out one request per row.** From source reading during SCH-25, not reproduced (production writes are barred): `safeFetch` answers a timeout with an `/api/health` probe on the same origin; if that probe fails under load, `connectivityManager` sets the global state offline and every later write takes the offline path. Hub bulk convert, flexible-routine assignment and the day planner create or write rows one request at a time. Sheets and acceptance under [criteria](<#hub-116>).
 
@@ -263,33 +263,6 @@ The remaining retained defects, decisions and enhancements are indexed below and
 - **Owner check (phone):** in ERA, send "Move Racha contact under Family category" → `Racha → Family` with Undo, and Racha appears under Family in Catalogue → Contacts. Send "Add Test Person as a contact under Pets" → [Create] → both exist; Undo removes the filing and the Pets category. Open a contact's Edit in Catalogue → change Category → Save → Undo. With a long ERA thread, the newest reply sits above the four pills.
 - **Follow-up (2026-11-25, owner: "does that mean it is still working?"):** a 7:53 PM retry answered `Over to Brain.`: a tab still running the old code (localhost served the fix; a hard refresh loads it). That reply is a keyword echo that does nothing yet read as a hand-off in progress. A switch the person did not ask for (`switchFace` without `explicit`) now answers `Nothing done — <face> can't do that from here yet.` and offers Report; "open brain" keeps the old lines. The thinking dots now read `Working…`. Tests: `rootIntentRouter.test.ts` + `thread.test.ts` (HUB-123 rows).
 - **Reading guide:** `src/features/era/intents/brain.ts#parseContactIntent` → `resolvers/contacts.ts`; pills: `src/components/era/CommandBar.tsx` (`--era-starters-height`) + `EraComposer.module.css`; Catalogue: `src/components/web/CatalogueItemDialog.tsx`.
-
-### HUB-117
-
-**Outcome:** ERA handles "Location for Women's night is Kobeize".
-
-**Kind:** bug
-**Source:** ERA report e1069cd0-c5fa-44ca-a502-b2c3c5e138d9 · missed · owner · 2026-10-18 17:11 (Asia/Beirut)
-
-- **Acceptance:** This request ends in the right outcome — done with Undo, one confirm card, one question with chips, a prefilled form, or an honest limit with a door — never a wrong action or a dead end. An ERA Gym case replays the transcript below.
-- **Acceptance:** "Location for Women's night is Kobeize" saves Kobeize on the existing event and offers Undo that restores the previous location.
-- **Acceptance:** Setting or undoing a location leaves the event's current date, time and alerts unchanged, including if it was rescheduled while "Which one?" was open.
-- **Comment:** Locations should have been added
-- **Reading guide:** start at `src/features/era/useEraTurn.ts` (one turn), then the router in `src/features/era/intents/` and the capability's resolver; add the sentence to `tests/era-gym/`.
-
-**Transcript**
-
-- You · 17:08 — Add an event for Group next Tuesday at 8:30 PM _(draftEvent)_
-- ERA · 17:08 — Added · Group · Tuesday at 8:30 PM _(draftEvent · done)_
-- You · 17:09 — Add an event for women's night November 18 at 8:30 PM _(draftEvent)_
-- ERA · 17:09 — Added · Women's night · Wed, Nov 18 at 8:30 PM _(draftEvent · done)_
-- You · 17:10 — Location for Women's night is Kobeize _(unknown)_
-- ERA · 17:10 — I can't set a location for Women's night, since ERA has no action for editing an event's location. You can add it in the Schedule page. _(ai\_answer)_ ← reported
-
-**ERA actions**
-
-- created event — Group · 17:08
-- created event — Women's night · 17:09
 
 ### HUB-116
 
@@ -3092,6 +3065,7 @@ The remaining retained defects, decisions and enhancements are indexed below and
 - ✅ 2026-11-29 — **HUB-125** Speed up the ERA Hub and clear false Offline indications → [record](<../_Archive/Shipped/Hub & ERA.md#hub-125>)
 - ✅ 2026-11-29 — **HUB-87** ERA handles "Add Mop Chores today" → [record](<../_Archive/Shipped/Hub & ERA.md#hub-87>)
 - ✅ 2026-12-03 — **HUB-126** A new ERA Gym miss fails the tests → [record](<../_Archive/Shipped/Hub & ERA.md#hub-126>)
+- ✅ 2026-12-06 — **HUB-117** ERA handles "Location for Women's night is Kobeize" → [record](<../_Archive/Shipped/Hub & ERA.md#hub-117>)
 
 ## Delivery session log
 

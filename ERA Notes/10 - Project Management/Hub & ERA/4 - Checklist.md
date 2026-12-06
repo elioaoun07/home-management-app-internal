@@ -18,8 +18,6 @@ Reports filed from the ERA chat arrive under **ERA reports** in Now automaticall
 
 **ERA reports**
 
-- [ ] **HUB-117** ERA handles "Location for Women's night is Kobeize" — [criteria](<Hub & ERA — Master Book.md#hub-117>) _(friction - S)_
-
 ## Next
 
 **Needs you**

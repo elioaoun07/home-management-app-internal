@@ -107,6 +107,17 @@ describe("ERA Gym release gates", () => {
     expect(bad).toEqual([]);
   });
 
+  it("HUB-117: the full transcript and its wordings set the event's place or end honestly", () => {
+    const cases = rows.B.filter((x) => x.c.source === "HUB-117");
+    expect(cases.map((x) => x.c.id)).toContain("report-hub-117");
+    expect(cases.find((x) => x.c.id === "report-hub-117")?.c.turns).toEqual([
+      "Add an event for Group next Tuesday at 8:30 PM",
+      "Add an event for women's night November 18 at 8:30 PM",
+      "Location for Women's night is Kobeize",
+    ]);
+    expect(cases.filter((x) => !x.s.correct).map((x) => `${x.c.id} → ${x.r.outcome} ${JSON.stringify(x.r.effect ?? {})}`)).toEqual([]);
+  });
+
   it("prints the report", () => {
     const rec = loadRecordings();
     const summaries = (["A", "B", "C"] as const).map((p) => summarize(p, rows[p]));

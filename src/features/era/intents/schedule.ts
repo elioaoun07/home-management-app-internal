@@ -151,6 +151,38 @@ export function parseChoreIntent(text: string): Intent | null {
   return null;
 }
 
+// HUB-117 — "Location for Women's night is Kobeize", "Women's night location
+// is Kobeize", "Set the location of dinner to Rami's". Anchored on the noun
+// "location/venue" so ordinary "X is Y" sentences never match.
+const EVENT_LOCATION_RES: RegExp[] = [
+  /^\s*(?:please\s+|(?:don'?t|do\s+not|never)\s+)?(?:(?:set|change|update|make|put)\s+)?(?:the\s+)?(?:location|venue)\s+(?:for|of)\s+(.+?)\s+(?:is|will\s+be|should\s+be)\s+(.+?)[\s.!]*$/i,
+  /^\s*(?:please\s+|(?:don'?t|do\s+not|never)\s+)?(?:set|change|update|make|put)\s+(?:the\s+)?(?:location|venue)\s+(?:for|of)\s+(.+)\s+(?:to|as)\s+(.+?)[\s.!]*$/i,
+  /^\s*(?:please\s+)?(?:the\s+)?(.+?)\s+(?:event\s+)?(?:location|venue)\s+(?:is|will\s+be|should\s+be)\s+(.+?)[\s.!]*$/i,
+];
+const NOT_AN_EVENT_RE = /^(?:it|its|that|this|them|those|my|our|your|his|her|their|the|current|home|work)$/i;
+
+export function parseEventLocationIntent(text: string): Intent | null {
+  for (const re of EVENT_LOCATION_RES) {
+    const m = text.match(re);
+    if (!m) continue;
+    const targetHint = m[1].trim().replace(/^(?:the|my|our)\s+/i, "");
+    const place = m[2].trim();
+    if (
+      targetHint.length < 1 ||
+      targetHint.length > 60 ||
+      NOT_AN_EVENT_RE.test(targetHint) ||
+      /[$€£]/.test(targetHint + place) ||
+      place.length < 1 ||
+      place.length > 80 ||
+      /^(?:not|no|never)\b/i.test(place)
+    ) {
+      continue;
+    }
+    return { kind: "setEventLocation", face: "schedule", targetHint, place, rawText: text };
+  }
+  return null;
+}
+
 /** Named-target regex match, gated by OTHER_FACE_RE — see its doc comment. */
 function namedMatch(text: string, re: RegExp): RegExpMatchArray | null {
   // HUB-78 — creation wording always wins over a named follow-up: "remind me

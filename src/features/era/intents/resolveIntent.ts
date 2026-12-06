@@ -35,7 +35,7 @@ import {
 } from "./resolvers/schedule";
 import { resolveAddChore } from "./resolvers/chores";
 import { resolveAddContact, resolveMoveContact } from "./resolvers/contacts";
-import { resolveDraftEvent } from "./resolvers/events";
+import { resolveDraftEvent, resolveSetEventLocation } from "./resolvers/events";
 import { resolveAddPlace } from "./resolvers/places";
 import { resolveAddShopping } from "./resolvers/shopping";
 import { resolveAmend, resolveAmendByName } from "./resolvers/amend";
@@ -242,6 +242,10 @@ export async function resolveIntent(
     case "draftEvent":
       if (intent.capture) return resolveScheduleCapture(intent.capture);
       return resolveDraftEvent(intent);
+
+    // HUB-117 — an existing event gets its place.
+    case "setEventLocation":
+      return resolveSetEventLocation(intent.targetHint, intent.place, intent.rawText);
 
     // HUB-84 — follow-ups edit the last result through its type's contract.
     case "amendLast": {

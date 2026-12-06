@@ -30,10 +30,10 @@ export function normalizeTitle(s: string): string {
  * the best tier, so two equally good matches come back together and the
  * caller asks instead of guessing.
  */
-export function rankCandidates(items: ReminderCandidate[], hint: string): ReminderCandidate[] {
+export function rankCandidates<T extends { title: string }>(items: T[], hint: string): T[] {
   const h = normalizeTitle(hint);
   if (!h) return [];
-  const tiers: ReminderCandidate[][] = [[], [], []];
+  const tiers: T[][] = [[], [], []];
   for (const it of items) {
     const t = normalizeTitle(it.title);
     if (!t) continue;
@@ -52,6 +52,68 @@ function toCandidate(item: ItemWithDetails, userId: string | null): ReminderCand
     mine: userId !== null && item.user_id === userId,
     dueAt: item.reminder_details?.due_at ?? null,
   };
+}
+
+export interface EventCandidate {
+  id: string;
+  title: string;
+  recurring: boolean;
+  mine: boolean;
+  startAt: string;
+  endAt: string;
+  allDay: boolean;
+  location: string | null;
+  metadata: Record<string, unknown> | null;
+}
+
+function toEventCandidate(item: ItemWithDetails, userId: string | null): EventCandidate | null {
+  const d = item.event_details;
+  if (!d?.start_at) return null;
+  return {
+    id: item.id,
+    title: item.title,
+    recurring: Boolean(item.recurrence_rule?.rrule),
+    mine: userId !== null && item.user_id === userId,
+    startAt: d.start_at,
+    endAt: d.end_at,
+    allDay: Boolean(d.all_day),
+    location: item.location_text ?? d.location_text ?? null,
+    metadata: item.metadata_json ?? null,
+  };
+}
+
+const CLOSED_STATUSES = ["completed", "archived", "cancelled", "draft"];
+
+/** Open events matching the name, best tier only. `null` = lookup failed. */
+export async function findEventCandidates(hint: string): Promise<EventCandidate[] | null> {
+  try {
+    const [items, user] = await Promise.all([
+      fetchItems({ type: "event" }),
+      supabaseBrowser().auth.getUser(),
+    ]);
+    const userId = user.data.user?.id ?? null;
+    const open = items
+      .filter((i) => i.type === "event" && !CLOSED_STATUSES.includes(String(i.status)))
+      .map((i) => toEventCandidate(i, userId))
+      .filter((c): c is EventCandidate => c !== null);
+    return rankCandidates(open, hint);
+  } catch {
+    return null;
+  }
+}
+
+/** One event as it is right now (times, place). `null` = gone, closed (unless `anyStatus`) or the lookup failed. */
+export async function findEventById(id: string, anyStatus = false): Promise<EventCandidate | null> {
+  try {
+    const [items, user] = await Promise.all([
+      fetchItems({ type: "event" }),
+      supabaseBrowser().auth.getUser(),
+    ]);
+    const item = items.find((i) => i.id === id && i.type === "event" && (anyStatus || !CLOSED_STATUSES.includes(String(i.status))));
+    return item ? toEventCandidate(item, user.data.user?.id ?? null) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Open reminders matching the name, best tier only. `null` = lookup failed. */

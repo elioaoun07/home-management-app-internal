@@ -21,7 +21,7 @@ async function recordExample(input: LexiconRuleInput): Promise<void> {
   await saveLexiconRule(input).catch(() => null);
 }
 import { coverCard } from "./budgetFamilies";
-import { answerEventLocation, answerEventWhen, answerPlaceSave } from "./events";
+import { answerEventLocation, answerEventPick, answerEventWhen, answerPlaceSave } from "./events";
 import { answerContactCategory, answerContactNewCategory, answerContactPick } from "./contacts";
 import { answerAmendTarget, moveToGroup } from "./amend";
 import { findReminderCandidates, normalizeTitle, type ReminderCandidate } from "./reminderLookup";
@@ -130,6 +130,7 @@ export async function resolvePendingSlot(
   // HUB-94 — event date, event place and "save this place" take free text too.
   if (pending.capability === "event.when") return answerEventWhen(pending, text, chip);
   if (pending.capability === "event.location") return answerEventLocation(pending, text, chip);
+  if (pending.capability === "event.pick") return answerEventPick(pending, text, chip);
   if (pending.capability === "place.save") return answerPlaceSave(pending, text, chip);
   // HUB-123 — file a contact: category chips / typed name, create a missing one, pick which contact.
   if (pending.capability === "contact.category") return answerContactCategory(pending, text, chip);

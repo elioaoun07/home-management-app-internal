@@ -495,8 +495,9 @@ export function useEraTurn() {
           };
         }
       }
-      // HUB-87 — a chore and its Undo show on Chores without waiting for the cache.
-      if (intent.kind === "addChore" && artifacts?.length) {
+      // HUB-87 / HUB-117 — a chore or an event edit and its Undo show on the
+      // Schedule without waiting for the cache.
+      if (artifacts?.length && (intent.kind === "addChore" || artifacts.some((a) => a.entity === "event"))) {
         const refreshChores = () => queryClient.invalidateQueries({ queryKey: qk.scheduleItems() });
         refreshChores();
         if (resolution.undo) {

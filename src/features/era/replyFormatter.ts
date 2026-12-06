@@ -203,6 +203,7 @@ export function formatReply(intent: Intent): string {
     case "addPlace":
     case "addChore":
     case "draftEvent":
+    case "setEventLocation":
       return "Adding that.";
     case "captureIncome":
     case "splitExpense":

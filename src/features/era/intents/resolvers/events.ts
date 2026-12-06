@@ -12,11 +12,13 @@
 // as a reminder, and "move it to 9" must not PATCH an event's due_at.
 
 import { describeWhen } from "@/lib/era/phrasing";
+import { safeFetch } from "@/lib/safeFetch";
 import { parseRelativeDate } from "@/lib/smartTextParser";
 import { formatDate, localToISO } from "@/lib/utils/date";
 import type { EraChipOption, EraPendingSlot } from "../../types";
 import { eventWhen, parseEvent } from "../eventText";
 import { loadPlaces, matchPlace, findPlaceInText, savePlace, tidyPlaceName, type EraPlace } from "./places";
+import { findEventById, findEventCandidates, normalizeTitle, type EventCandidate } from "./reminderLookup";
 import { routeWrite } from "./routeWrite";
 import { slot, type SlotResult } from "./slotBuilders";
 
@@ -175,27 +177,137 @@ export async function answerEventLocation(pending: EraPendingSlot, text: string,
   return { ...r, pending: askSave(name, pending.rawText) };
 }
 
-async function setEventPlace(a: EventArgs, name: string, placeId: string | undefined): Promise<SlotResult> {
+interface PreviousPlace {
+  location: string | null;
+  metadata: Record<string, unknown> | null;
+}
+
+/** The metadata the event carries after the change; `undefined` when it needs no write. */
+function metadataFor(prev: PreviousPlace, placeId: string | undefined): Record<string, unknown> | null | undefined {
+  if (placeId) return { ...(prev.metadata ?? {}), place_id: placeId };
+  if (!prev.metadata || !("place_id" in prev.metadata)) return undefined;
+  const rest = { ...prev.metadata };
+  delete rest.place_id;
+  return Object.keys(rest).length > 0 ? rest : null;
+}
+
+async function setEventPlace(
+  a: EventArgs,
+  name: string,
+  placeId: string | undefined,
+  prev: PreviousPlace = { location: null, metadata: null },
+): Promise<SlotResult> {
   // start/end ride along: the route only writes event_details.location_text with them.
   const times = { start_at: a.startAt, end_at: a.endAt, all_day: a.allDay };
-  return routeWrite({
+  const nextMetadata = metadataFor(prev, placeId);
+  const r = await routeWrite({
     call: {
       url: `/api/items/${a.eventId}`,
       method: "PATCH",
-      body: { ...times, location_text: name, ...(placeId ? { metadata_json: { place_id: placeId } } : {}) },
+      body: { ...times, location_text: name, ...(nextMetadata !== undefined ? { metadata_json: nextMetadata } : {}) },
     },
     pickId: () => a.eventId,
     artifact: { entity: "event", action: "updated", title: a.title, ref: { date: a.date || formatDate(new Date(a.startAt)) } },
-    inverse: (id) => ({
-      url: `/api/items/${id}`,
-      method: "PATCH",
-      body: { ...times, location_text: null, ...(placeId ? { metadata_json: null } : {}) },
-    }),
     reply: `${a.title} · ${name}`,
     failReply: "Couldn't set the place.",
     idKey: "eventId",
     extraMetadata: { title: a.title, place: name, locationSet: true, ...(placeId ? { placeId } : {}) },
   });
+  return r.ok ? { ...r, undo: () => restorePlace(a.eventId, prev, nextMetadata !== undefined) } : r;
+}
+
+// Undo sends the event's times as they are now, so a reschedule made after the
+// write survives and the route sees unchanged times (alerts stay put).
+async function restorePlace(eventId: string, prev: PreviousPlace, restoreMetadata: boolean): Promise<boolean> {
+  const now = await findEventById(eventId, true);
+  if (!now) return false;
+  try {
+    const res = await safeFetch(`/api/items/${eventId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        start_at: now.startAt,
+        end_at: now.endAt,
+        all_day: now.allDay,
+        location_text: prev.location,
+        ...(restoreMetadata ? { metadata_json: prev.metadata } : {}),
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ───────────────── HUB-117: the place of an event that already exists ─────────────────
+
+const MAX_PICK = 4;
+
+const eventLabel = (c: EventCandidate) => `${c.title} · ${whenLabel(c.startAt, c.allDay)}`;
+
+/** "Location for Women's night is Kobeize": find the event by name, then set its place with Undo. */
+export async function resolveSetEventLocation(targetHint: string, place: string, rawText: string): Promise<SlotResult> {
+  const name = tidyPlaceName(place);
+  if (!name || name.length > 80) return { text: "Which place?", ok: false };
+  const found = await findEventCandidates(targetHint);
+  if (found === null) return { text: "Couldn't read the schedule.", ok: false };
+  const mine = found.filter((c) => c.mine);
+  if (mine.length === 0) {
+    return {
+      text: found.length ? `"${found[0].title}" isn't yours.` : `No event called "${targetHint.trim()}".`,
+      ok: false,
+      metadata: { lookup: targetHint, matches: found.length },
+    };
+  }
+  if (mine.length > 1) {
+    const options = mine.slice(0, MAX_PICK);
+    return slot(
+      "event.pick",
+      "eventId",
+      "Which one?",
+      options.map((c) => ({ label: eventLabel(c), value: `event:${c.id}` })),
+      { place: name, candidates: options },
+      rawText,
+    );
+  }
+  return applyEventLocation(mine[0], name, rawText);
+}
+
+async function applyEventLocation(c: EventCandidate, place: string, rawText: string): Promise<SlotResult> {
+  if (c.recurring) {
+    return {
+      text: "Repeating events need the form.",
+      ok: false,
+      metadata: { handoff: "event.recurring" },
+      navigate: `/reminders?openId=${encodeURIComponent(c.id)}`,
+    };
+  }
+  const places = (await loadPlaces())?.places ?? [];
+  const known = matchPlace(places, place);
+  const name = known?.name ?? place;
+  const r = await setEventPlace(
+    { eventId: c.id, title: c.title, startAt: c.startAt, endAt: c.endAt, allDay: c.allDay, date: formatDate(new Date(c.startAt)) },
+    name,
+    known?.id,
+    { location: c.location, metadata: c.metadata },
+  );
+  if (!r.ok || known) return { ...r, pending: null };
+  return { ...r, pending: askSave(name, rawText) };
+}
+
+/** "Which one?" (several events share the name) → an event chip or a unique part of its label. */
+export async function answerEventPick(pending: EraPendingSlot, text: string, chip?: string): Promise<SlotResult | { unmatched: true }> {
+  const typed = normalizeTitle(text);
+  const byText = typed ? pending.options.filter((o) => normalizeTitle(o.label).includes(typed)) : [];
+  const opt = chip ? pending.options.find((o) => o.value === chip) : byText.length === 1 ? byText[0] : undefined;
+  const candidates = (pending.args.candidates as EventCandidate[] | undefined) ?? [];
+  const chosen = candidates.find((x) => `event:${x.id}` === opt?.value);
+  if (!chosen) return { unmatched: true };
+  // The chips were built when the question opened; the event may have moved since.
+  const c = await findEventById(chosen.id);
+  if (!c?.mine) return { text: "That event is gone.", ok: false, pending: null };
+  const r = await applyEventLocation(c, String(pending.args.place ?? ""), pending.rawText);
+  return { ...r, pending: r.pending ?? null };
 }
 
 const YES_RE = /^\s*(?:save|yes|yeah|yep|sure|ok(?:ay)?|y)\b/i;

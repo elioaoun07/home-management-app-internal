@@ -235,6 +235,8 @@ export type Intent =
    * resolver reads date/time from `rawText`.
    */
   | { kind: "draftEvent"; face: "schedule"; title: string; placeHint?: string; rawText: string; capture?: ScheduleCapture }
+  /** HUB-117 — "Location for Women's night is Kobeize": set an existing event's place, with Undo. */
+  | { kind: "setEventLocation"; face: "schedule"; targetHint: string; place: string; rawText: string }
   /** HUB-84 — edit the last result (any type) through its edit contract. */
   | { kind: "amendLast"; face: FaceKey; focusId: string | null; focusType: string | null; targetHint?: string; rawText: string }
   | { kind: "unknown"; rawText: string };
@@ -274,6 +276,7 @@ export interface EraPendingSlot {
     // HUB-94 — event date, event place (free text or a saved place), save a new place.
     | "event.when"
     | "event.location"
+    | "event.pick"
     | "place.save"
     // HUB-123 — file a contact: pick a category, create a missing one, pick which contact.
     | "contact.category"

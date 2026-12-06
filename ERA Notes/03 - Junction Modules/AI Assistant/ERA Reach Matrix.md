@@ -29,7 +29,7 @@ Generated from `src/features/era/reach.ts` by `src/features/era/reach.test.ts` (
 | Hub Chat | ✓ `/chat` | – | – | – |  |
 | Shopping List | ✓ `/chat` | – | shopping.add | ✓ |  |
 | Message Actions | ✓ `/chat` | – | – | – | Reached through Hub Chat. |
-| Items / Reminders | ✓ `/reminders` | – | reminder.create, event.create, reminder.reschedule, reminder.complete, reminder.delete, reminder.skip, schedule.forDay | ✓ |  |
+| Items / Reminders | ✓ `/reminders` | – | reminder.create, event.create, event.location, reminder.reschedule, reminder.complete, reminder.delete, reminder.skip, schedule.forDay | ✓ |  |
 | AI Assistant | ✓ `/era` | – | – | ✓ |  |
 | Notifications | ✓ `/alerts` | – | – | – |  |
 | Household Sharing | ✓ `/settings` | – | – | – |  |

@@ -17,7 +17,7 @@ import {
   resolveAddContact,
   resolveMoveContact,
 } from "./intents/resolvers/contacts";
-import { answerEventLocation, answerPlaceSave, resolveDraftEvent } from "./intents/resolvers/events";
+import { answerEventLocation, answerEventPick, answerPlaceSave, resolveDraftEvent } from "./intents/resolvers/events";
 import { resolveAddPlace } from "./intents/resolvers/places";
 import {
   postponeNextOccurrence,
@@ -62,6 +62,7 @@ const ID = {
 
 vi.mock("@/lib/supabase/client", () => ({
   supabaseBrowser: () => ({
+    auth: { getUser: async () => ({ data: { user: { id: "me" } } }) },
     from: (table: string) => {
       const chain = {
         select: () => chain,
@@ -78,7 +79,22 @@ vi.mock("@/lib/supabase/client", () => ({
   }),
 }));
 vi.mock("@/features/items/useItems", () => ({
-  fetchItems: async () => [{ id: u(9), title: "Gym", recurrence_rule: { rrule: "FREQ=DAILY" } }],
+  fetchItems: async (f?: { type?: string }) =>
+    f?.type === "event"
+      ? [
+          {
+            id: u(9),
+            type: "event",
+            title: "Dinner",
+            status: "pending",
+            user_id: "me",
+            location_text: null,
+            metadata_json: null,
+            recurrence_rule: null,
+            event_details: { item_id: u(9), start_at: "2026-10-05T17:00:00Z", end_at: "2026-10-05T18:00:00Z", all_day: false, location_text: null },
+          },
+        ]
+      : [{ id: u(9), title: "Gym", recurrence_rule: { rrule: "FREQ=DAILY" } }],
 }));
 vi.mock("@/features/items/useItemActions", async (orig) => ({
   ...(await orig<typeof import("@/features/items/useItemActions")>()),
@@ -228,6 +244,42 @@ const WRITES: Row[] = [
           createdAt: 0,
         },
         "Starbucks Hamra",
+      ) as Promise<{ artifacts?: EraArtifact[] }>,
+    "event",
+    "updated",
+    ID.item,
+  ],
+  [
+    "event.location (existing event)",
+    () =>
+      answerEventPick(
+        {
+          kind: "slot",
+          capability: "event.pick",
+          slot: "eventId",
+          question: "Which one?",
+          options: [{ label: "Dinner", value: `event:${ID.item}` }],
+          args: {
+            place: "Kobeize",
+            candidates: [
+              {
+                id: ID.item,
+                title: "Dinner",
+                recurring: false,
+                mine: true,
+                startAt: "2026-10-05T17:00:00Z",
+                endAt: "2026-10-05T18:00:00Z",
+                allDay: false,
+                location: null,
+                metadata: null,
+              },
+            ],
+          },
+          rawText: "Location for Dinner is Kobeize",
+          createdAt: 0,
+        },
+        "",
+        `event:${ID.item}`,
       ) as Promise<{ artifacts?: EraArtifact[] }>,
     "event",
     "updated",

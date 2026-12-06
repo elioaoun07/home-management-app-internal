@@ -130,7 +130,21 @@ export async function PATCH(
         .eq("item_id", itemId);
     }
 
+    // Times sent back unchanged (a location-only edit carries them) must not
+    // reset the event's alerts below.
+    let eventTimesUnchanged = false;
     if (body.start_at !== undefined || body.end_at !== undefined) {
+      const { data: prior } = await supabase
+        .from("event_details")
+        .select("start_at, end_at")
+        .eq("item_id", itemId)
+        .maybeSingle();
+      const sameTime = (a: unknown, b: unknown) =>
+        typeof a === "string" && typeof b === "string" && new Date(a).getTime() === new Date(b).getTime();
+      eventTimesUnchanged =
+        !!prior &&
+        (body.start_at === undefined || sameTime(prior.start_at, body.start_at)) &&
+        (body.end_at === undefined || sameTime(prior.end_at, body.end_at));
       const eventUpdate: Record<string, unknown> = {};
       if (body.start_at !== undefined) eventUpdate.start_at = body.start_at;
       if (body.end_at !== undefined) eventUpdate.end_at = body.end_at;
@@ -147,7 +161,7 @@ export async function PATCH(
     // Cascade: if due_at or start_at changed, recompute relative alerts and
     // reset absolute alerts to the new anchor time.
     const newAnchor = body.start_at !== undefined ? body.start_at : body.due_at;
-    if (newAnchor !== undefined && newAnchor !== null) {
+    if (!eventTimesUnchanged && newAnchor !== undefined && newAnchor !== null) {
       const { data: alerts } = await supabase
         .from("item_alerts")
         .select("id, kind, offset_minutes, relative_to")

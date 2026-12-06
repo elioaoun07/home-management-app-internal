@@ -1,6 +1,6 @@
 ---
 created: 2026-11-11
-updated: 2026-12-03
+updated: 2026-12-06
 type: archive
 status: superseded
 owner: Elio
@@ -642,5 +642,34 @@ Item plans use the [execution-plan convention](<../../_Conventions.md#9-item-exe
 **Touches:** `tests/era-gym/gym.test.ts`, `tests/era-gym/known-misses.json`
 
 - **Acceptance:** `pnpm test` fails when a Gym case misses on the fast path (B) and is not in `tests/era-gym/known-misses.json`, naming the case. It also fails when a listed case now passes or no longer exists, so the list only shrinks. Recorded replays that skip are unchanged: refreshing them is the owner's paid pass (Hard Rule 29).
+
+### HUB-117
+
+- ✅ 2026-12-06 — **HUB-117** ERA handles "Location for Women's night is Kobeize" — [criteria](#hub-117) (merged from Local run local-a03860bb-37c8-48fb-8b23-fd9c2fe2a21a)
+
+**Outcome:** ERA handles "Location for Women's night is Kobeize".
+
+**Kind:** bug
+**Source:** ERA report e1069cd0-c5fa-44ca-a502-b2c3c5e138d9 · missed · owner · 2026-10-18 17:11 (Asia/Beirut)
+
+- **Acceptance:** This request ends in the right outcome — done with Undo, one confirm card, one question with chips, a prefilled form, or an honest limit with a door — never a wrong action or a dead end. An ERA Gym case replays the transcript below.
+- **Acceptance:** "Location for Women's night is Kobeize" saves Kobeize on the existing event and offers Undo that restores the previous location.
+- **Acceptance:** Setting or undoing a location leaves the event's current date, time and alerts unchanged, including if it was rescheduled while "Which one?" was open.
+- **Comment:** Locations should have been added
+- **Reading guide:** start at `src/features/era/useEraTurn.ts` (one turn), then the router in `src/features/era/intents/` and the capability's resolver; add the sentence to `tests/era-gym/`.
+
+**Transcript**
+
+- You · 17:08 — Add an event for Group next Tuesday at 8:30 PM _(draftEvent)_
+- ERA · 17:08 — Added · Group · Tuesday at 8:30 PM _(draftEvent · done)_
+- You · 17:09 — Add an event for women's night November 18 at 8:30 PM _(draftEvent)_
+- ERA · 17:09 — Added · Women's night · Wed, Nov 18 at 8:30 PM _(draftEvent · done)_
+- You · 17:10 — Location for Women's night is Kobeize _(unknown)_
+- ERA · 17:10 — I can't set a location for Women's night, since ERA has no action for editing an event's location. You can add it in the Schedule page. _(ai\_answer)_ ← reported
+
+**ERA actions**
+
+- created event — Group · 17:08
+- created event — Women's night · 17:09
 
 ## State log

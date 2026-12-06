@@ -40,7 +40,7 @@ import {
 } from "@/features/era/intents/resolvers/amend";
 import { resolveAddChore } from "@/features/era/intents/resolvers/chores";
 import { resolveAddContact, resolveMoveContact } from "@/features/era/intents/resolvers/contacts";
-import { resolveDraftEvent } from "@/features/era/intents/resolvers/events";
+import { resolveDraftEvent, resolveSetEventLocation } from "@/features/era/intents/resolvers/events";
 import { resolveAddPlace } from "@/features/era/intents/resolvers/places";
 import { FREE_TEXT_SLOTS, isNewRequest } from "@/features/era/intents/freeTextAnswer";
 import { resolveAddShopping } from "@/features/era/intents/resolvers/shopping";
@@ -659,6 +659,8 @@ export async function resolveRouted(
       return fromEvent(await resolveAddPlace(intent.name));
     case "draftEvent":
       return fromEvent(await resolveDraftEvent(intent));
+    case "setEventLocation":
+      return fromEvent(await resolveSetEventLocation(intent.targetHint, intent.place, text));
     case "addContact":
       return fromContact(await resolveAddContact(intent.name, intent.categoryHint, text));
     case "moveContact":
@@ -1144,6 +1146,7 @@ export async function runCase(
       const isEvent: boolean =
         pendingSlot.capability === "event.when" ||
         pendingSlot.capability === "event.location" ||
+        pendingSlot.capability === "event.pick" ||
         pendingSlot.capability === "place.save";
       const slotCap =
         pendingSlot.capability === "transfer.create"

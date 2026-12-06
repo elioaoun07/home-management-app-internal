@@ -9,7 +9,7 @@ import { brainRouter, parseContactIntent } from "./brain";
 import { budgetRouter } from "./budget";
 import { chefRouter } from "./chef";
 import type { FaceIntentRouter } from "./schedule";
-import { parseChoreIntent, scheduleRouter } from "./schedule";
+import { parseChoreIntent, parseEventLocationIntent, scheduleRouter } from "./schedule";
 import { explicitNavTarget, implicitNavTarget } from "../reach";
 import { classifySpeechAct } from "./speechAct";
 import { isFollowUp, parseEdits } from "./followUp";
@@ -170,6 +170,7 @@ const OTHER_WRITES: ReadonlySet<Intent["kind"]> = new Set([
   "addPlace",
   "addChore",
   "draftEvent",
+  "setEventLocation",
   "defineAlias",
   "amendLast",
   "assignMeal",
@@ -266,6 +267,10 @@ function routeIntent(text: string): Intent {
   // HUB-87 — "add Mop chores today" is a chore, not a page request.
   const choreHit = parseChoreIntent(trimmed);
   if (choreHit) return choreHit;
+
+  // HUB-117 — "Location for Women's night is Kobeize" sets an event's place.
+  const locationHit = parseEventLocationIntent(trimmed);
+  if (locationHit) return locationHit;
 
   // HUB-84 — an edit that NAMES the item: "move salt under Spinneys group",
   // "put the salt in the Spinneys group". Only with "under" or "… group"

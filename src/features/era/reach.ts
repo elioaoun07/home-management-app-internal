@@ -41,7 +41,7 @@ export const ERA_REACH: ReachRow[] = [
   { module: "Hub Chat", route: "/chat", label: "Chat", words: ["chat", "hub", "messages"], prefill: false, inline: [], verified: false },
   { module: "Shopping List", route: "/chat", label: "Shopping list", words: ["shopping list", "grocery list", "groceries"], prefill: false, inline: ["shopping.add"], verified: true },
   { module: "Message Actions", route: "/chat", label: "Chat", words: [], prefill: false, inline: [], verified: false, note: "Reached through Hub Chat." },
-  { module: "Items / Reminders", route: "/reminders", label: "Reminders", words: ["reminders", "schedule", "calendar", "tasks"], prefill: false, inline: ["reminder.create", "event.create", "reminder.reschedule", "reminder.complete", "reminder.delete", "reminder.skip", "schedule.forDay"], verified: true },
+  { module: "Items / Reminders", route: "/reminders", label: "Reminders", words: ["reminders", "schedule", "calendar", "tasks"], prefill: false, inline: ["reminder.create", "event.create", "event.location", "reminder.reschedule", "reminder.complete", "reminder.delete", "reminder.skip", "schedule.forDay"], verified: true },
   { module: "AI Assistant", route: "/era", label: "ERA", words: ["era", "assistant"], prefill: false, inline: [], verified: true },
   { module: "Notifications", route: "/alerts", label: "Alerts", words: ["alerts", "notifications"], prefill: false, inline: [], verified: false },
   { module: "Household Sharing", route: "/settings", label: "Household", words: ["household"], prefill: false, inline: [], verified: false },

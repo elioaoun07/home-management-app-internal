@@ -10,6 +10,8 @@ ERA is the application's assistant interface. A command bar routes typed/voice i
 
 **Since 2026-10-04 (HUB-94):** ERA also creates events (`draftEvent`) and saves places (`addPlace`) to Catalogue → Places.
 
+**Since HUB-117:** "Location for Women's night is Kobeize" sets an existing event's place (`setEventLocation`: grammar `parseEventLocationIntent` in `intents/schedule.ts` → `resolveSetEventLocation` in `resolvers/events.ts`, event found by name via `findEventCandidates`; several matches ask `event.pick`; a repeating event opens the form; Undo restores the previous place). The chosen event is re-read by `findEventById` when a chip is tapped and again on Undo, so a reschedule made while "Which one?" was open is never written back. `PATCH /api/items/[id]` no longer resets an event's alerts when the times it receives equal the stored ones.
+
 **Capability set (as of 2026-08-26):** query (todaySchedule, monthSpend, showAnalytics, listRecipes, mealPlanGaps, memoryRecall) · write (draftTransaction, draftReminder, transfer, recordDebt, confirmDraft, assignMeal, memorySave) · multi-turn slot filling (a `draftReminder` with no date asks a question instead of writing undated — see `EraPendingTurn` / `useEraTurn.ts`) · manual AI handoff ("Ask AI" — see `useEraAskAI.ts` / `EraActiveProposal`, the confirm-card pattern for an AI-proposed action). Full intent list: `src/features/era/types.ts`.
 
 ## Files at a glance
