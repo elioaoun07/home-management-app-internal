@@ -122,6 +122,7 @@ try {
       await workflow.getByText("main-hea", { exact: true }).waitFor();
       await workflow.getByRole("button", { name: "Expand inspector" }).click();
       await workflow.getByRole("button", { name: "Restore room" }).click();
+      await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("button", { name: "Explore 3D" }).click();
       const world = page.locator('.era-brain[data-floor="owner"][data-view="walk"][data-load="ready"]');
       await world.waitFor();

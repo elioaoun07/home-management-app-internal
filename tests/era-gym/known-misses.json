@@ -1,0 +1,25 @@
+{
+  "$comment": "HUB-126. Gym cases the fast path (B) is known to miss. gym.test.ts fails on any other B miss, and on a listed case that now passes or no longer exists, so this list only shrinks. Adding a case here is an owner decision.",
+  "B": [
+    "budget-011",
+    "budget-032",
+    "budget-039",
+    "budget-040",
+    "catalogue-027",
+    "export-070",
+    "franco-050",
+    "franco-051",
+    "franco-052",
+    "franco-053",
+    "household-021",
+    "household-024",
+    "kitchen-015",
+    "outfits-014",
+    "partner-078",
+    "schedule-016",
+    "trips-025",
+    "voice-080",
+    "voice-081",
+    "voice-083"
+  ]
+}

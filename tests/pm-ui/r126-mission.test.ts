@@ -2,7 +2,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Telemetry } from "../../scripts/pm/app/stage/hud/Telemetry";
-import { LocalRunTools } from "../../scripts/pm/app/LocalRunTools";
 import { LocalRunConsole } from "../../scripts/pm/app/LocalRunConsole";
 import { buildTimeline, sceneAt } from "../../scripts/pm/app/localRunScene";
 import { boardRun, epoch, row } from "./local-board-fixtures";
@@ -29,16 +28,12 @@ describe("R126 mission dock", () => {
 
   it("shares one six-tab list with the drawer panel's stable accessibility IDs", () => {
     const run = boardRun(), timeline = buildTimeline(run);
-    const html = renderToStaticMarkup(createElement("div", null,
-      createElement(LocalRunTools, { id: "mission", tool: "brief", onSelect: () => {},
-        passed: 0, files: 0, open: true }),
-      createElement(LocalRunConsole, {
-        id: "mission", showTools: false, run, timeline, snapshot: sceneAt(timeline, epoch),
-        replay: false, patch: null, tool: "brief", setTool: () => {},
-        panel: { current: null }, busy: false, act: () => {}, fileFilter: null,
-        setFileFilter: () => {},
-      }),
-    ));
+    const html = renderToStaticMarkup(createElement(LocalRunConsole, {
+      id: "mission", run, timeline, snapshot: sceneAt(timeline, epoch),
+      replay: false, patch: null, tool: "brief", setTool: () => {},
+      panel: { current: null }, busy: false, act: () => {}, fileFilter: null,
+      setFileFilter: () => {},
+    }));
     expect(html.match(/role="tablist"/gu)).toHaveLength(1);
     expect(html.match(/role="tab"/gu)).toHaveLength(6);
     expect(html).toContain('id="mission-panel" role="tabpanel" aria-labelledby="mission-brief"');

@@ -198,18 +198,21 @@ try {
   assert.equal(secondBurstFacts.cues, 18, "a second nine-row poll observes only its nine new rows");
   await capture("second-nine-row-burst");
   await page.locator(".board-settings-trigger").click();
+  await page.getByRole("dialog", { name: "More" }).locator("summary").filter({ hasText: "Settings" }).click();
   await page.getByRole("button", { name: "Sound", exact: true }).click();
   assert.equal(await page.evaluate(() => window.__stageAudioCreated), 1);
   assert.equal(await page.getByRole("button", { name: "Sound", exact: true }).getAttribute("aria-pressed"), "true");
   await page.getByRole("button", { name: "Sound", exact: true }).click();
   assert.equal(await page.getByRole("button", { name: "Sound", exact: true }).getAttribute("aria-pressed"), "false");
   await page.keyboard.press("Escape");
+  await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Theater", exact: true }).click();
   await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 1000 }).catch(() => {});
   const fullscreen = await page.evaluate(() => document.fullscreenElement?.classList.contains("delivery-workshop") || false);
   if (fullscreen) {
     // F is Follow in the mission camera. Exercise the retained Theater toggle
     // through its own visible control on both entry and exit.
+    await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Theater", exact: true }).click();
     await page.waitForFunction(() => !document.fullscreenElement);
   }
@@ -233,7 +236,7 @@ try {
   await openOwnerDiff();
   await page.getByRole("region", { name: "Code diff" }).getByText("+fixture-only-first-run", { exact: true }).waitFor();
   await page.evaluate(nextId => { location.hash = `/delivery/run/${nextId}`; }, otherId);
-  await page.locator(".run-game-tag").filter({ hasText: "BUD-2" }).first().waitFor();
+  await page.locator(".run-session-identity").filter({ hasText: "BUD-2" }).first().waitFor();
   await openOwnerDiff();
   const otherDiff = page.getByRole("region", { name: "Code diff" });
   await otherDiff.getByText("+fixture-only-second-run", { exact: true }).waitFor();

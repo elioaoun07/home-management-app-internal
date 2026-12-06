@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Armchair, Footprints, Map, Maximize, Minimize2, RotateCw, X } from "lucide-react";
-import { LocalActions, type LocalAct, type LocalAction, type LocalRunView } from "./LocalDelivery";
+import { type LocalAct, type LocalAction, type LocalRunView } from "./LocalDelivery";
 import { DeliveryWorkshop } from "./DeliveryWorkshop";
 import { LocalRunConsole, type Tool } from "./LocalRunConsole";
 import { buildTimeline, sceneAt } from "./localRunScene";
 import { clock, liveness, type LocalPollHealth } from "./localRunLiveness";
 import { useStageClock, type StagingUi } from "./useStageClock";
 import { LocalRunReplay } from "./LocalRunReplay";
-import { LOCAL_RUN_TOOLS, LocalRunTools } from "./LocalRunTools";
 import { BlackBox } from "./BlackBox";
 import { Debrief } from "./Debrief";
 import { StagePresence } from "./StagePresence";
-import { LocalChat } from "./LocalChat";
+import { LocalQuestionCard } from "./LocalChat";
 import { TransferRoom } from "./TransferRoom";
 import type { LocalActivityEvent } from "./localRunActivityModel";
 import { resolveMark, type RoomMark } from "./transferRoomModel";
@@ -30,12 +29,13 @@ import { useRoute, useWorld } from "./state";
 import { cleanStageStreak, cleanShipIncrement } from "./stage/game";
 import { zoneEvidence } from "./stage/zoneModel";
 import { HUD, ZONE_BY_ID, type ZoneId } from "./stage/config";
-import { BoardClock, BoardTelemetry, AttentionAge } from "./stage/ClockLeaves";
+import { BoardClock, BoardTelemetry } from "./stage/ClockLeaves";
 import type { BoardPlacement } from "./stage/types";
 import type { StageTempo, ReplayMode } from "./stage/director";
 import type { View } from "./brain/layout";
 import "./local-run-game.css";
-import { Back } from "./components";
+import { TopBar } from "./stage/hud/TopBar";
+import { workPath } from "./model";
 import { attemptLabel, displayTitle, newAttemptHref } from "./localRunModel";
 import { OwnerWorkspace, RoomSwitch, opensAtOwner, type DeliveryRoom } from "./OwnerWorkspace";
 import { LocalStopControl } from "./LocalStopControl";
@@ -71,7 +71,20 @@ export function LocalRunGame({
     run,
   );
   const timeline = useMemo(() => buildTimeline(run), [run]);
-  const arrivingFromLibrary = useRoute().query.get("arrival") === "library";
+  const route = useRoute();
+  const arrivingFromLibrary = route.query.get("arrival") === "library";
+  const itemHref = useMemo(() => {
+    let campaign = run.work.campaign;
+    if (!campaign) {
+      const id = run.work.id.toUpperCase();
+      const campaigns = new Set([
+        ...world.work.filter(item => item.id.toUpperCase() === id).map(item => item.module),
+        ...world.history.filter(entry => entry.workId?.toUpperCase() === id).map(entry => entry.campaign),
+      ]);
+      if (campaigns.size === 1) campaign = [...campaigns][0];
+    }
+    return campaign ? `#${workPath({ module: campaign, id: run.work.id }, route.full)}` : undefined;
+  }, [run.work.campaign, run.work.id, route.full, world.work, world.history]);
   const [room, setRoom] = useState<DeliveryRoom>(() => !arrivingFromLibrary && opensAtOwner(run) ? "owner" : "ai");
   const [ownerStation, setOwnerStation] = useState<OwnerStation>();
   const [view, setView] = useState<"overview" | "seat">(() => {
@@ -106,7 +119,6 @@ export function LocalRunGame({
     [speed, setSpeed] = useState<1 | 4>(1),
     [tempo, setTempo] = useState<StageTempo>(1);
   const [positions, setPositions] = useState<BoardPlacement[]>([]),
-    [railOpen, setRailOpen] = useState(() => !arrivingFromLibrary && !!openQuestion(run)),
     [selectedAttentionId, setSelectedAttentionId] = useState<string>();
   const [staging, setStaging] = useState<StagingUi>({
     zone: null,
@@ -148,6 +160,13 @@ export function LocalRunGame({
     acknowledge,
     seen,
   } = useLocalAttention(run, realHealth.state);
+  const question = openQuestion(run);
+  const [railOpen, setRailOpen] = useState(() => {
+    if (arrivingFromLibrary) return false;
+    if (question) return true;
+    const wide = typeof matchMedia !== "undefined" && matchMedia(`(min-width: ${HUD.railCollapseBelow}px)`).matches;
+    return wide && realAttention.some(item => item.level === "act" && item.state === "open");
+  });
   const attention = useAttentionProjection(
     run,
     snapshot,
@@ -181,13 +200,6 @@ export function LocalRunGame({
     setRailOpen(open);
     if (open && matchMedia(`(max-width: ${HUD.railBelow}px)`).matches)
       setConsoleOpen(false);
-  }, []);
-  const selectTool = useCallback((next: Tool) => {
-    drawerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setTool(next);
-    setConsoleOpen(true);
-    if (matchMedia(`(max-width: ${HUD.railBelow}px)`).matches)
-      setRailOpen(false);
   }, []);
   const openTool = useCallback((next: Tool) => {
     drawerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -264,7 +276,7 @@ export function LocalRunGame({
       const item = attention.find(
         (entry) => entry.zone === zone && entry.state === "open",
       );
-      if (item) setSelectedAttentionId(item.id);
+      if (item?.level === "act") setSelectedAttentionId(item.id);
       if (zone === "brief" && !replay) {
         const brief = attention.find(
           (entry) => entry.kind === "plan" && entry.zone === "brief",
@@ -341,6 +353,7 @@ export function LocalRunGame({
   };
   const ask = realAttention.find((item) => item.kind === "question" && item.state === "open");
   const test = !replay ? realAttention.find((item) => item.kind === "test" && item.action.href) : undefined;
+  const nextAttempt = !replay && newAttemptHref(run);
   const onEnd = useCallback(() => setPlaying(false), []);
   useStageClock(stageRef, {
     timeline,
@@ -367,24 +380,32 @@ export function LocalRunGame({
     else void stageRef.current?.closest(".board-game")?.requestFullscreen?.().catch(() => {});
   };
   const roomSwitch = <RoomSwitch room={room} onChange={enterRoom} />;
-  const stopControl = <LocalStopControl run={run} busy={busy || realHealth.state === "link-down"} act={action}
+  const stopControl = (open: boolean) => <LocalStopControl open={open} run={run} busy={busy || realHealth.state === "link-down"} act={action}
     liveness={realHealth.state} readOnly={!!replay} />;
+  const clockReadout = <BoardClock scene={snapshot} timeline={timeline} replayTime={replayTime} poll={poll} />;
+  const reconnect = realHealth.state === "link-down" && retry &&
+    <button type="button" className="run-reconnect" onClick={retry} aria-label="Reconnect" title="Reconnect">
+      <RotateCw size={17} /><span>Reconnect</span>
+    </button>;
+  const viewControls = <>
+    {!brainView && <button type="button" onClick={explore}><Footprints size={17} />Explore 3D</button>}
+    {room === "ai" && !brainView && <button type="button" onClick={toggleView}>
+      {view === "seat" ? <Map size={17} /> : <Armchair size={17} />}
+      {view === "seat" ? "Overview" : "Take seat"}
+    </button>}
+    <button type="button" onClick={theater}><Maximize size={17} />Theater</button>
+    {replay && <button type="button" onClick={live}><RotateCw size={17} />Return live</button>}
+  </>;
+  const presence = <StagePresence run={run} state={realHealth.state} caption={realHealth.caption}
+    elapsed={snapshot.elapsed === null ? "?" : clock(snapshot.elapsed)} stageRef={stageRef}
+    replay={replay} attention={realAttention} settingsOnly />;
   if (room === "owner" && !brainView) {
     return <div className="run-game board-game owner-game" data-phase={run.phase}
       data-low-motion={quiet} data-liveness={replay ? health.state : realHealth.state}>
       <section ref={stageRef} className="owner-game-frame" aria-label="Owner room">
-        <header className="owner-game-header">
-          <Back fallback="/delivery" />
-          <div className="board-title"><span className="run-game-tag">{run.work.id}</span>{attemptLabel(run) && <span className="run-game-tag run-game-attempt">{attemptLabel(run)}</span>}<h1 title={displayTitle(run)}>{displayTitle(run)}</h1></div>
-          {roomSwitch}
-          {stopControl}
-          <button type="button" className="owner-view-switch" onClick={explore}>
-            <Footprints size={16} />Explore 3D
-          </button>
-          {replay && <button type="button" onClick={live}>Return live</button>}
-          <button type="button" className="owner-theater" onClick={theater} aria-label="Theater" title="Theater"><Maximize size={16} /></button>
-        </header>
-        {realHealth.state === "link-down" && <button className="owner-reconnect" onClick={retry}><RotateCw size={14} />Reconnect</button>}
+        <TopBar owner id={run.work.id} itemHref={itemHref} title={displayTitle(run)}
+          roomSwitch={roomSwitch} reconnect={reconnect} views={viewControls} exit={stopControl} controls={presence}
+          detail={<>{attemptLabel(run) && <span>{attemptLabel(run)}</span>}<span className="run-menu-clock">{clockReadout}</span></>} />
         <OwnerWorkspace run={ownerRun} busy={busy || realHealth.state === "link-down"} act={action}
           patch={replay ? null : patch} readOnly={replay} step={step} onVisitStep={visitStep}
           initialStation={ownerStation} onStationChange={setOwnerStation} />
@@ -449,15 +470,7 @@ export function LocalRunGame({
         selectedAttentionId={selectedAttentionId}
         onRailOpenChange={onRailOpenChange}
         suppressRailAutoOpen={inRoom || (consoleOpen && typeof matchMedia !== "undefined" && matchMedia(`(max-width: ${HUD.railBelow}px)`).matches)}
-        renderAge={(since: number | null) => <AttentionAge since={since} />}
-        clock={
-          <BoardClock
-            scene={snapshot}
-            timeline={timeline}
-            replayTime={replayTime}
-            poll={poll}
-          />
-        }
+        clock={clockReadout}
         telemetry={
           <BoardTelemetry
             scene={snapshot}
@@ -466,69 +479,29 @@ export function LocalRunGame({
             frozen={health.state === "link-down"}
           />
         }
-        dockTools={<LocalRunTools id={consoleId} tool={tool} onSelect={selectTool}
-          open={consoleOpen}
-          passed={snapshot.run.checks.filter(check => check.exit === 0 && !check.error).length}
-          files={(replayTime === null || snapshot.run.head) ? (patch?.match(/^diff --git /gm)?.length ?? 0) : 0} />}
+        ownerStep={step?.room === "owner" && room !== "owner" && <button type="button" className="secondary" onClick={visitStep}>
+          Open {step.label}
+        </button>}
+        onOpenTool={next => {
+          if (consoleOpen && next === tool) setConsoleOpen(false);
+          else openTool(next);
+        }}
+        activeTool={consoleOpen ? tool : undefined}
         dockControls={<LocalRunReplay timeline={timeline} time={replayTime} cursor={replayCursor}
           onCursor={(id) => { setReplayCursor(id); setReplayMark(null); }} replayMode={replayMode} gap={staging.gap} tempo={tempo} onTempo={setTempo}
           onMode={value => { setPlaying(false); setReplayMode(value); }}
           onTime={time => { setPlaying(false); setReplayTime(time); }}
           playing={playing && !cursorMissing} onPlay={play} speed={speed} onSpeed={setSpeed}
           onLive={live} />}
-        settingsControls={
-          <StagePresence
-            run={run}
-            state={realHealth.state}
-            caption={realHealth.caption}
-            elapsed={snapshot.elapsed === null ? "?" : clock(snapshot.elapsed)}
-            stageRef={stageRef}
-            replay={replayTime !== null}
-            attention={realAttention}
-            settingsOnly
-          />
-        }
-        theaterControl={
-          <>
-            {stopControl}
-            {!brainView && <button type="button" className="stage-presence-button room-view-switch"
-              aria-label="Explore 3D" onClick={explore}><Footprints size={16} /><span>Explore 3D</span></button>}
-            {!brainView && <button type="button" className="stage-presence-button room-view-switch"
-              aria-label={view === "seat" ? "Overview" : "Take seat"} onClick={toggleView}>
-              {view === "seat" ? <Map size={16} /> : <Armchair size={16} />}
-              <span>{view === "seat" ? "Overview" : "Take seat"}</span>
-            </button>}
-            <button
-              type="button"
-              className="stage-presence-button"
-              aria-label="Theater"
-              onClick={theater}
-            >
-              <Maximize size={16} />
-            </button>
-            {health.state === "link-down" && (
-              <button type="button" aria-label="Retry" onClick={retry}>
-                <RotateCw size={16} />
-              </button>
-            )}
-          </>
-        }
-        actions={!replay && (
-          <div
-            className="run-game-commandbar"
-            data-stale={health.state === "stale"}
-            data-candidate={!!run.head}
-            data-closed-failed={["failed", "cancelled"].includes(run.phase)}
-          >
-            {newAttemptHref(run) && <a className="primary" href={newAttemptHref(run)!}>New attempt</a>}
-            <LocalActions run={run} busy={busy} act={action} station="session" />
-          </div>
-        )}
-        question={
-          replayTime === null && openQuestion(run) ? (
-            <LocalChat run={run} limit={8} compact composer={false} />
-          ) : null
-        }
+        itemHref={itemHref}
+        settingsControls={presence}
+        theaterControl={viewControls}
+        exitControl={stopControl}
+        reconnect={reconnect}
+        actions={!replay && (run.activeCommand
+          ? <span role="status">{run.activeCommand} in progress…</span>
+          : nextAttempt && <a className="primary" href={nextAttempt}>New attempt</a>)}
+        question={!replay && question && <LocalQuestionCard key={question.id} runId={run.run_id} question={question} />}
         failure={
           snapshot.run.error || snapshot.run.failure || snapshot.run.interrupted ? (
             <BlackBox run={snapshot.run} hideAttempt />
@@ -547,14 +520,15 @@ export function LocalRunGame({
         onToggle={(event) => setConsoleOpen(event.currentTarget.open)}
       >
         <summary aria-label="Close details" title="Close details" onClick={() => drawerTrigger.current?.focus({ preventScroll: true })}>
-          <span>{LOCAL_RUN_TOOLS.find(item => item.id === tool)?.label}</span><X size={16} />
+          <X size={16} />Close
         </summary>
         {consoleOpen && <button type="button" className="board-expand-reader" aria-pressed={wideReader}
           aria-label={wideReader ? "Reduce details" : "Expand details"} title={wideReader ? "Reduce details" : "Expand details"}
-          onClick={() => setWideReader(!wideReader)}>{wideReader ? <Minimize2 size={16} /> : <Maximize size={16} />}</button>}
+          onClick={() => setWideReader(!wideReader)}>
+          {wideReader ? <Minimize2 size={16} /> : <Maximize size={16} />}{wideReader ? "Reduce" : "Expand"}
+        </button>}
         {consoleOpen && <LocalRunConsole
           id={consoleId}
-          showTools={false}
           run={run}
           snapshot={snapshot}
           timeline={timeline}

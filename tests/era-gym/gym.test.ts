@@ -17,6 +17,7 @@ import {
   type GymCase,
   type PathResult,
 } from "./gym";
+import knownMisses from "./known-misses.json";
 
 vi.mock("@/features/items/useItems", async () => ({ fetchItems: (await import("./mocks")).fakeFetchItems }));
 vi.mock("@/lib/supabase/client", async () => ({ supabaseBrowser: (await import("./mocks")).fakeSupabase }));
@@ -83,6 +84,19 @@ describe("ERA Gym release gates", () => {
         expect(x.s.wrongEffect, `${p} ${x.c.id}`).toBe(false);
       }
     }
+  });
+
+  // HUB-126: the known-miss list is a ratchet. A new miss fails; a fixed one must leave the list.
+  it("fast path (B) misses only the known list, and the list only shrinks", () => {
+    const known = new Set<string>(knownMisses.B);
+    const ids = new Set(corpus.map((c) => c.id));
+    const misses = rows.B.filter((x) => !x.s.correct);
+    const added = misses.filter((x) => !known.has(x.c.id)).map((x) => `${x.c.id} "${x.c.turns.at(-1)}" → ${x.r.outcome} ${JSON.stringify(x.r.effect ?? {})}`);
+    expect(added, "New Gym miss: fix it, or the owner adds the id to tests/era-gym/known-misses.json").toEqual([]);
+    const missed = new Set(misses.map((x) => x.c.id));
+    const fixed = [...known].filter((id) => ids.has(id) && !missed.has(id));
+    expect(fixed, "Now passes: remove from tests/era-gym/known-misses.json").toEqual([]);
+    expect([...known].filter((id) => !ids.has(id)), "Not in the corpus: remove from tests/era-gym/known-misses.json").toEqual([]);
   });
 
   // Release gate for the SHIPPED path (A). Path C is the unshipped

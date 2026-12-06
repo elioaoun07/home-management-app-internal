@@ -6,6 +6,7 @@
 
 import { isAbsolute, relative, resolve } from "node:path";
 import { scanCheckboxes } from "./shared/md-scan.mjs";
+import { acceptanceBlocks } from "../delivery-v2/era-action.mjs";
 
 // The implementation now lives in shared/md-scan.mjs; ui.mjs inlines that
 // complete module for the temporary legacy surface instead of using toString().
@@ -193,4 +194,37 @@ export function moveCheckboxUnderHeading(raw, cbidx, heading, expectedLine) {
     fromHeading,
     toHeading: String(heading),
   };
+}
+
+/**
+ * DLV-189: set one item's Acceptance lines in its `### <ID>` section, from UAT.
+ * `expected` is the list the run started from: when the file no longer has it,
+ * someone else changed the criteria and nothing is written. The new lines take
+ * the place of the first Acceptance line; Outcome, Comment and every other line
+ * stay. Keeps the file's line endings.
+ * @param {string} raw @param {string} id @param {string[]} expected @param {string[]} lines
+ * @returns {{ ok: true, raw: string } | { ok: false, reason: string }}
+ */
+export function setAcceptance(raw, id, expected, lines) {
+  if (!/^[A-Z][A-Z0-9]*-\d+$/u.test(String(id))) return { ok: false, reason: "invalid item id" };
+  const clean = (Array.isArray(lines) ? lines : []).map((line) => String(line ?? "").replace(/\s+/gu, " ").trim());
+  if (!clean.length || clean.length > 12 || clean.some((line) => !line || line.length > 500 || /^#/u.test(line)))
+    return { ok: false, reason: "one to twelve single-line criteria" };
+  const crlf = String(raw).includes("\r\n");
+  const rows = String(raw).replace(/\r\n/gu, "\n").split("\n");
+  const heading = new RegExp(String.raw`^###\s+${id}\s*$`, "u");
+  const start = rows.findIndex((row) => heading.test(row));
+  if (start < 0) return { ok: false, reason: `no ### ${id} section` };
+  let end = rows.length;
+  for (let i = start + 1; i < rows.length; i++) if (/^#{1,3}\s/u.test(rows[i])) { end = i; break; }
+  const blocks = acceptanceBlocks(rows.slice(start + 1, end)).map((block) => ({ ...block, start: block.start + start + 1, end: block.end + start + 1 }));
+  if (!blocks.length) return { ok: false, reason: `${id} has no Acceptance line` };
+  const was = (Array.isArray(expected) ? expected : []).map((line) => String(line ?? "").replace(/\s+/gu, " ").trim());
+  if (was.length !== blocks.length || was.some((line, i) => line !== blocks[i].text))
+    return { ok: false, reason: `${id}'s criteria changed since this run started. Reload and try again.` };
+  const prefix = blocks[0].bulleted ? "- " : "";
+  for (const block of [...blocks].reverse()) rows.splice(block.start, block.end - block.start);
+  rows.splice(blocks[0].start, 0, ...clean.map((line) => `${prefix}**Acceptance:** ${line}`));
+  const out = rows.join("\n");
+  return { ok: true, raw: crlf ? out.replace(/\n/gu, "\r\n") : out };
 }

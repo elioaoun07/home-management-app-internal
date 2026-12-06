@@ -2,6 +2,7 @@
 // The worktree never holds `.env` (assertNoLocalSecrets refuses one): the main
 // checkout's values reach only the child's environment, never a file.
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -46,10 +47,25 @@ export async function portFree(port) {
   return true;
 }
 
-/** 3000 keeps the usual sign-in redirect; otherwise the first free port from 3100. */
-export async function choosePort(free = portFree) {
-  if (await free(3000)) return 3000;
-  for (let port = 3100; port < 3200; port++) if (await free(port)) return port;
+/** 2026-12-06: each candidate gets its own origin. A browser keeps its HTTP cache,
+ * service worker and storage per origin (host and port), and webpack's development
+ * chunks keep the same names from build to build. Served on the origin of the
+ * owner's own dev server (3000) or of an earlier candidate, the browser mixed old
+ * chunks with new ones: every module failed with "Cannot read properties of
+ * undefined (reading 'call')" (HUB-117, 24 errors). Sign-in redirects are relative
+ * and cookies ignore the port, so any port works. Never 3000. */
+export const PREVIEW_PORTS = Object.freeze({ first: 3100, count: 100 });
+/** The candidate's starting slot: the same run and head get the same port while it is free. */
+export function previewSlot(key) {
+  if (!key) return 0;
+  return createHash("sha256").update(String(key)).digest().readUInt16BE(0) % PREVIEW_PORTS.count;
+}
+export async function choosePort(free = portFree, key = "") {
+  const { first, count } = PREVIEW_PORTS, start = previewSlot(key);
+  for (let index = 0; index < count; index++) {
+    const port = first + ((start + index) % count);
+    if (await free(port)) return port;
+  }
   throw new Error("preview-no-free-port");
 }
 
@@ -60,9 +76,9 @@ export function killTree(pid) {
 }
 
 /** @typedef {{state:"starting"|"ready"|"stopped"|"failed", url:string|null, port:number|null, started_at:string, exit:number|null, tail:string}} PreviewView */
-/** @param {{root:string, spawn?:typeof nodeSpawn, choose?:()=>Promise<number>, command?:()=>string[],
+/** @param {{root:string, spawn?:typeof nodeSpawn, choose?:(key:string)=>Promise<number>, command?:()=>string[],
  *   kill?:(pid:number|undefined)=>void, now?:()=>string, env?:NodeJS.ProcessEnv}} options */
-export function createPreviews({ root, spawn = nodeSpawn, choose = () => choosePort(), command = () => pnpmCommand(),
+export function createPreviews({ root, spawn = nodeSpawn, choose = key => choosePort(portFree, key), command = () => pnpmCommand(),
   kill = killTree, now = () => new Date().toISOString(), env = process.env }) {
   const runs = new Map();
   let hooked = false;
@@ -78,17 +94,20 @@ export function createPreviews({ root, spawn = nodeSpawn, choose = () => chooseP
   }
   const stopAll = () => { for (const id of runs.keys()) stop(id); };
 
-  /** One preview at a time; a repeat start for the same run returns it. */
-  async function start(id, { workspace }) {
-    if (LIVE.includes(runs.get(id)?.state)) return view(id);
-    for (const other of runs.keys()) if (other !== id) stop(other);
+  /** One preview at a time; a repeat start for the same run returns it.
+   * `key` names the build being served (run and candidate head) and picks its origin. */
+  async function start(id, { workspace, key = id }) {
+    const live = runs.get(id);
+    if (LIVE.includes(live?.state) && live.key === key) return view(id);
+    // One preview at a time; a new head of the same run restarts on its own origin.
+    for (const other of runs.keys()) stop(other);
     const { values, loaded } = checkoutEnv(root);
     if (!loaded.length) throw new Error("preview-env-missing; the main checkout has no .env");
     // Claimed before any await, so a double click cannot start two servers.
-    const p = { state: "starting", url: null, port: null, started_at: now(), exit: null, tail: "", child: null, stopping: false };
+    const p = { state: "starting", key, url: null, port: null, started_at: now(), exit: null, tail: "", child: null, stopping: false };
     runs.set(id, p);
     try {
-      const port = await choose();
+      const port = await choose(key);
       if (p.stopping) return view(id);
       const [bin, launcher] = command();
       p.port = port; p.url = `http://localhost:${port}`;

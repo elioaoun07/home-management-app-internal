@@ -125,7 +125,7 @@ describe("Local attention evidence", () => {
     expect(item).toMatchObject({
       level: "act",
       zone: "test",
-      detail: "1 scenarios",
+      detail: "1 scenario",
       action: {
         label: "Test",
         run: "test",
@@ -281,6 +281,7 @@ describe("Local attention evidence", () => {
     ).toMatchObject({
       title: "No signal",
       level: "act",
+      action: { label: "", run: "none" },
       detail: "4:00",
       zone: "explore",
       since: epoch + 1000,

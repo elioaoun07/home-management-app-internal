@@ -1,13 +1,7 @@
 import { memo, useId, useMemo, type RefObject } from "react";
-import {
-  BookOpen,
-  Check,
-  FileCode2,
-  FileText,
-  GitBranch,
-  Shield,
-} from "lucide-react";
+import { FileText } from "lucide-react";
 import { Markdown } from "./components";
+import { GitCommands } from "./LocalWorkflow";
 import type { LocalAction, LocalRunView } from "./LocalDelivery";
 import { localRunActivity } from "./localRunActivityModel";
 import type { LocalScene, LocalTimeline } from "./localRunScene";
@@ -29,7 +23,6 @@ export const LocalRunConsole = memo(
     selectedAttentionId,
     setFileFilter,
     id: suppliedId,
-    showTools = true,
   }: {
     run: LocalRunView;
     snapshot: LocalScene;
@@ -45,7 +38,6 @@ export const LocalRunConsole = memo(
     selectedAttentionId?: string;
     setFileFilter: (value: string | null) => void;
     id?: string;
-    showTools?: boolean;
   }) {
     const generatedId = useId(), id = suppliedId ?? generatedId;
     const viewRun = replay ? snapshot.run : run;
@@ -75,7 +67,7 @@ export const LocalRunConsole = memo(
     );
     return (
       <div className="run-game-console">
-        {showTools && <LocalRunTools id={id} tool={tool} onSelect={setTool} passed={passed} files={files.length} />}
+        <LocalRunTools id={id} tool={tool} onSelect={setTool} passed={passed} files={files.length} />
         <section
           ref={panel}
           id={`${id}-panel`}
@@ -97,16 +89,6 @@ export const LocalRunConsole = memo(
 
           {tool === "brief" && (
             <section aria-label="Plan" className="run-game-brief">
-              <div className="run-game-panel-heading">
-                <div>
-                  <span className="eyebrow">Work brief</span>
-                  <h2>
-                    <BookOpen size={18} />
-                    Plan
-                  </h2>
-                </div>
-                <span className="run-game-tag">{viewRun.work.id}</span>
-              </div>
               {viewRun.work.brief ? (
                 <Markdown raw={viewRun.work.brief} />
               ) : (
@@ -119,40 +101,23 @@ export const LocalRunConsole = memo(
             <LocalRunVerificationPanel
               viewRun={viewRun}
               snapshot={snapshot}
-              passed={passed}
             />
           )}
 
           {tool === "changes" && (
             <section aria-label="Changes">
-              <div className="run-game-panel-heading">
-                <div>
-                  <span className="eyebrow">Build output</span>
-                  <h2>
-                    <FileCode2 size={18} />
-                    Changes
-                  </h2>
-                </div>
-                {viewRun.head && (
-                  <code className="run-game-tag">
-                    {viewRun.head.slice(0, 12)}
-                  </code>
-                )}
-              </div>
               {files.length > 0 && (
                 <ul className="run-game-files">
                   {files.map((file, index) => (
                     <li key={`${file}-${index}`}>
                       <FileText size={16} />
                       <code>{file}</code>
-                      <Check size={14} />
                     </li>
                   ))}
                 </ul>
               )}
               {visiblePatch === null ? (
                 <div className="run-game-output">
-                  <FileCode2 size={38} />
                   <strong>
                     {viewRun.head ? "Candidate recorded" : "Candidate pending"}
                   </strong>
@@ -182,25 +147,8 @@ export const LocalRunConsole = memo(
 
           {tool === "worktree" && (
             <section aria-label="Worktree">
-              <div className="run-game-panel-heading">
-                <div>
-                  <span className="eyebrow">Workspace</span>
-                  <h2>
-                    <GitBranch size={18} />
-                    Worktree
-                  </h2>
-                </div>
-              </div>
-              <div className="run-game-branch">
-                <span className="run-game-branch-node">
-                  <GitBranch size={26} />
-                </span>
-                <div>
-                  <small>Branch</small>
-                  <code>{viewRun.branch}</code>
-                </div>
-              </div>
               <dl className="run-game-worktree-facts">
+                <div><dt>Branch</dt><dd><code>{viewRun.branch}</code></dd></div>
                 {viewRun.cleanup_archive && <div><dt>Archive</dt><dd><code>{viewRun.cleanup_archive}</code></dd></div>}
                 <div>
                   <dt>Path</dt>
@@ -221,31 +169,18 @@ export const LocalRunConsole = memo(
                   </dd>
                 </div>
               </dl>
+              {!!viewRun.cancelCleanupCommands?.length && !replay && <details className="run-game-disclosure">
+                <summary>Cancel commands</summary>
+                <GitCommands commands={viewRun.cancelCleanupCommands} />
+              </details>}
             </section>
           )}
 
           {tool === "limits" && (
             <section aria-label="Host limits">
-              <div className="run-game-panel-heading">
-                <div>
-                  <span className="eyebrow">Local boundary</span>
-                  <h2>
-                    <Shield size={18} />
-                    Host limits
-                  </h2>
-                </div>
-              </div>
               <div className="run-game-boundary">
-                <span className="run-game-boundary-emblem">
-                  <Shield size={44} strokeWidth={1} />
-                </span>
-                <div>
-                  <strong>Host access</strong>
-                  <p>
-                    Credential scrub prevents accidents, not deliberate host
-                    access.
-                  </p>
-                </div>
+                <h2>Host access</h2>
+                <p>Credential scrub prevents accidents, not deliberate host access.</p>
               </div>
             </section>
           )}
@@ -256,7 +191,6 @@ export const LocalRunConsole = memo(
   (before, after) =>
     before.run === after.run &&
     before.id === after.id &&
-    before.showTools === after.showTools &&
     before.tool === after.tool &&
     before.replay === after.replay &&
     before.patch === after.patch &&

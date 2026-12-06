@@ -39,8 +39,9 @@ import {
   stripNumPrefix,
   toggleCheckbox,
   moveCheckboxUnderHeading,
+  setAcceptance,
 } from "./pm/mutations.mjs";
-import { archiveItem, monthlySweep, restoreSnapshots } from "./pm/archive.mjs";
+import { archiveItem, masterBookRel, monthlySweep, restoreSnapshots } from "./pm/archive.mjs";
 import { phoneRouteAllowed, pmRequestAccess, tailscaleConfig } from "./pm/net.mjs";
 import { createPhonePmCommands, isCampaignChecklist, plainPmPath, publishedPhoneSource } from "./pm/phone-pm.mjs";
 import { readSourceFile } from "./pm/scan.mjs";
@@ -330,6 +331,20 @@ function opAppend(b) {
   return { ok: true, raw: out, undo: [{ path: b.file, raw }] };
 }
 
+// DLV-189: UAT sends the item back to Spec: its Acceptance lines change, guarded by the list the run started from.
+function opSetAcceptance(b) {
+  const campaign = String(b.campaign || "");
+  if (!campaign || /[\\/]/.test(campaign) || campaign.startsWith(".")) throw fail(400, "invalid campaign");
+  const rel = existsSync(resolveInside(PM_DIR, campaign)) ? masterBookRel(PM_DIR, campaign) : null;
+  if (!rel) throw fail(404, "Master Book not found");
+  const abs = resolveInside(PM_DIR, rel);
+  const raw = readFileSync(abs, "utf8");
+  const result = setAcceptance(raw, b.id, b.expected, b.lines);
+  if (!result.ok) throw fail(409, result.reason);
+  writeFileSync(abs, result.raw, "utf8");
+  return { ok: true, path: rel, criteria: b.lines.length, undo: [{ path: rel, raw }] };
+}
+
 function opMoveTask(b) {
   const lane = String(b.toHeading || "");
   if (!["Now", "Next", "Later"].includes(lane)) throw fail(400, "invalid lane");
@@ -382,6 +397,7 @@ const MUTATIONS = {
   delete: opDelete,
   append: opAppend,
   "move-task": opMoveTask,
+  "set-acceptance": opSetAcceptance,
 };
 
 function mutatePm(op, body) {
@@ -695,7 +711,11 @@ const server = createServer(async (req, res) => {
           deliveryV2Ctx,
         );
         // A recorded UAT result, sign-off or report changes the mirrored status.
-        if (v2 && req.method === "POST" && path === "/api/delivery/v2/uat" && v2.status === 200) driveSchedule("delivery");
+        // DLV-193: a sign-off starts preparing that run's merge in the background.
+        if (v2 && req.method === "POST" && path === "/api/delivery/v2/uat" && v2.status === 200) {
+          driveSchedule("delivery");
+          if (deliveryV2Ctx.hasStore()) deliveryV2Ctx.local.prepareSigned().catch(() => {});
+        }
         if (v2) return sendJson(res, v2.status, v2.json, v2.headers || {});
         return sendJson(res, 404, { error: "unknown delivery route" });
       }
@@ -819,6 +839,10 @@ function listen(port, attemptsLeft) {
       }
     }
     console.log("Press Ctrl+C to stop.");
+    // DLV-193: a signed-off Local run whose merge was never prepared, or was interrupted, resumes now.
+    if (deliveryV2Ctx.hasStore()) deliveryV2Ctx.local.prepareSigned()
+      .then((started) => { if (started.length) console.log("[delivery] preparing merge for " + started.join(", ")); })
+      .catch(() => {});
     // R72 — reports filed from the ERA chat while away land in Hub & ERA now.
     // R77 — owner UAT feedback follows, never beside it: both write campaign files.
     runEraIssueSync()

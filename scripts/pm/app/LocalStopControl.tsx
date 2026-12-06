@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Ban, Square, Trash2, X } from "lucide-react";
 import type { LocalAct, LocalRunView } from "./LocalDelivery";
@@ -29,26 +29,30 @@ export function exitState(run: ExitRun, liveness: LocalLivenessState | null = nu
   return null;
 }
 
-const BUTTONS: { id: ExitButton; label: string; icon: ReactNode }[] = [
-  { id: "stop", label: "Stop", icon: <Square size={14} /> },
-  { id: "cancel", label: "Cancel", icon: <Ban size={15} /> },
-  { id: "discard", label: "Discard", icon: <Trash2 size={15} /> },
-];
+const BUTTONS = {
+  stop: { label: "Stop", Icon: Square },
+  cancel: { label: "Cancel", Icon: Ban },
+  discard: { label: "Discard", Icon: Trash2 },
+};
 
 type Preview = { runs: { run_id: string; witness: string }[]; blocked?: { run_id: string; reason: string }[] };
 
-/** Stop, Cancel and Discard are always shown; only the one the state allows is enabled.
+/** Offer the exit currently available for the run.
  * Each deletes the worktree and its branch (the diff stays archived); a revision instead
  * returns to the candidate it started from. */
-export function LocalStopControl({ run, busy, act, liveness = null, readOnly = false, className = "" }: {
-  run: LocalRunView; busy: boolean; act: LocalAct; liveness?: LocalLivenessState | null; readOnly?: boolean; className?: string;
+export function LocalStopControl({ run, busy, act, liveness = null, readOnly = false, className = "", open = true }: {
+  run: LocalRunView; busy: boolean; act: LocalAct; liveness?: LocalLivenessState | null; readOnly?: boolean; className?: string; open?: boolean;
 }) {
-  const [confirming, setConfirming] = useState(false);
+  const [confirmation, setConfirmation] = useState<ExitButton | null>(null);
   const [stopping, setStopping] = useState(false);
   const exit = readOnly ? null : exitState(run, liveness);
+  const confirming = open && !!exit && confirmation === exit.button;
   const working = WORKING.includes(run.phase);
+  useEffect(() => {
+    if (!open || confirmation !== exit?.button) setConfirmation(null);
+  }, [open, confirmation, exit?.button]);
   // "Stopping…" lasts until the step ends; after 30 s the state's own exit returns.
-  useEffect(() => { setStopping(false); setConfirming(false); }, [run.run_id]);
+  useEffect(() => { setStopping(false); setConfirmation(null); }, [run.run_id]);
   useEffect(() => {
     if (!stopping) return;
     if (!working) { setStopping(false); return; }
@@ -69,7 +73,7 @@ export function LocalStopControl({ run, busy, act, liveness = null, readOnly = f
     const verb = exit.button === "stop" ? "Stop" : "Cancel";
     const label = discard ? "Delete worktree" : run.revision ? `${verb} revision` : `${verb} + delete worktree`;
     const confirm = () => {
-      setConfirming(false);
+      setConfirmation(null);
       if (discard) { if (witness) act("discard", { witness }); return; }
       if (exit.button === "stop") setStopping(true);
       act(exit.send, exit.send === "stop" && run.head ? { expected_head: run.head } : undefined);
@@ -80,20 +84,19 @@ export function LocalStopControl({ run, busy, act, liveness = null, readOnly = f
           disabled={busy || (discard && (!witness || preview.isFetching))} onClick={confirm} autoFocus>
           <Trash2 size={15} /><span>{label}</span>
         </button>}
-      <button type="button" className="local-stop local-stop-keep" aria-label="Keep" title="Keep" onClick={() => setConfirming(false)}>
+      <button type="button" className="local-stop local-stop-keep" aria-label="Keep" title="Keep" onClick={() => setConfirmation(null)}>
         <X size={15} />
       </button>
     </span>;
   }
+  if (!open || !exit) return null;
+  const { label, Icon } = BUTTONS[exit.button];
+  const pending = stopping && working;
   return <span className={`local-exit ${className}`} role="group" aria-label="Run exit">
-    {BUTTONS.map(({ id, label, icon }) => {
-      const pending = id === "stop" && stopping && working;
-      const enabled = exit?.button === id && !busy && !stopping;
-      return <button key={id} type="button" className="local-stop" data-exit={id} disabled={!enabled}
-        aria-label={pending ? "Stopping" : label} title={enabled ? run.workspace : pending ? "Stopping" : label}
-        onClick={() => setConfirming(true)}>
-        {icon}<span>{pending ? "Stopping…" : label}</span>
-      </button>;
-    })}
+    <button type="button" className="local-stop" data-exit={exit.button} disabled={busy || pending}
+      aria-label={pending ? "Stopping" : label} title={run.workspace}
+      onClick={() => setConfirmation(exit.button)}>
+      <Icon size={16} /><span>{pending ? "Stopping…" : label}</span>
+    </button>
   </span>;
 }

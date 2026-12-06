@@ -31,20 +31,17 @@
 }
 .board-game .delivery-workshop.board-workshop {
   --board-text-size: 11px;
-  --board-readout-height: 76px;
+  --board-readout-height: 0px;
   height: 100%;
   min-height: 0;
   border: 0;
   border-radius: 0;
-  grid-template-areas: "topbar rail" "board rail" "dock dock";
-  grid-template-columns: minmax(0, 1fr) var(--board-rail-width);
-  grid-template-rows: var(--board-topbar-height) minmax(
-      var(--board-region-min),
-      1fr
-    ) var(--board-dock-height);
+  grid-template-areas: "topbar topbar" "board rail" "dock dock";
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 25vw, 448px);
+  grid-template-rows: var(--board-topbar-height) minmax(0, 1fr) auto;
 }
 .board-game .board-workshop[data-rail="closed"] {
-  grid-template-columns: minmax(0, 1fr) var(--board-rail-closed);
+  grid-template-columns: minmax(0, 1fr) 0;
 }
 .board-game .board-topbar {
   gap: 8px;
@@ -79,17 +76,64 @@
 }
 .board-game .board-dock {
   grid-area: dock;
-  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   min-width: 0;
-  height: var(--board-dock-height);
-  padding: 0 8px;
+  padding: 9px clamp(12px, 1.6vw, 28px);
   border-top: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink);
   z-index: 9;
+}
+.board-dock-status {
+  flex: 1;
+  font: 600 16px/1.3 var(--font-ui, sans-serif);
+}
+.board-dock-tools, .board-recording-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.board-dock button.board-recorder-toggle,
+.board-dock-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--theme-bg);
+  color: var(--ink);
+  font: 600 15px/1.2 var(--font-ui, sans-serif);
+  cursor: pointer;
+}
+.board-dock button.board-recorder-toggle:hover,
+.board-dock-tools button:hover,
+.board-dock button[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.board-dock .dock-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.board-recording-controls {
+  flex: 1 0 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.board-game .delivery-workshop:has(.board-dock[data-recorder="true"]) {
+  --board-readout-height: 88px;
+}
+.board-game .board-readouts {
+  grid-area: board;
+  --board-text-size: 13px;
 }
 .board-dock .board-telemetry {
   position: relative;
@@ -205,39 +249,6 @@
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-.board-dock-tools {
-  flex: 0 0 auto;
-  min-width: 0;
-}
-.board-dock .run-game-tools {
-  display: flex;
-  flex-wrap: nowrap;
-  padding: 0;
-  gap: 2px;
-  border: 0;
-  background: none;
-  overflow: visible;
-}
-.board-dock .run-game-tools button {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1 0 54px;
-  gap: 3px;
-  min-width: 40px;
-  min-height: 40px;
-  height: 48px;
-  padding: 4px;
-  border-radius: 5px;
-  font-size: var(--board-text-size, 11px);
-  white-space: nowrap;
-}
-.board-dock .run-game-tools small {
-  position: absolute;
-  top: 2px;
-  right: 1px;
-  font-size: var(--board-text-size, 11px);
-}
 .board-console-drawer {
   grid-area: board;
   position: absolute;
@@ -274,14 +285,16 @@
 }
 .board-console-drawer .run-game-console {
   position: absolute;
-  inset: 40px 0 0;
+  inset: 44px 0 0;
+  display: flex;
+  flex-direction: column;
   margin: 0;
   border: 0;
   border-radius: 0;
 }
 .board-console-drawer .run-game-panel {
   box-sizing: border-box;
-  height: 100%;
+  flex: 1;
   min-height: 0;
   padding: 0 clamp(14px, 3vw, 36px) 24px;
   overflow: auto;
@@ -300,25 +313,12 @@
   max-height: none;
   overflow: visible;
 }
-.board-game .board-rail-heading {
-  min-height: var(--board-topbar-height);
-}
-.board-game .board-rail-heading > button {
-  height: var(--board-topbar-height);
-  min-height: 40px;
-}
-.board-game .board-rail[data-open="false"] .board-rail-heading > button {
-  writing-mode: horizontal-tb;
-  flex-direction: column;
-  justify-content: center;
-  min-height: 64px;
-  height: auto;
-  padding: 8px 2px;
-  gap: 6px;
-}
-.board-rail[data-open="false"] .board-rail-label {
-  display: none;
-}
+.board-console-drawer .run-game-tools { flex-shrink: 0; }
+.board-console-drawer .run-game-tools button { font-size: 15px; }
+.board-console-drawer .run-game-tools small { font-size: 13px; }
+.board-console-drawer .run-game-events strong { font-size: 15px; }
+.board-console-drawer .run-game-events pre { font-size: 14px; }
+.board-game .board-rail[data-open="false"] { display: none; }
 .board-game .board-rail button,
 .board-game .board-rail a,
 .board-game .board-rail summary {
@@ -334,120 +334,55 @@
   border: 1px dashed var(--line);
 }
 @media (max-width: 720px) {
-  .board-game .delivery-workshop.board-workshop {
-    --board-text-size: 10px;
-    --board-readout-height: 112px;
-  }
   .board-game .delivery-workshop.board-workshop,
   .board-game .board-workshop[data-rail="closed"] {
     grid-template-areas: "topbar" "board" "dock";
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: var(--board-topbar-height) minmax(
-        var(--board-region-min),
-        1fr
-      ) var(--board-mobile-dock-height);
-  }
-  .board-game .board-workshop[data-narrow="true"] .board-topbar {
-    gap: 4px;
-    padding-inline: 2px;
-  }
-  .board-game .board-title {
-    gap: 2px;
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .board-game .board-workshop[data-narrow="true"] .board-title h1 {
-    position: static;
-    width: 100%;
-    height: auto;
-    clip-path: none;
-    font-size: var(--board-text-size, 11px);
-  }
-  .board-game .board-workshop[data-narrow="true"] .board-line {
-    display: inline;
-    font-size: var(--board-text-size, 11px);
-  }
-  .board-game .board-clock > span {
-    display: none;
-  }
-  .board-game .board-top-controls {
-    gap: 0;
+    grid-template-rows: var(--board-topbar-height) minmax(0, 1fr) auto;
   }
   .board-game .board-dock {
-    display: grid;
-    grid-template-columns: minmax(0, 172px) minmax(0, 1fr);
-    grid-template-rows: var(--board-dock-height) var(--board-dock-height);
-    height: var(--board-mobile-dock-height);
-    padding: 0 6px;
-    gap: 0 6px;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 6px max(7px, env(safe-area-inset-bottom));
   }
-  .board-dock .board-telemetry {
-    padding-right: 44px;
-  }
-  .board-dock .board-telemetry-values {
-    display: grid;
-    gap: 3px;
-  }
-  .board-dock .board-flow strong {
-    font-size: var(--board-text-size, 11px);
-  }
-  .board-dock .board-flow-meter {
+  .board-dock-status, .board-recording-controls .board-telemetry {
     display: none;
   }
-  .board-dock .board-counters {
-    display: grid;
-    grid-template-columns: auto auto;
-    gap: 2px 6px;
-    font-size: var(--board-text-size, 11px);
-  }
-  .board-dock .board-counters b {
-    font-size: var(--board-text-size, 11px);
-  }
-  .board-dock .board-badge-count {
-    right: 0;
-  }
-  .board-replay-strip .flight-recorder {
-    order: -1;
-  }
   .board-dock-tools {
-    grid-column: 1 / -1;
+    flex: 1;
+    gap: 6px;
   }
-  .board-dock .run-game-tools {
+  .board-dock-tools button {
+    flex: 1 1 auto;
+  }
+  .board-dock button.board-recorder-toggle,
+  .board-dock-tools button {
+    min-width: 0;
+    padding-inline: 7px;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .board-dock .board-replay-strip .flight-recorder { order: -1; }
+  .board-game .delivery-workshop:has(.board-dock[data-recorder="true"]) {
+    --board-readout-height: 104px;
+  }
+  .board-console-drawer .run-game-tools button { font-size: 14px; }
+  .board-console-drawer .run-game-tools button svg { flex-shrink: 0; }
+  .board-game .board-workshop .board-rail[data-open="true"] {
+    grid-area: board;
+    position: relative;
+    align-self: end;
     width: 100%;
-  }
-  .board-dock .run-game-tools button {
-    flex: 1 1 0;
-    width: 0;
-    padding: 4px 1px;
-    font-size: var(--board-text-size, 11px);
-  }
-  .board-game .board-workshop .board-rail {
-    grid-area: auto;
-    position: absolute;
-    right: 0;
-    bottom: calc(var(--board-mobile-dock-height) + var(--board-readout-height));
-    width: 100%;
-    max-height: calc(
-      100% - var(--board-topbar-height) - var(--board-mobile-dock-height)
-    );
-    height: 55%;
+    max-height: 100%;
+    height: auto;
     border-left: 0;
     border-top: 1px solid var(--line);
+    box-shadow: 0 -8px 32px color-mix(in srgb, var(--theme-bg) 55%, transparent);
     z-index: 10;
   }
-  .board-game .board-workshop .board-rail[data-open="false"] {
-    width: var(--board-rail-closed);
-    height: var(--board-rail-closed);
-    border-left: 1px solid var(--line);
-  }
-  .board-game .board-rail[data-open="false"] .board-rail-heading > button {
-    flex-direction: row;
-    min-height: 40px;
-    height: 40px;
-    gap: 3px;
-    padding: 2px;
-  }
-  .board-game .board-workshop .board-rail-body {
-    overflow: auto;
-  }
+  .board-game .board-workshop .board-rail-body { overflow: auto; }
+}
+@media (max-width: 520px) {
+  .board-dock-tools button svg,
+  .board-dock button.board-recorder-toggle svg { display: none; }
 }

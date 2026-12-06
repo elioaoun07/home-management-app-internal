@@ -26,12 +26,18 @@ export async function checkSessionRegressions({ page, open, selectTool, openOwne
   await capture("replay-future-patch-files-and-counters-masked");
 
   await open(`/delivery/run/${id}`, "shipped", "blue");
+  await page.locator(".board-run-report > summary").click();
+  assert.equal(await page.locator(".board-report-summary p").innerText(), "Recorded fixture handover");
+  assert.equal(await page.getByRole("button", { name: "Open in activity" }).count(), 0);
+
+  await open(`/delivery/run/${id}`, "checking", "blue");
+  controls.toolEvent = { kind: "message", summary: "Legacy recorded summary", seq: 5 };
   controls.extraRows = Array.from({ length: 35 }, (_, index) => ({ at: controls.iso(1000 + index), kind: "status", summary: `Recorded retained observation ${index}`, seq: 300 + index, job_id: "native" }));
   await page.waitForResponse(response => new URL(response.url()).pathname === "/api/delivery/v2/local/run");
-  const summary = page.locator('.board-attention-card[data-kind="summary"]');
-  await summary.waitFor();
-  const fullText = await summary.locator(".board-attention-detail").textContent();
-  await summary.getByRole("button", { name: "Open", exact: true }).click();
+  await page.locator(".board-run-report > summary").click();
+  const summary = page.locator(".board-report-summary");
+  const fullText = await summary.locator("p").textContent();
+  await summary.getByRole("button", { name: "Open in activity", exact: true }).click();
   const target = page.locator('.run-game-events li[data-event-id="native:5"]');
   await target.waitFor();
   assert.equal(await target.locator("details").getAttribute("open"), "", "Summary Open expands its exact retained row");

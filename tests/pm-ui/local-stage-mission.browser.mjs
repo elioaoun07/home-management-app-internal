@@ -56,8 +56,8 @@ async function layout(page) {
       rail: box(root.querySelector(".board-rail")),
       railOpen: root.querySelector(".board-rail")?.dataset.open,
       drawer: box(root.querySelector(".board-console-drawer")),
-      tabs: [...root.querySelectorAll('.board-dock [role="tab"]')].map((node) => ({
-        text: node.querySelector("span")?.textContent,
+      buttons: [...root.querySelectorAll(".board-dock button")].filter(node => node.checkVisibility()).map((node) => ({
+        text: node.textContent.trim(),
         icon: !!node.querySelector("svg"),
         box: box(node),
       })),
@@ -109,6 +109,7 @@ try {
     const context = await browser.newContext({ viewport: { width: profile.width, height: profile.height }, deviceScaleFactor: profile.dpr, serviceWorkers: "block" });
     const run = shiftCase("failed-hook");
     run.work.id = "HUB-118";
+    run.attempt = { n: 2, of: 2 };
     run.work.title = "HUB-118 Require host sign-in for guest records — criteria";
     const state = await routeFixture(context, assets, writes, run);
     const page = await context.newPage();
@@ -125,25 +126,22 @@ try {
       assert.ok(Math.abs(facts.root.height - profile.height) <= 1, "stage fills viewport height");
       assert.equal(facts.scrollWidth, profile.width);
       if (profile.width >= 900) assert.equal(facts.scrollHeight, profile.height, "no desktop page scroll");
-      assert.ok(Math.abs(facts.bar.height - (profile.width === 390 ? 94 : 56)) <= 1, "header fits room navigation");
-      assert.ok(Math.abs(facts.dock.height - 56) <= 1, "closed Recorder takes one dock row");
+      assert.ok(facts.bar.height >= 48 && facts.bar.height <= profile.height * .2, "the title and room controls fit the header");
+      assert.ok(facts.dock.height >= 44 && facts.dock.height <= 80, "the footer takes one row");
       assert.ok(Math.abs(facts.dock.bottom - profile.height) <= 1, "dock anchors the window");
       assert.ok(facts.board.y >= facts.bar.bottom - 1 && facts.board.bottom <= facts.dock.y + 1, "board reserves bar and dock");
-      if (profile.width === 390) assert.ok(facts.board.height >= 300, "phone board is at least 300 px");
-      else assert.ok(Math.abs(facts.rail.width - 42) <= 1, "collapsed rail has a compact entry button");
-      assert.equal(facts.railOpen, "false", "the board starts with its rail collapsed");
-      assert.deepEqual(facts.tabs.map((tab) => tab.text), tools);
-      assert.ok(facts.tabs.every((tab) => tab.icon), "every dock tab has icon and label");
-      for (const tab of facts.tabs) {
-        assert.ok(Math.abs(tab.box.y - facts.tabs[0].box.y) <= 1, "six tabs occupy one horizontal dock row");
-        assert.ok(tab.box.y >= facts.dock.y - 1 && tab.box.bottom <= facts.dock.bottom + 1,
-          `${tab.text} stays inside the dock vertically`);
+      assert.ok(facts.board.height >= profile.height * .5, "the game owns most of the viewport");
+      assert.equal(await page.locator(".board-dock [role=tab]:visible").count(), 0, "secondary evidence lives in the reader");
+      for (const button of facts.buttons) {
+        assert.ok(button.box.y >= facts.dock.y - 1 && button.box.bottom <= facts.dock.bottom + 1, button.text + " fits the footer");
+        assert.ok(button.box.x >= -1 && button.box.right <= profile.width + 1, button.text + " fits the viewport");
       }
       const topbar = page.locator(".board-topbar");
       assert.equal(await topbar.getByRole("link", { name: "Back", exact: true }).count(), 1);
-      assert.equal(await topbar.locator(".board-title h1").innerText(), "Require host sign-in for guest records");
-      assert.equal(await topbar.locator(".board-line,.board-clock").count(), 2);
-      assert.equal(await topbar.getByRole("button", { name: "Theater", exact: true }).count(), 1);
+      const item = topbar.getByRole("link", { name: "Open item HUB-118", exact: true });
+      assert.ok(decodeURIComponent(await item.getAttribute("href")).includes("/HUB-118?from="));
+      assert.equal(await topbar.locator("h1").innerText(), "Require host sign-in for guest records");
+      assert.equal(await topbar.getByRole("button", { name: "More", exact: true }).count(), 1);
       await capture(page, `${key}-frame`);
       const recorder = page.getByRole("button", { name: "Recorder", exact: true });
       const replay = page.getByRole("slider", { name: "Replay", exact: true });
@@ -166,23 +164,25 @@ try {
       const rail = page.locator(".board-rail");
       const toggle = rail.locator(".board-rail-heading button");
       if (await rail.getAttribute("data-open") === "true") await toggle.click();
-      if (profile.width !== 390) assert.ok(Math.abs((await rail.boundingBox()).width - 42) <= 1, "collapsed rail button remains reachable");
-      await toggle.click();
+      const openTasks = page.locator(".board-dock").getByRole("button", { name: /Tasks|Run details/i });
+      await openTasks.click();
       await page.waitForFunction(() => document.querySelector(".board-rail")?.dataset.open === "true");
       const box = await rail.boundingBox();
       if (profile.width === 390) {
         assert.ok(box.width >= profile.width - 32 && box.width <= profile.width, "phone rail is a bottom sheet");
         assert.ok(box.height > 44 && box.y > 44 && box.y + box.height <= profile.height + 1);
-      } else assert.ok(Math.abs(box.width - 340) <= 1, "expanded rail is 340 px");
+      } else assert.ok(box.width >= 280 && box.width <= profile.width * .4, "the open rail leaves room for the game");
       await page.keyboard.press("n");
-      assert.equal(await rail.evaluate((node) => node === document.activeElement), true);
+      await page.waitForFunction(() => document.activeElement === document.querySelector(".board-rail"));
       await capture(page, `${key}-rail`);
       await toggle.click();
     });
     await check(page, `${key}-drawer`, async () => {
       const dock = page.locator(".board-dock");
+      await dock.getByRole("button", { name: "Activity", exact: true }).click();
+      const reader = page.locator(".board-console-drawer");
       for (const name of tools) {
-        const tab = dock.getByRole("tab", { name, exact: !["Changes", "Verification"].includes(name) });
+        const tab = reader.getByRole("tab", { name, exact: !["Changes", "Verification"].includes(name) });
         await tab.click();
         await page.getByRole("tabpanel").waitFor();
         assert.equal(await tab.getAttribute("aria-selected"), "true");
@@ -194,10 +194,10 @@ try {
         assert.ok(Math.abs(facts.drawer.bottom - facts.board.bottom) <= 1, "drawer stays above dock");
         assert.ok(facts.drawer.x >= facts.board.x - 1 && facts.drawer.right <= facts.board.right + 1);
       }
-      await dock.getByRole("tab", { name: "Host limits", exact: true }).press("Home");
-      assert.equal(await dock.getByRole("tab", { name: "Activity", exact: true }).getAttribute("aria-selected"), "true");
-      await dock.getByRole("tab", { name: "Activity", exact: true }).press("ArrowRight");
-      assert.equal(await dock.getByRole("tab", { name: "Brief", exact: true }).getAttribute("aria-selected"), "true");
+      await reader.getByRole("tab", { name: "Host limits", exact: true }).press("Home");
+      assert.equal(await reader.getByRole("tab", { name: "Activity", exact: true }).getAttribute("aria-selected"), "true");
+      await reader.getByRole("tab", { name: "Activity", exact: true }).press("ArrowRight");
+      assert.equal(await reader.getByRole("tab", { name: "Brief", exact: true }).getAttribute("aria-selected"), "true");
       await capture(page, `${key}-drawer`);
       await closeDrawer(page);
       assert.equal(await page.getByRole("tabpanel").isVisible(), false);
@@ -221,7 +221,9 @@ try {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.waitForFunction(() => document.querySelector(".board-workshop")?.dataset.motion === "paused");
       await page.locator(".board-settings-trigger").click();
-      const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+      const settings = page.getByRole("dialog", { name: "More", exact: true });
+      assert.match(await settings.innerText(), /Attempt 2/u);
+      await settings.locator("summary").filter({ hasText: "Settings" }).click();
       const game = settings.getByRole("switch", { name: "Game layer", exact: true });
       assert.equal(await game.getAttribute("aria-checked"), "true", "Game switch remains reachable");
       await capture(page, `${key}-settings`);
@@ -247,13 +249,13 @@ try {
       const rail = page.locator(".board-rail");
       assert.equal(await page.locator(".board-workshop").getAttribute("data-attention"), "0");
       assert.equal(await rail.getAttribute("data-open"), "false", "empty wide rail starts collapsed");
-      assert.ok(Math.abs((await rail.boundingBox()).width - 42) <= 1);
+      assert.equal(await page.locator(".board-dock").getByRole("button", { name: /Run details/i }).count(), 0, "there is no empty details button");
       await page.keyboard.press("n");
       await page.waitForFunction(() => document.querySelector(".board-rail")?.dataset.open === "true");
       await page.waitForTimeout(150);
       assert.equal(await rail.getAttribute("data-open"), "true", "manual N remains open without cards");
       assert.equal(await rail.evaluate((node) => node === document.activeElement), true);
-      assert.ok(Math.abs((await rail.boundingBox()).width - 340) <= 1);
+      assert.equal(await rail.getByText("No pending tasks").isVisible(), true);
       await capture(page, `${key}-empty-rail-n`);
     });
     if ([390, 1280].includes(profile.width)) await check(page, `${key}-standby-back`, async () => {

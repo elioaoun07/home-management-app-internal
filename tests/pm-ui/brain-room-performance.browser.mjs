@@ -194,6 +194,7 @@ async function runRoute(label, assets, profile, repetition) {
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.locator(".board-workshop").waitFor();
     }
+    await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
     const button = page.getByRole("button", { name: "Explore 3D" });
     await button.evaluate(element => element.addEventListener("click", () => {
       window.__roomBenchmark.enter = performance.now();

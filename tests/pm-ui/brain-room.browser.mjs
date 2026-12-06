@@ -24,6 +24,7 @@ async function lightingSequence() {
   run.handover = null;
   const state = await routeFixture(context, assets, writes, run);
   await openBoard(page, state, assets, run, "blue");
+  await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Explore 3D" }).click();
   const room = page.locator(".era-brain");
   const canvas = room.locator("canvas");
@@ -118,6 +119,7 @@ async function failureSequence() {
     run.activity = run.activity.slice(0, run.activity.findIndex(event => event.summary === "Committing candidate") + 1);
     const state = await routeFixture(context, assets, writes, run);
     await openBoard(page, state, assets, run, "blue");
+    await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Explore 3D" }).click();
     const room = page.locator('.era-brain[data-load="ready"]');
     const damaged = page.locator('.era-brain[data-core-state="damaged"][data-fault-station="seal"]');
@@ -173,6 +175,7 @@ async function failureSequence() {
       const next = await nativeDetail.getAttribute("aria-pressed") === "true" ? "false" : "true";
       await nativeDetail.click();
       await room.getByRole("button",{name:"Board",exact:true}).click();
+      await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("button",{name:"Explore 3D"}).click();
       await damaged.waitFor();
       assert.equal(await nativeDetail.getAttribute("aria-pressed"),next,"native detail persists across Walk visits");
@@ -206,6 +209,7 @@ try {
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));
     await openBoard(page, state, assets, run, theme);
+    await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Explore 3D" }).click();
     const room = page.locator(".era-brain");
     const viewport = page.getByRole("region", { name: "3D room" });

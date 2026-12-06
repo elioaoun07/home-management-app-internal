@@ -1,210 +1,87 @@
-.run-game-brief .prose {
-  font-size: 13px;
-  max-width: 840px;
-}
-.run-game-score {
-  font-size: 30px;
-  font-weight: 500;
-  color: var(--accent);
-}
-.run-game-score small {
-  font-size: 14px;
-  color: var(--ink-muted);
-}
-.run-game-checks {
-  display: grid;
-  gap: 10px;
-}
+.run-game-panel { color: var(--ink); font: 15px/1.55 var(--font-ui, sans-serif); }
+.run-game-brief .prose { font-size: 16px; max-width: 70ch; }
+.run-game-check-total { margin: 0 0 12px; font: 600 16px/1.4 var(--font-ui, sans-serif); }
+.run-game-checks { display: grid; gap: 8px; }
 .run-game-check {
+  min-width: 0;
+  margin: 0;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 9px;
+  background: var(--surface);
   overflow: hidden;
 }
-.run-game-check summary {
-  display: flex;
+.run-game-check .run-game-check-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 18px;
   align-items: center;
-  gap: 13px;
-  padding: 15px;
-  min-height: 70px;
-  cursor: pointer;
+  column-gap: clamp(6px, 1vw, 14px);
+  min-height: 52px;
+  padding: 8px 12px;
 }
-.run-game-check-symbol {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  color: var(--ink-muted);
+.run-game-check > summary.run-game-check-row::after { content: none; }
+.run-game-check summary:hover, .run-game-check summary:focus-visible {
   background: var(--surface-soft);
-  border-radius: 9px;
 }
-.run-game-check summary > span:nth-child(2) {
-  display: grid;
-  gap: 5px;
+.run-game-check-row > strong {
+  color: var(--ink);
+  font: 600 16px/1.35 var(--font-ui, sans-serif);
+  overflow-wrap: anywhere;
 }
-.run-game-check small {
-  font-size: 8px;
-  letter-spacing: 0.1em;
+.run-game-check-status, .run-game-check-row > time {
   color: var(--ink-muted);
+  font: 400 14px/1.4 var(--font-ui, sans-serif);
 }
-.run-game-check strong {
-  font-size: 12px;
-  font-weight: 500;
-}
-.run-game-check em {
-  font-style: normal;
-  font-size: 10px;
-  margin-left: auto;
-  color: var(--ink-muted);
-}
-.run-game-check[data-result="passed"] .run-game-check-symbol,
-.run-game-check[data-result="passed"] em {
-  color: var(--accent);
-}
-.run-game-check pre {
-  border-top: 1px solid var(--line);
-  padding: 16px;
+.run-game-check-row > time { font-variant-numeric: tabular-nums; }
+.run-game-check-row > svg { grid-column: 4; color: var(--ink-muted); }
+.run-game-check[open] > summary > svg { transform: rotate(90deg); }
+.run-game-check[data-result="Passed"] .run-game-check-status { color: var(--accent); }
+.run-game-check[data-result="Failed"] .run-game-check-status { color: var(--warning-ink); }
+.run-game-check pre, .run-game-patch {
   margin: 0;
+  padding: 14px;
   background: var(--theme-bg);
+  color: var(--ink);
+  font: 14px/1.55 var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
+.run-game-check pre { border-top: 1px solid var(--line); }
 .run-game-owner-test {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
-  padding: 20px 2px 0;
-  font-size: 11px;
+  gap: 8px;
+  margin-top: 16px;
   color: var(--ink-muted);
+  font: 14px/1.5 var(--font-ui, sans-serif);
 }
-.run-game-owner-test strong {
-  margin-left: auto;
-  font-weight: 500;
-}
+.run-game-owner-test strong { margin-inline-start: auto; color: var(--ink); font-weight: 500; }
 .run-game-disclosure {
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: 16px;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
 }
-.run-game-disclosure summary {
-  min-height: 40px;
-  cursor: pointer;
-  font-size: 12px;
-}
-.run-game-files {
-  list-style: none;
-  padding: 0;
-}
+.run-game-disclosure > summary { min-height: 44px; cursor: pointer; font-size: 15px; }
+.run-game-disclosure :is(dt, dd) { font-size: 14px; }
+.run-game-files { list-style: none; margin: 0; padding: 0; }
 .run-game-files li {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-bottom: 8px;
-  padding: 14px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--accent);
 }
-.run-game-files code {
-  min-width: 0;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-  color: var(--ink);
-}
-.run-game-files li > svg:last-child {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-.run-game-output {
-  display: grid;
-  place-items: center;
-  gap: 16px;
-  padding: 32px;
-  color: var(--ink-muted);
-}
-.run-game-output > svg {
-  color: var(--accent);
-  stroke-width: 1;
-}
-.run-game-output strong {
-  font-size: 13px;
-  font-weight: 400;
-}
-.run-game-output button {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.run-game-patch {
-  border-radius: 10px;
-  padding: 18px;
-  background: var(--theme-bg);
-}
-.run-game-branch {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 20px 0 28px;
-}
-.run-game-branch-node {
-  display: grid;
-  place-items: center;
-  width: 64px;
-  height: 64px;
-  flex-shrink: 0;
-  color: var(--accent);
-  background: var(--accent-wash);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  box-shadow: 0 0 35px var(--run-glow);
-}
-.run-game-branch > div {
-  display: grid;
-  gap: 9px;
-  min-width: 0;
-}
-.run-game-branch small,
-.run-game-worktree-facts dt {
-  color: var(--ink-muted);
-  font-size: 10px;
-}
-.run-game-branch code {
-  font-size: 14px;
-}
-.run-game-worktree-facts {
-  margin: 0;
-}
-.run-game-worktree-facts > div {
-  padding: 17px 0;
-  border-top: 1px solid var(--line);
-}
-.run-game-worktree-facts dd {
-  margin: 9px 0 0;
-  font-size: 12px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.run-game-boundary {
-  display: flex;
-  gap: 28px;
-  align-items: center;
-  padding: 25px 12px;
-}
-.run-game-boundary-emblem {
-  display: grid;
-  place-items: center;
-  width: 86px;
-  height: 100px;
-  flex-shrink: 0;
-  background: var(--accent-wash);
-  color: var(--accent);
-  clip-path: polygon(50% 0, 100% 23%, 90% 75%, 50% 100%, 10% 75%, 0 23%);
-}
-.run-game-boundary strong {
-  font-weight: 500;
-  font-size: 14px;
-}
-.run-game-boundary p {
-  max-width: 440px;
-  color: var(--ink-muted);
-  font-size: 12px;
-  line-height: 1.7;
-}
+.run-game-files li > svg { flex-shrink: 0; }
+.run-game-files code { min-width: 0; color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
+.run-game-output { padding: 16px 0; color: var(--ink-muted); }
+.run-game-output strong { font-size: 15px; font-weight: 500; }
+.run-game-patch { border-radius: 9px; }
+.run-game-worktree-facts { margin: 0; }
+.run-game-worktree-facts > div { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.run-game-worktree-facts dt { color: var(--ink-muted); font-size: 14px; }
+.run-game-worktree-facts dd { margin: 4px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.run-game-boundary { padding: 8px 0; }
+.run-game-boundary h2 { margin: 0; color: var(--ink); font-size: 17px; }
+.run-game-boundary p { max-width: 54ch; margin: 6px 0 0; color: var(--ink-muted); font-size: 15px; }

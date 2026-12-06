@@ -1,5 +1,22 @@
 # Delivery — owner UAT
 
+## Merge after your sign-off — DLV-193 · app origin — DLV-192
+
+**Owner witness pending.** Restart `pnpm pm` once; the server loads this code only at start. HUB-117's run (`local-a03860bb`) is the first case.
+
+**Why the run's app showed 24 errors (DLV-192).** Every candidate's app ran on `localhost:3000`, and the dev server told the browser to keep its script chunks for a year. Another build on the same address then loaded stale chunks: `Cannot read properties of undefined (reading 'call')`. The cloned worktree was complete. Each candidate now gets its own port (3100–3199, fixed for that run and candidate), and dev chunks are never cached.
+
+1. **Run app.** On HUB-117's Test steps, press **Run app**. Expected: a `localhost:31xx` link, never 3000. The app loads without the error overlay. Test, then **Sign off**.
+2. **Preparing.** After sign-off the Merge station reads **Preparing merge** with its current step. Your checkout does not change. Expected: it ends at **Ready · N files**, adding **AI merged n** when main changed the same lines and **n open edits kept** when you have uncommitted edits in those files. A failure shows in red with **Details** and **Try again**.
+3. **Merge.** Press **Merge**. Expected within seconds: the run reads **Merged**. `git log -1` shows `<ID> <title>` with your previous main as its parent. The item has left the checklist with **UAT: passed** in its record. Your uncommitted edits are still uncommitted, also in the same files, and your staged files stay staged. **Push** is next.
+4. **Your parallel edits.** Before Merge, keep an uncommitted edit in a file the run changed. Expected: after Merge it is still an uncommitted change beside the item's change. Where both changed the same lines, the run's agent combined them during preparation. A file you save during the seconds of Merge is left as you saved it and listed under **Changed during Merge**.
+5. **Main moved.** Commit something on main after **Ready**. Expected: **Main moved · Merge prepares again**. One **Merge** press prepares again and lands when ready.
+6. **Push.** Unchanged: check the outgoing commits, then **Push**.
+
+Retired: **Refresh** (DLV-174), **Merge by hand** (DLV-176) and, for new runs, the separate **Commit** step.
+
+**Automated:** the `DLV-193` blocks in `tests/delivery-v2/local-lane.test.ts`: one commit with the PM receipt beside parallel work; an AI merge of a committed overlap that keeps your open edit; an AI merge of an overlapping open edit, run outside your checkout; open edits elsewhere kept; main moved; open edits changed after preparation; Merge pressed during preparation; a landing interrupted after main moved; a file saved during Merge; sign-off and `main` required; one AI fix turn when the commit hook refuses; a ticked checklist row refused; a folder in the way. The DLV-161 push tests now start from a merged run. The per-candidate port is covered in `tests/delivery-v2/local-preview.test.ts`, and the station UI in `tests/pm-ui/local-board-actions.test.ts` and `owner-stations.test.ts`. **Not verified:** a live AI merge session (fixture sessions only) and the browser.
+
 ## Your test decides — DLV-185
 
 The flow: the AI builds, Seals, Verifies and runs its **AI check**, then hands the candidate to you. You test it. Pass every step and press **Sign off**; Merge, Commit and Push follow. If a step fails, press **Request changes**: the AI starts again at **Build**, in the same worktree and from the candidate you tested, with your failed steps and notes. Then it Seals, Verifies, runs the AI check and hands over new test steps. You get 2 revisions. If the candidate still fails after both, press **Mark failed**, fix the item's text, and start a new attempt.
@@ -44,15 +61,19 @@ Steps 2 to 5 are superseded by DLV-185: the AI check no longer pauses a candidat
 
 **Check depth at Think.** Inspect Think during a recorded message. Follow the lit edge along the platform and check that ERA hides the section behind its feet. The back of the orbit should disappear behind the globe. On a run with 24 or more edited files, follow the loaded carrier through Verify and check that the load clears each crossbar and passes behind its near post.
 
-**Inspect an existing run.** In Game, switch between **AI room** and **Owner room**. **Explore 3D** enters the selected floor of the observatory. Choose **Elevator** under **Go to station** and press **E** at the call panel, or use the **Elevator to…** button. On either floor, walk with WASD, sprint with Shift, or move and look with two thumbs. Try Map, Take seat and Ask ERA. On the Owner floor, approach a workstation and press **E** or tap its action to open the inspector. At **Merge**, pick a changed file, compare **Run base** or **Repo HEAD**, and expand the inspector to read the patch. **AI room → Activity** opens the mission feed. **Older events** goes back through the recording. **Chat** opens the conversation. In Calm, the same six stations appear above **Session evidence**.
+**Return to the item.** In either room, select the item ID next to Back. It opens the matching work item. Use Back on the item to return to the run. The room's own Back button returns to the screen you came from.
+
+**Review a handover.** In the AI room, open **Tasks**. Select **Review diff** to inspect the changes or **Test steps** to open the guided test. **Run report** holds the summary and score. Open **Checks** for check output, **Activity** for the feed and other session records, or **Recorder** to scrub the timeline.
+
+**Inspect an existing run.** In Game, switch between **AI room** and **Owner room**. **More → Explore 3D** enters the selected floor of the observatory. Choose **Elevator** under **Go to station** and press **E** at the call panel, or use the **Elevator to…** button. On either floor, walk with WASD, sprint with Shift, or move and look with two thumbs. Try Map, Take seat and Ask ERA. On the Owner floor, approach a workstation and press **E** or tap its action to open the inspector. At **Merge**, pick a changed file, compare **Run base** or **Repo HEAD**, and expand the inspector to read the patch. **AI room → Activity** opens the mission feed. **Older events** goes back through the recording. **Chat** opens the conversation. In Calm, the same six stations appear above **Session evidence**.
 
 **Owner witness pending.** Restart the local PM Command Center when your current sessions permit. Use a fresh, small item you actually want to publish. The destination and storage controls are in **Setup → Overview**.
 
 1. **Destination · DLV-171.** Under **Delivery push destination**, check the displayed repository URL and choose **Use internal/main**. Reload Setup and verify **Configured**. An older run awaiting a push should offer manual review. It must never offer a push to `origin`.
 2. **Storage · DLV-170.** Choose **Clean up closed runs**. Expand the commands and paths and select only runs you intend to release. Confirm cleanup. The session history and archived patch should remain readable. Start one fresh run and check its sibling worktree in Explorer against the 300 MB target. **Measure disk** reports retained storage across worktrees, private dependencies and archives.
 3. **One run page · DLV-172.** Open the item's Local launch page. Inspect **Start commands**, then **Start**. After host checks, open **Test steps**, **Run app**, test the candidate and sign off. Complete **Review diff** if prompted. Switch between Calm and Game or reopen the session. The next action should be **Merge**.
-4. **Commit and publish · DLV-173.** Press **Merge**. Inspect the exact files and message. Keep an unrelated local edit staged while you press **Commit**. Verify it remains staged. Inspect the outgoing commits and destination before **Push**. After success, reopen the run. It should show the recorded commit, destination and cleanup outcome. If cleanup needs attention, retry cleanup from the run.
-5. **Conflict · DLV-174.** On another signed-off candidate, save an edit to one of its files on main. The run should name that file. Resolve the local edit and press **Recheck**. For committed overlap, inspect the worktree commands and choose **Refresh**. A clean rebase returns to checks and fresh UAT. A conflicting rebase names the files and restores the original candidate. Your main checkout keeps your edit.
+4. **Commit and publish · DLV-173.** Superseded by DLV-193 for Merge and Commit: Merge itself commits. Inspect the outgoing commits and destination before **Push**. After success, reopen the run. It should show the recorded commit, destination and cleanup outcome. If cleanup needs attention, retry cleanup from the run.
+5. **Conflict · DLV-174.** Superseded by DLV-193: overlaps no longer stop the run, and Refresh is retired.
 
 The push in step 4 publishes every outgoing commit shown. Setup's bulk cleanup only acts on the selected eligible runs. The fixture tests use disposable repositories for both actions.
 
@@ -64,7 +85,7 @@ If an earlier Windows cleanup hit **Filename too long** or **Directory not empty
 
 ## Merge into your repo — DLV-167
 
-This section records the earlier copy-only handover. Use the current [Start to Push scenario](#local-delivery-from-start-to-push--dlv-168) for the post-delivery actions.
+This section records the earlier copy-only handover, retired by [DLV-193](#merge-after-your-sign-off--dlv-193--app-origin--dlv-192).
 
 **Activation:** restart `pnpm pm` yourself. **Actual:** Pending for every case.
 
@@ -78,12 +99,12 @@ This section records the earlier copy-only handover. Use the current [Start to P
 
 **Activation:** restart `pnpm pm` yourself. The backend loads the new commands only at start. **Actual:** Pending for every case.
 
-1. **M1 / run.** Open a Local run that is ready for test, then **Test steps**. Press **Run app**: expect **Starting…**, then a `localhost:<port>` link and **Stop**. The port is 3000 if your own dev server is off, else 3100 or higher. Open the link: the app loads signed in, with no Supabase URL/Key error. **Reset:** Stop.
+1. **M1 / run.** Open a Local run that is ready for test, then **Test steps**. Press **Run app**: expect **Starting…**, then a `localhost:<port>` link and **Stop**. The port is between 3100 and 3199, fixed for the run and its candidate, never 3000 (DLV-192). Open the link: the app loads signed in, with no Supabase URL/Key error. **Reset:** Stop.
 2. **M2 / candidate code.** With BUD-95 as the run, open DevTools → Network → `/api/transactions`. Expect `Cache-Control: private, no-store`, which only the candidate sends. **Reset:** Stop.
 3. **M3 / one at a time and Stop.** Press Run app twice: only one server starts. Start another run's app: the first stops. Press Stop: the link goes away and the port is free. The worktree has no `.env` file, and Merge stays enabled when everything else allows it. **Reset:** none.
 4. **M4 / failure.** Rename your main `.env` for a moment and press Run app: expect a refusal naming the missing `.env` and no server. Restore it. **Reset:** rename back.
 
-**Automated:** `tests/delivery-v2/local-preview.test.ts` (env precedence, no `process.env` change, port choice, spawn arguments/cwd/env, ready detection, reuse, one at a time, failure tail, route) and the `DLV-166` block in `tests/delivery-v2/local-lane.test.ts` (real worktree: cwd, env, no file written, `assertNoLocalSecrets` passes, refusals, Ship stops it). Agent smoke on 2026-11-22 against the real BUD-95 worktree: Ready in 4 s on 3100, `/api/health` 200, `/login` 200 without the Supabase env error, port freed by Stop, no `.env` in the worktree. **Not verified:** the button in a browser (needs the restart) and 390 px layout.
+**Automated:** `tests/delivery-v2/local-preview.test.ts` (env precedence, no `process.env` change, port choice, spawn arguments/cwd/env, ready detection, reuse, one at a time, failure tail, route) and the `DLV-166` block in `tests/delivery-v2/local-lane.test.ts` (real worktree: cwd, env, no file written, `assertNoLocalSecrets` passes, refusals, Merge stops it). Agent smoke on 2026-11-22 against the real BUD-95 worktree: Ready in 4 s on 3100, `/api/health` 200, `/login` 200 without the Supabase env error, port freed by Stop, no `.env` in the worktree. **Not verified:** the button in a browser (needs the restart) and 390 px layout.
 
 ## Walk motion and failure — R139
 

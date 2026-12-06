@@ -13,6 +13,7 @@ import { ErrorNotice } from "./components";
 import { client, pmKeys } from "./state";
 import { transport } from "./transport";
 import type { LocalRunView } from "./LocalDelivery";
+import { EraAction } from "./EraAction";
 
 // Same rule as LocalPreview: Local commands run only from the laptop's own browser.
 const desktop = () => transport().capabilities.kind === "local" && isLoopbackOrigin(location.origin);
@@ -49,7 +50,9 @@ export function LocalUatRevision({ runId, onRequested, children }: { runId: stri
     onSuccess: () => onRequested(),
     onSettled: () => client.invalidateQueries({ queryKey: pmKeys.all }),
   });
-  if (!enabled || !run || run.phase !== "uat-ready" || !run.uat_findings?.length) return <>{children}</>;
+  // DLV-189: from UAT the owner can also send the run back to Spec, Dev or Ready.
+  const sendBack = enabled && run?.phase === "uat-ready" ? <EraAction run={run} /> : null;
+  if (!enabled || !run || run.phase !== "uat-ready" || !run.uat_findings?.length) return <>{children}{sendBack}</>;
   const last = run.revisions?.at(-1);
   const retry = !!last && (last.state === "failed" || last.state === "cancelled") && last.from_head === run.head;
   const head = run.head;
@@ -72,6 +75,7 @@ export function LocalUatRevision({ runId, onRequested, children }: { runId: stri
           <span className="uat-muted">0 left</span>
         </div>
         <ErrorNotice error={markFailed.error} />
+        {sendBack}
       </div>
     );
   return (
@@ -84,6 +88,7 @@ export function LocalUatRevision({ runId, onRequested, children }: { runId: stri
         <span className="uat-muted">{left} left</span>
       </div>
       <ErrorNotice error={command.error} />
+      {sendBack}
     </div>
   );
 }

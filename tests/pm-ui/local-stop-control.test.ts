@@ -1,5 +1,3 @@
-// DLV-178 / DLV-182: Stop, Cancel and Discard always shown in both room headers;
-// only the exit the run's state allows is enabled.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -35,20 +33,20 @@ describe("LocalStopControl", () => {
     expect(exitState(run({ phase: "uat-ready", merge_pending: { main_head: "abc" } }))).toBeNull();
     for (const phase of ["merged", "committed", "pushed", "discarded", "shipped"]) expect(exitState(run({ phase }))).toBeNull();
   });
-  it("always renders all three buttons and enables only the allowed one", () => {
+  it("shows only the applicable exit and hides exits in replay", () => {
     const building = render(run({ phase: "building" }));
     expect(building).toContain('aria-label="Stop"');
-    expect(building).toContain('aria-label="Cancel"');
-    expect(building).toContain('aria-label="Discard"');
+    expect(building).not.toContain('aria-label="Cancel"');
+    expect(building).not.toContain('aria-label="Discard"');
     expect(building).toContain('title="C:/repo-delivery/DLV-900"');
     expect(enabled(building)).toEqual(["stop"]);
     expect(enabled(render(run({ phase: "building" }), "stale"))).toEqual(["cancel"]);
     expect(enabled(render(run({ phase: "acceptance-paused", canStop: true })))).toEqual(["cancel"]);
     expect(enabled(render(run({ phase: "uat-ready" })))).toEqual(["discard"]);
     const merged = render(run({ phase: "merged" }));
-    expect(merged.match(/data-exit=/gu)).toHaveLength(3);
+    expect(merged).toBe("");
     expect(enabled(merged)).toEqual([]);
     expect(enabled(render(run({ phase: "building" }), "live", { busy: true }))).toEqual([]);
-    expect(enabled(render(run({ phase: "uat-ready" }), "live", { readOnly: true }))).toEqual([]);
+    expect(render(run({ phase: "uat-ready" }), "live", { readOnly: true })).toBe("");
   });
 });

@@ -1,6 +1,6 @@
 ---
 created: 2026-11-11
-updated: 2026-11-29
+updated: 2026-12-06
 type: archive
 status: superseded
 owner: Elio
@@ -617,6 +617,38 @@ owner: Elio
 ### DLV-185
 
 - ✅ 2026-11-29 — **DLV-185** Let the owner's test, not the AI check, decide each Local candidate — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-185>) (Owner's test decides; AI check advisory. local-lane.test.ts 106/106 (real git worktrees: miss handed over, legacy pause -> Start testing via route, 2 revisions then Mark failed/discard, no-verdict handover, incomplete steps pause); pm-ui + Drive + UAT 1207/1208 (windows-panel pre-existing R142); typecheck + eslint clean; HUB-87 local-cli status shows canHandOver true. Live UI not witnessed: owner Rebuild needed.)
+
+### DLV-186
+
+- ✅ 2026-12-03 — **DLV-186** Give the Drive supervisor everything a Local session records — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-186>) (check-summary.mjs, sessionFacts, localDriveStatus detail, review Warnings/Gym cases/red flags/drift. Read-only dry run on a copy of the store rendered HUB-117: 7/7 Gym cases pass, risk flag and related-only tests in Warnings, no home/worktree path. Full suite 404 files / 5995 tests, delivery-v2+pm-ui+publisher 204 files pass; typecheck and lint clean. UAT pending: PM restart + Steward on the next candidate.)
+
+### DLV-187
+
+- ✅ 2026-12-03 — **DLV-187** ERA Steward relays one owner brief and replies in fixed formats — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-187>) (ownerBrief + steward block + Owner brief in review/status.md; Playbook and Prompts docs; runbook front door. Dry run on a store copy rendered the HUB-117 brief (Thu 3 Dec, 12:43, test-the-candidate step, PM link, timeline). delivery-v2 + pm-ui + publisher + Gym: 204 files / 2570 tests pass; typecheck and lint clean. UAT pending: saved rules + PM restart + next live run.)
+
+### DLV-188
+
+- ✅ 2026-12-04 — **DLV-188** Turn ERA Steward's findings into one-tap PM actions — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-188>) (era-action parser/planner + insertAcceptance + Paste-from-ERA render: tests/pm-era-action.test.ts (19); note-only revision before testing: local-lane test 'sends a ready candidate back before testing'; delivery-v2 + PM suites 85 files/1472 tests and pm-ui 121 files/1141 tests pass; typecheck and lint clean. Live PM not restarted.)
+
+### DLV-189
+
+- ✅ 2026-12-04 — **DLV-189** Send a run back from UAT to Spec, Dev or Ready — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-189>) (era-action plan/op tests 24/24; lane criteria-revision test; delivery-v2 + PM suites 1471 passed, 8 skipped; typecheck, eslint, pm:build-app clean; playbook v5 and prompts verified identical on Drive (cmp))
+
+### DLV-190
+
+- ✅ 2026-12-06 — **DLV-190** Steward thread icons and the revision budget on Drive — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-190>) (Drive status always carries evidence.revisions (new test: 0 of 2 before the first revision); PM suites 134 files / 1386 tests passed; typecheck and eslint clean; playbook v6 and prompts verified identical on Drive (cmp))
+
+### DLV-191
+
+- ✅ 2026-12-06 — **DLV-191** Test before Merge when only the owner's uncommitted edits collide — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-191>) (owner-stations test: uncommitted-only collision before sign-off stays at Test with Test steps, after sign-off or a committed collision goes to Merge; PM suites 134 files / 1387 tests passed; typecheck, eslint and pm:build-app clean)
+
+### DLV-192
+
+- ✅ 2026-12-06 — **DLV-192** Serve each candidate's app on its own origin, without stale chunks — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-192>) (next.config.ts sends the immutable static-chunk header in production only; Run app picks a port in 3100-3199 from run+head and restarts on a new head. local-preview tests incl. new port/restart cases; tests/delivery-v2 1396 passed, 8 opt-in skipped; typecheck and eslint clean. Owner UAT pending (restart pnpm pm, Run app on HUB-117).)
+
+### DLV-193
+
+- ✅ 2026-12-06 — **DLV-193** Merge a signed-off run with the AI combining parallel changes — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-193>) (local-integration.mjs prepares the merge after sign-off (squash merge in a private worktree, run agent resolves overlaps, PM receipt, repo pre-commit hook with one fix turn, owner's open edits merged three-way) and Merge lands one commit by CAS with a journal. Lane tests on real Git repos with fixture sessions: DLV-193 block, DLV-161 push from merged runs, DLV-166; 32 targeted pass after the last edit; tests/delivery-v2 1396 passed, 8 opt-in skipped; tests/pm-ui 1124 passed; typecheck and eslint clean. Owner UAT pending (restart pnpm pm, HUB-117 sign-off then Merge).)
 
 ## State log
 

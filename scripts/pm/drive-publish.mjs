@@ -29,7 +29,7 @@ import { dirname, join } from "node:path";
 
 import { attentionItems } from "./relay-shared.mjs";
 import { findSecrets } from "./relay.mjs";
-import { bindLocalUat, localDriveStatus, localHandoverRun } from "./drive-local-status.mjs";
+import { bindLocalUat, localDriveStatus, localHandoverRun, localTime, ownerBrief } from "./drive-local-status.mjs";
 import { createSessionReviewSync, REVIEW_FOLDER } from "./drive-session-review.mjs";
 
 export const DEFAULT_DRIVE_ROOT = "G:\\My Drive\\ERA PM Command Center";
@@ -196,7 +196,7 @@ function runStatus(store, run, live) {
   const jobs = store.listJobs(run_id);
   const jobCounts = { total: jobs.length, byStatus: countBy(jobs, "status") };
   const record = parse(run.base_manifest_json);
-  if (record?.lane === "local") return localDriveStatus({ run, record, live, jobs: jobCounts, reviewFolder: FOLDERS.review });
+  if (record?.lane === "local") return localDriveStatus({ run, record, live, jobs: jobCounts, jobRows: jobs, reviewFolder: FOLDERS.review });
   const plans = store.listPlans(run_id);
   const questions = store.listQuestions(run_id);
   const resultRow = store.latestResult(run_id);
@@ -353,21 +353,35 @@ export function renderHandoverMarkdown(view) {
   return lines.join("\n");
 }
 
-/** Every run that is not closed: working, waiting for the owner, or blocked, and since when. */
+/** Every run that is not closed: working, waiting for the owner, or blocked, and since when.
+ * DLV-187: each entry carries its owner brief (key, needs_you, next, link) so a supervisor relays it. */
 function attentionList(delivery) {
   if (!delivery.available && !delivery.stale) return null;
   const rank = { blocked: 0, "waiting-owner": 1, working: 2, idle: 3 };
   return delivery.runs.filter((run) => run.attention && run.attention.state !== "closed")
-    .map((run) => ({ run_id: run.run_id, work_id: run.work_id, ...run.attention }))
+    .map((run) => ({ run_id: run.run_id, work_id: run.work_id, ...run.attention,
+      ...(run.brief ? { key: run.brief.key, needs_you: run.brief.needs_you, since_local: run.brief.since_local, next: run.brief.next, link: run.brief.link } : {}) }))
     .sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9) || String(b.since).localeCompare(String(a.since)));
 }
 
-/** @param {{delivery:any, rollups:any, publish:any, now:string, uat?:any, server?:any}} input */
-export function buildStatus({ delivery, rollups, publish, now, uat = null, server = null }) {
+export const STEWARD_PLAYBOOK = "01 - PM Documentation/Docs/ERA-Steward-Playbook.md";
+export const STEWARD_PROMPTS = "01 - PM Documentation/Docs/ERA-Steward-Prompts.md";
+export const STALE_AFTER_MINUTES = 10;
+/** Add each Local run's owner brief (DLV-187). */
+export function withOwnerBriefs(delivery, options) {
+  if (!delivery?.runs) return delivery;
+  return { ...delivery, runs: delivery.runs.map((run) => (run.lane === "local" && run.attention ? { ...run, brief: ownerBrief(run, options) } : run)) };
+}
+
+/** @param {{delivery:any, rollups:any, publish:any, now:string, uat?:any, server?:any, timeZone?:string}} input */
+export function buildStatus({ delivery, rollups, publish, now, uat = null, server = null, timeZone = "UTC" }) {
   const attention = attentionList(delivery);
   return {
     schema: STATUS_SCHEMA,
     generatedAt: now,
+    // DLV-187: how ERA Steward reads this folder. generated_local is left out of the change hash.
+    steward: { playbook: STEWARD_PLAYBOOK, prompts: STEWARD_PROMPTS, time_zone: timeZone, generated_local: localTime(now, timeZone),
+      stale_after_minutes: STALE_AFTER_MINUTES, heartbeat_minutes: HEARTBEAT_MS / 60_000 },
     // A supervisor reads this first: null = unknown, [] = nothing running or waiting.
     attention,
     paused: attention ? attention.some((entry) => entry.state === "waiting-owner" || entry.state === "blocked") : null,
@@ -401,7 +415,9 @@ function renderNow(status, lines) {
   for (const entry of status.attention || []) {
     const run = runs.get(entry.run_id), evidence = run?.evidence || {};
     const attempt = evidence.attempt && evidence.attempt.of > 1 ? ` · attempt ${evidence.attempt.n} of ${evidence.attempt.of}` : "";
-    lines.push(`- **${STATE_LABEL[entry.state] || entry.state}** · ${cell(entry.work_id)}${attempt} · ${cell(entry.reason)} · since ${entry.since || "unknown"}${entry.action ? " · next: " + cell(entry.action) : ""} · run ${entry.run_id}`);
+    lines.push(`- **${STATE_LABEL[entry.state] || entry.state}** · ${cell(entry.work_id)}${attempt} · ${cell(entry.reason)} · since ${entry.since_local || entry.since || "unknown"}${entry.action ? " · next: " + cell(entry.action) : ""} · run ${entry.run_id}`);
+    if (entry.next) lines.push(`  - ${entry.needs_you ? "Needs you" : "Next"}: ${cell(entry.next)}`);
+    if (entry.link) lines.push(`  - Open in PM (laptop): ${entry.link} · key ${entry.key}`);
     for (const finding of evidence.acceptance?.state === "paused" ? evidence.acceptance.findings || [] : [])
       lines.push(`  - ${finding.state} · ${cell(finding.source)} · ${cell(finding.text).slice(0, 200)}${finding.evidence.length ? " — " + finding.evidence.map(cell).join(" · ") : ""}`);
     for (const failure of evidence.uat?.state === "needs-changes" ? evidence.uat.failures || [] : [])
@@ -411,13 +427,21 @@ function renderNow(status, lines) {
     if (last?.note) lines.push(`  - Owner note (revision ${last.ordinal}): ${cell(last.note).slice(0, 300)}`);
     const event = evidence.events?.at(-1);
     if (event) lines.push(`  - Latest event ${event.at}: ${cell(event.text)}`);
+    // DLV-186: the builder, its last sign of life and the review's computed warnings.
+    if (run?.settings?.model) lines.push(`  - Builder ${cell(run.settings.executor)} · ${cell(run.settings.model)}${evidence.activity?.last_at ? " · last agent activity " + (run.brief?.last_activity_local || evidence.activity.last_at) : ""}${evidence.cost_usd != null ? " · $" + evidence.cost_usd : ""}`);
+    if (run?.brief?.timeline?.length) lines.push(`  - Timeline: ${cell(run.brief.timeline.slice(-6).join(" · "))}`);
+    for (const question of (evidence.questions || []).filter((entry) => entry.state === "open"))
+      for (const item of question.questions) lines.push(`  - Question for the owner: ${cell(item.question).slice(0, 300)}${item.options.length ? " — " + item.options.map(cell).join(" / ") : ""}`);
+    for (const warning of evidence.warnings || []) lines.push(`  - Warning: ${cell(warning).slice(0, 300)}`);
+    if (evidence.review_available) lines.push(`  - Review: ${cell(evidence.review_document)}`);
   }
   lines.push("");
 }
 
 export function renderStatusMarkdown(status, changedAt) {
   const d = status.delivery;
-  const lines = ["# ERA delivery status", "", `Updated ${status.generatedAt} · changed ${changedAt}`, ""];
+  const lines = ["# ERA delivery status", "", `Updated ${status.generatedAt}${status.steward?.generated_local ? ` (${status.steward.generated_local}, ${status.steward.time_zone})` : ""} · changed ${changedAt}`, ""];
+  if (status.steward) lines.push(`ERA Steward: follow ${status.steward.playbook}. Stale after ${status.steward.stale_after_minutes} minutes without a new Updated time.`, "");
   if (!d.available) lines.push(`Delivery store unavailable: ${cell(d.reason)}`, "");
   else if (d.stale) lines.push(`Delivery data is stale (last read ${cell(d.staleSince)}): ${cell(d.staleReason)}`, "");
   renderNow(status, lines);
@@ -471,10 +495,12 @@ const ROOT_README = [
   "One-way mirror of the repository's PM. The repository is authoritative.",
   "",
   "- 01 - PM Documentation: read-only copies. A Drive edit is overwritten on the next publish; the edited copy is kept in 03 - Steward Proposals/Drive edits.",
+  "ERA Steward: before any supervision reply, read 01 - PM Documentation/Docs/ERA-Steward-Playbook.md and follow it. The owner's prompts are in Docs/ERA-Steward-Prompts.md.",
+  "",
   "- 02 - Delivery Status: status.json and status.md. Stale if Updated is older than 10 minutes. Read attention (or the Now section) first: every run that is working, waiting for the owner or blocked, with the reason and since when. server.restart_needed means PM runs code older than the checkout.",
   "- 03 - Steward Proposals: write recommendations here. Nothing in this folder is read back automatically.",
   "- 04 - ERA Notes: read-only copy of the whole ERA Notes vault, same folders. Same overwrite rule as 01. Anything under an _Archive folder is history, not current state.",
-  "- 05 - Session Review: temporary Local session reports with recorded checks, sealed changes and matching owner UAT. Check the run and candidate against 02 before using a report.",
+  "- 05 - Session Review: temporary Local session reports. Each starts with computed Warnings, then questions, the item brief, the session (builder, usage, activity, the agent's narration), parsed check results, the ERA Gym, the AI check, owner UAT steps, and every changed file with prioritised excerpts. Check the run and candidate against 02 before using a report.",
   "",
 ].join("\n");
 
@@ -509,6 +535,9 @@ export function createDrivePublisher(options) {
     pmDir, docsDir = null, vaultDir = null, driveRoot, readDelivery, readRollups = () => null, readUat = () => null, readServer = () => null,
     fsp = nodeFsp, now = () => new Date().toISOString(), statePath = null,
     timeoutMs = 30_000, debounceMs = 1_500, retryMs = [30_000, 60_000, 120_000, 300_000], log = () => {}, env = process.env,
+    // DLV-187: the owner's clock for briefs, and where the run opens on the laptop.
+    timeZone = env.PM_OWNER_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    pmUrl = `http://127.0.0.1:${env.PM_PORT || "4317"}`,
   } = options;
 
   const syncSessionReviews = createSessionReviewSync({ root: options.root, driveRoot, fsp, env });
@@ -706,14 +735,15 @@ export function createDrivePublisher(options) {
           if (!dryRun) state.uatFiles[view.handover_id] = hash;
         }
       }
-      delivery = bindLocalUat(delivery, uatViews);
+      delivery = withOwnerBriefs(bindLocalUat(delivery, uatViews), { timeZone, pmUrl });
       await syncSessionReviews({ delivery, dryRun, write, result, progress });
       if (!dryRun && delivery.available && !delivery.stale) state.lastDelivery = { at: now(), delivery };
       const at = now();
       let server = null;
       try { server = readServer(); } catch { server = null; }
-      const next = buildStatus({ delivery, rollups, publish: { documents, ...(vaultDir ? { vaultFiles: vaultCount } : {}), skipped, driveEdits }, now: at, uat, server });
-      const hash = sha(JSON.stringify({ ...next, generatedAt: undefined })); // the clock alone is not a change
+      const next = buildStatus({ delivery, rollups, publish: { documents, ...(vaultDir ? { vaultFiles: vaultCount } : {}), skipped, driveEdits }, now: at, uat, server, timeZone });
+      // The clock alone is not a change.
+      const hash = sha(JSON.stringify({ ...next, generatedAt: undefined, steward: { ...next.steward, generated_local: undefined } }));
       const changed = hash !== state.statusHash;
       const beat = !state.statusWrittenAt || Date.parse(at) - Date.parse(state.statusWrittenAt) >= HEARTBEAT_MS;
       const missing = full && ((await readOrNull(abs(FOLDERS.status, "status.json"))) === null);

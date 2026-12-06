@@ -16,6 +16,7 @@ import { effortsFor } from "./v2model";
 import { launchRecommendation } from "./launchRecommendationModel";
 import { LaunchRecommendation } from "./LaunchRecommendation";
 import { LocalRunReview } from "./LocalRunReview";
+import { EraAction } from "./EraAction";
 import type { LocalFailureRecord } from "./localRunFailure";
 import { displayTitle } from "./localRunModel";
 import {FoundryStandby} from './stage/FoundryStandby';
@@ -93,11 +94,16 @@ export interface LocalRunView {
   /** DLV-167: the session's files against the main checkout since the run's base. */
   mergePlan?: LocalMergePlan | null;
   canMerge?: boolean;
-  /** DLV-176: Merge is blocked only by files that collide with your checkout. */
-  canMergeByHand?: boolean;
+  /** DLV-193: the merge prepared after sign-off, and where it stands. */
+  integration?: LocalIntegration | null;
+  mergeState?: "waiting" | "preparing" | "ready" | "stale" | "failed" | "interrupted" | "landing" | null;
+  canPrepareMerge?: boolean;
+  landing?: { target: string; commit: string; at: string } | null;
   applied?: { at: string; files: string[]; main_head: string; pm_error: string | null; manifest?: { path: string }[];
-    by_hand?: { path: string; conflicts: number; kept?: boolean }[] } | null;
-  committed?: { sha: string; at: string } | null;
+    by_hand?: { path: string; conflicts: number; kept?: boolean }[];
+    /** DLV-193: the landed commit, the files the AI merged, open edits kept and files changed during Merge. */
+    landed?: string; ai?: string[]; carried?: string[]; moved?: string[] } | null;
+  committed?: { sha: string; at: string; via?: "merge" } | null;
   pushed?: { sha: string; at: string; remote: string; branch: string } | null;
   cleaned_at?: string | null;
   cleanup_error?: string | null;
@@ -183,6 +189,9 @@ export interface LocalRevision {
   note: string | null;
   /** DLV-184: "uat" when the owner's test, not the acceptance check, asked for it. */
   kind?: "uat";
+  /** DLV-188: the owner sent the candidate back before testing it; `note` carries why. */
+  review?: boolean;
+  criteria?: { before: string[]; after: string[] };
   findings: (Pick<LocalAcceptanceCriterion, "id" | "source" | "text" | "evidence"> & { state: LocalVerdict | LocalUatFinding["state"] })[];
   state: "building" | "sealed" | "failed" | "cancelled";
   to_head?: string;
@@ -190,20 +199,33 @@ export interface LocalRevision {
   failure?: LocalFailureRecord;
   attempt_patch?: string | null;
 }
+/** DLV-193: Merge, prepared in a private worktree after the owner's sign-off. */
+export interface LocalIntegration {
+  state: "preparing" | "ready" | "failed" | "landed";
+  step: string | null;
+  requested: boolean;
+  target: string | null;
+  commit: string | null;
+  files: { status: string; path: string }[];
+  ai: string[];
+  carried: string[];
+  fixed: { stage: string | null; detail: string } | null;
+  error: string | null;
+  failure: { step?: string; stage?: string | null; detail?: string } | null;
+  started_at: string;
+  finished_at: string | null;
+}
 export interface LocalMergePlan {
   files: { status: string; path: string }[];
   conflicts: { path: string; committed: boolean; uncommitted: boolean }[];
+  /** DLV-193: files main or your open edits also changed; Merge combines them. */
+  overlaps?: { path: string; committed: boolean; uncommitted: boolean }[];
   branch: string | null;
   expected: string;
   error?: string;
-  dirtyConflicts?: string[];
-  committedConflicts?: string[];
-  refreshCommands?: string[][];
-  refreshBase?: string;
-  canRefresh?: boolean;
 }
-export type LocalAction = "review" | "merge" | "commit" | "push" | "refresh" | "recheck" | "test" | "cancel" | "discard"
-  | "request-changes" | "stop" | "check-acceptance" | "merge-by-hand" | "hand-over";
+export type LocalAction = "review" | "merge" | "commit" | "push" | "recheck" | "test" | "cancel" | "discard"
+  | "request-changes" | "stop" | "check-acceptance" | "hand-over";
 export type LocalAct = (action: LocalAction, evidence?: Record<string, string>) => void;
 export interface LocalPreviewView {
   state: "starting" | "ready" | "stopped" | "failed";
@@ -505,7 +527,7 @@ export function LocalRun({ id }: { id: string }) {
         ...(await v2Post<{ patch?: string }>(
           "local",
           { ...evidence, action, run_id: runId },
-          action === "refresh" ? 100 * 60_000 : action === "commit" ? 30 * 60_000 : action === "push" || action === "discard" ? 15 * 60_000 : 120_000,
+          action === "commit" ? 30 * 60_000 : action === "push" || action === "discard" ? 15 * 60_000 : 120_000,
         )),
         runId, head,
       };
@@ -555,6 +577,7 @@ export function LocalRun({ id }: { id: string }) {
             }}
             retry={() => void detail.refetch()}
           />
+          {gameView && <EraAction run={run} />}
         </>
       )}
     </div>

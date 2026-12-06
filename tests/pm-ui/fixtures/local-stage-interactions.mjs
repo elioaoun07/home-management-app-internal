@@ -97,7 +97,7 @@ export async function runInteractions(
       await done.locator("summary").click();
       const item = done.locator('[data-attention-id="' + id + '"]');
       assert.equal(await item.getAttribute("data-state"), "done");
-      await item.getByRole("button", { name: "Done", exact: true }).click();
+      await item.getByRole("button", { name: "Undo", exact: true }).click();
       await page.waitForFunction(
         () =>
           document.querySelector(".board-workshop")?.dataset.attention === "4",

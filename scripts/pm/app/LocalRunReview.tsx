@@ -12,6 +12,7 @@ import "./local-run.css";
 import { liveness, clock } from "./localRunLiveness";
 import { localRunFailure, stripAnsi } from "./localRunFailure";
 import { buildTimeline, sceneAt } from "./localRunScene";
+import { EraAction } from "./EraAction";
 
 export function LocalRunReview({
   run,
@@ -107,6 +108,7 @@ export function LocalRunReview({
           )}
         </div>
       </section>
+      {!readOnly && <EraAction run={run} />}
       {!readOnly && ["preparing", "building", "checking", "accepting"].includes(run.phase) &&
         <LocalActions run={run} busy={busy} act={act} station="session" />}
       {(run.error || run.failure || run.interrupted) && (

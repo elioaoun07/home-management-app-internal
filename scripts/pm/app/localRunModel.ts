@@ -55,17 +55,28 @@ export function attemptLabel(run: Pick<LocalRunView, "attempt" | "revision" | "r
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** What stops the run at Merge. DLV-193: overlaps with main or the owner's open edits never
+ * do (Merge combines them); a failed or interrupted preparation does. */
+export function mergeBlocked(run: Pick<WorkflowRun, "phase" | "mergePlan" | "mergeState">): boolean {
+  if (run.mergeState === "failed" || run.mergeState === "interrupted" || run.mergeState === "landing") return true;
+  const plan = run.mergePlan;
+  return !!plan && (!!plan.error || plan.branch !== plan.expected);
+}
+
 /** Old file-copy receipts used phase "shipped" before Commit and Push existed. */
-export function localRunLabel(run: Pick<WorkflowRun, "phase" | "pushed" | "cleaned_at" | "committed" | "applied" | "interrupted" | "merge" | "merge_pending" | "mergePlan" | "canMerge" | "handover" | "risk" | "reviewed_head" | "head">): string {
+export function localRunLabel(run: Pick<WorkflowRun, "phase" | "pushed" | "cleaned_at" | "committed" | "applied" | "interrupted" | "merge" | "merge_pending" | "mergePlan" | "canMerge" | "handover" | "risk" | "reviewed_head" | "head" | "mergeState" | "integration">): string {
   if (run.pushed) return run.cleaned_at ? "Pushed · Cleaned" : "Pushed";
   if (run.phase === "discarded") return "Discarded";
-  if (run.committed) return "Committed";
+  // DLV-193: Merge itself commits on main.
+  if (run.committed) return run.committed.via === "merge" ? "Merged" : "Committed";
   if (run.applied) return "Merged in your folder";
   if (run.merge_pending) return "Merge incomplete";
   if (run.interrupted) return "Interrupted";
   if (run.phase === "shipped" && run.merge) return "Pushed";
   if (run.phase === "uat-ready") {
-    if (run.mergePlan?.conflicts.length || run.mergePlan?.error || (run.mergePlan && run.mergePlan.branch !== run.mergePlan.expected)) return "Blocked";
+    if (run.mergeState === "preparing") return run.integration?.requested ? "Merging" : "Preparing merge";
+    if (run.mergeState === "failed") return "Merge failed";
+    if (mergeBlocked(run)) return "Blocked";
     if (run.canMerge) return "Ready to merge";
     if (run.handover?.acceptance.state === "accepted") {
       if (run.risk?.required && run.reviewed_head !== run.head) return "Review required";

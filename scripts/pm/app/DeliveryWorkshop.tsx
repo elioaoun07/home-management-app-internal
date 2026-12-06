@@ -192,18 +192,14 @@ export function DeliveryWorkshop({
             </div>
           )}
         </div>
-        <StageReadouts
-          snapshot={snapshot}
-          state={state}
-          replay={replay}
-          zones={zones}
-          activity={staging.zone && staging.label
-            ? <ZoneChip zone={staging.zone} label={staging.label} /> : undefined}
-        />
         <div className="board-state-overlay" aria-hidden="true" />
         </>}
       </div>
-      <FoundryHud {...hud} railOpen={railOpen} />
+      <FoundryHud {...hud} railOpen={railOpen} recordedFacts={!seated && <StageReadouts
+        snapshot={snapshot} state={state} replay={replay} zones={zones}
+        activity={staging.zone && staging.label
+          ? <ZoneChip zone={staging.zone} label={staging.label} /> : undefined}
+      />} />
       {children}
       <span className="stage-announcement" role="status" aria-atomic="true" />
     </section>

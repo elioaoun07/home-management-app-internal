@@ -145,3 +145,84 @@
     padding: 18px;
   }
 }
+
+/* DLV-188: paste an ERA ACTION block from ERA Steward. */
+.era-action {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.era-action-open {
+  justify-items: stretch;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface-soft);
+}
+.era-action textarea {
+  width: 100%;
+  min-height: 120px;
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.era-action-plan,
+.era-action-refused,
+.era-action-done {
+  margin: 0;
+  font-size: 15px;
+}
+.era-action-refused,
+.era-action-done {
+  color: var(--ink-muted);
+}
+.era-action-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.era-action-buttons {
+  display: flex;
+  gap: 10px;
+}
+.era-action-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.era-action-modes button[aria-pressed="true"] {
+  border-color: var(--accent, currentColor);
+  color: var(--ink, inherit);
+}
+.era-action-criteria {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+}
+.era-action-criteria li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: start;
+}
+.era-action-criteria textarea,
+.era-action-open > textarea {
+  width: 100%;
+}
+.era-action-changes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+.era-action-changes [data-change="removed"] {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+.era-action-changes [data-change="removed"]::before {
+  content: "− ";
+}
+.era-action-changes [data-change="added"]::before {
+  content: "+ ";
+}

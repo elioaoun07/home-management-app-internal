@@ -1,0 +1,185 @@
+.board-game .delivery-workshop.board-workshop:has(.run-session-header) {
+  --delivery-header-height: 68px;
+}
+.board-game .run-session-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: clamp(10px, 1.4vw, 24px);
+  height: 68px;
+  flex: none;
+  min-width: 0;
+  padding: 0 clamp(12px, 1.65vw, 30px);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.run-session-identity,
+.run-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.run-session-header .back,
+.run-session-header .run-item-button,
+.run-header-actions button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  margin: 0;
+  padding: 0 12px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-decoration: none;
+  font: 600 15px var(--font-ui, sans-serif);
+  cursor: pointer;
+}
+.run-session-header .back {
+  width: 42px;
+  padding: 0;
+  font-size: 0;
+  gap: 0;
+}
+.run-session-header .run-item-button,
+.run-session-header .run-item-id {
+  flex: none;
+  color: var(--accent);
+  font: 650 15px var(--font-mono, monospace);
+}
+.run-session-header .run-item-button {
+  border-color: color-mix(in srgb, var(--accent) 43%, var(--line));
+}
+.run-session-header h1 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 650 clamp(17px, 1.45vw, 24px)/1.2 var(--font-ui, sans-serif);
+  letter-spacing: -.025em;
+}
+.run-session-header .delivery-room-switch button {
+  min-height: 40px;
+  padding-inline: 12px;
+  font-size: 15px;
+}
+.run-session-header :is(a, button):hover {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+.run-session-header :is(a, button):focus-visible,
+.run-menu-settings summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.board-settings-panel[role="dialog"] {
+  width: 264px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  font: 15px/1.4 var(--font-ui, sans-serif);
+}
+.board-settings-panel button,
+.board-settings-panel summary,
+.board-settings-panel .board-tempo {
+  min-height: 42px;
+  font: 550 15px var(--font-ui, sans-serif);
+}
+.board-settings-panel .run-menu-views,
+.board-settings-panel .stage-presence-controls {
+  display: grid;
+  gap: 4px;
+}
+.run-menu-detail {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 4px 5px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+.run-menu-clock {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.run-menu-clock time { color: var(--ink); font-variant-numeric: tabular-nums; }
+.run-menu-settings {
+  margin-top: 6px;
+  border-block-start: 1px solid var(--line);
+}
+.run-menu-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.run-menu-settings summary::-webkit-details-marker { display: none; }
+.run-menu-settings summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-inline-start: auto;
+  border: solid var(--ink-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.run-menu-settings[open] summary::after { transform: rotate(225deg); }
+.run-menu-settings .game-toggle-icon {
+  width: 100%;
+  justify-content: flex-start;
+}
+.run-menu-settings .game-toggle-icon::after { content: attr(aria-label); }
+.board-settings-panel .local-exit,
+.board-settings-panel .local-stop-confirm {
+  display: flex;
+  padding-top: 8px;
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
+.board-settings-panel .local-stop.local-stop {
+  min-height: 42px;
+  font-size: 15px;
+}
+.board-settings-panel .local-stop.local-stop span { display: inline; }
+.board-settings-panel .local-stop-keep { width: 42px; }
+@media (max-width: 720px) {
+  .board-game .delivery-workshop.board-workshop:has(.run-session-header) {
+    --delivery-header-height: 112px;
+  }
+  .board-game .run-session-header,
+  .board-game .board-workshop[data-narrow="true"] .run-session-header {
+    height: 112px;
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    grid-template-rows: repeat(2, 45px);
+    align-content: center;
+    gap: 4px 8px;
+    padding: 4px 10px;
+  }
+  .run-session-header .run-session-identity { grid-column: 2 / -1; gap: 8px; }
+  .run-session-header .run-item-button { padding-inline: 9px; font-size: 14px; }
+  .run-session-header h1 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    font-size: 16px;
+  }
+  .run-session-header .delivery-room-switch { grid-column: 1 / 3; justify-self: start; padding: 2px; }
+  .run-session-header .delivery-room-switch button { padding-inline: 8px; font-size: 14px; }
+  .run-header-actions { grid-column: 3; gap: 5px; }
+  .run-header-actions .run-reconnect { width: 40px; padding: 0; }
+  .run-reconnect span { display: none; }
+}
+@media (max-width: 380px) {
+  .run-session-header .delivery-room-switch button svg { display: none; }
+}

@@ -95,6 +95,28 @@ export function createLocalStorage({ root, run, env, getRecord, rows, activity, 
     return result;
   }
 
+  /** DLV-193: dependencies for the run's private merge worktree. It links the run's own
+   * install when main kept the lockfile; otherwise an offline install of its own. */
+  async function prepareMerge(id, d, workspace, command) {
+    assertWorktree(id, d);
+    if (!same(checked(parent, basename(root) + "-merge", basename(d.workspace)), workspace)) throw new Error("unowned-merge-worktree");
+    const link = join(workspace, "node_modules");
+    if (statIfPresent(link)) throw new Error("unexpected-dependency-directory");
+    const read = path => { try { return readFileSync(path, "utf8").replace(/\r\n/gu, "\n"); } catch { return null; } };
+    const wanted = read(join(workspace, "pnpm-lock.yaml"));
+    const shared = privatePath(id, "dependencies", "node_modules");
+    if (wanted && read(join(shared, ".pnpm", "lock.yaml")) === wanted) {
+      symlinkSync(shared, link, "junction");
+      return { status: 0, error: null, stdout: "", stderr: "" };
+    }
+    const own = privatePath(id, "merge-dependencies", "node_modules");
+    mkdirSync(own, { recursive: true });
+    symlinkSync(own, link, "junction");
+    const [bin, launcher] = command();
+    return run(bin, [launcher, "install", "--offline", "--frozen-lockfile", "--ignore-scripts", "--package-import-method=clone-or-copy",
+      "--modules-dir", relative(workspace, own), "--virtual-store-dir", join(own, ".pnpm")], { cwd: workspace, env: env(), timeout: 10 * 60_000 });
+  }
+
   const removeHome = id => rm(privatePath(id, "home"), { recursive: true, force: true, maxRetries: 3 });
 
   async function git(cwd, args, logId = null, input = undefined) {
@@ -251,7 +273,7 @@ export function createLocalStorage({ root, run, env, getRecord, rows, activity, 
       }
     }
     await removeHome(id);
-    for (const name of ["dependencies", "merge-inputs", "hooks"])
+    for (const name of ["dependencies", "merge-inputs", "hooks", "merge-dependencies", "carry", "merge-scratch", "landing"])
       await rm(privatePath(id, name), { recursive: true, force: true, maxRetries: 3 });
     // The run's own folder goes too once empty; anything unrecognized stays.
     await rmdir(privatePath(id)).catch(() => {});
@@ -313,5 +335,5 @@ export function createLocalStorage({ root, run, env, getRecord, rows, activity, 
     const checkouts = disk?.checkouts.map(entry => ({ ...entry, ...sessions.get(entry.name) })) || [];
     return { ...capacity(), bytes: disk?.bytes ?? null, checkouts, runs, blocked, retained };
   }
-  return { checkCapacity, capacity, prepare, removeHome, clean, cleanupCommands, preview, previewAfterPush, view };
+  return { checkCapacity, capacity, prepare, prepareMerge, removeHome, clean, cleanupCommands, preview, previewAfterPush, view };
 }

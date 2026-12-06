@@ -42,6 +42,8 @@ export interface AttentionItem {
   zone: ZoneId;
   title: string;
   detail?: string;
+  /** The retained activity row for a message-based summary. */
+  eventId?: string;
   action: { label: string; run: AttentionAction; href?: string };
   state: "open" | "done";
   since: number | null;
@@ -130,6 +132,7 @@ export function localRunAttention(
         zone: "think",
         title: "Summary",
         detail: handover ? handover.summary.trim() : summary!.summary,
+        ...(!handover && summary ? { eventId: summary.id } : {}),
         state: seen.has(id) ? "done" : "open",
         since: handover ? time(handover.created_at) : time(summary!.at),
         action: { label: "Open", run: "summary" },
@@ -163,6 +166,8 @@ export function localRunAttention(
   }
   const testReached = run.phase === "uat-ready" || (!!ready && !!run.handover);
   if (testReached) {
+    const scenarioCount = run.handover?.scenarios.length ?? 0;
+    const scenarios = `${scenarioCount} ${scenarioCount === 1 ? "scenario" : "scenarios"}`;
     add("test", run.handover?.handover_id ?? "uat", {
       level: "act",
       zone: "test",
@@ -171,8 +176,8 @@ export function localRunAttention(
         ? {
             // DLV-184: a failed owner test waits on Request changes or Discard.
             detail: run.uat_findings?.length
-              ? `${run.uat_findings.filter((finding) => finding.state !== "open").length} failed · ${run.handover.scenarios.length} scenarios`
-              : `${run.handover.scenarios.length} scenarios`,
+              ? `${run.uat_findings.filter((finding) => finding.state !== "open").length} failed · ${scenarios}`
+              : scenarios,
           }
         : {}),
       state: run.handover?.acceptance.state === "accepted" ? "done" : "open",
@@ -196,7 +201,7 @@ export function localRunAttention(
         level: "act",
         zone: "test",
         title: "Review diff",
-        detail: [`${files} files`, domains.join(", ")]
+        detail: [`${files} ${files === 1 ? "file" : "files"}`, domains.join(", ")]
           .filter(Boolean)
           .join(" · "),
         state: reviewed ? "done" : "open",
@@ -275,7 +280,7 @@ export function localRunAttention(
       detail: clock(signal.sinceSignalMs ?? 0),
       state: "open",
       since: signal.lastSignalAt,
-      action: { label: "Cancel", run: "cancel" },
+      action: { label: "", run: "none" },
     });
   if (run.interrupted)
     add("lost", String(signal.lastSignalAt), {

@@ -1,10 +1,11 @@
+import type { Tool } from "../../LocalRunTools";
 import { memo, useMemo, useState, type ReactNode } from "react";
-import { Award, History } from "lucide-react";
+import { Activity, Award, History, ListChecks, PanelRight } from "lucide-react";
 import type { LocalRunView } from "../../LocalDelivery";
 import type { LocalActivityEvent } from "../../localRunActivityModel";
 import type { AttentionItem } from "../../localRunAttention";
 import { clock as formatClock } from "../../localRunLiveness";
-import { attemptLabel, displayTitle } from "../../localRunModel";
+import { attemptLabel, displayTitle, LOCAL_CHECKS, localRunLabel } from "../../localRunModel";
 import type { LocalScene, LocalTimeline } from "../../localRunScene";
 import { localBoardGame, localStageGame } from "../game";
 import { zoneEvidence, type ZoneBoardState } from "../zoneModel";
@@ -44,10 +45,16 @@ export interface FoundryHudProps {
   clock?: ReactNode;
   telemetry?: ReactNode;
   dockControls?: ReactNode;
-  dockTools?: ReactNode;
+  recordedFacts?: ReactNode;
+  ownerStep?: ReactNode;
+  activeTool?: Tool;
+  onOpenTool?: (tool: Tool) => void;
   controls?: ReactNode;
   settingsControls?: ReactNode;
   theaterControl?: ReactNode;
+  exitControl?: (open: boolean) => ReactNode;
+  reconnect?: ReactNode;
+  itemHref?: string;
   roomSwitch?: ReactNode;
   actions?: ReactNode;
   failure?: ReactNode;
@@ -64,7 +71,6 @@ export interface FoundryHudProps {
   onRailOpenChange?: (open: boolean) => void;
   railOpen?: boolean;
   suppressRailAutoOpen?: boolean;
-  renderAge?: (since: number | null) => ReactNode;
   stagedMessage?: LocalActivityEvent | null;
   stageZone?: ZoneId | null;
 }
@@ -82,10 +88,16 @@ export const FoundryHud = memo(function FoundryHud({
   clock,
   telemetry,
   dockControls,
-  dockTools,
+  recordedFacts,
+  ownerStep,
+  activeTool,
+  onOpenTool,
   controls,
   settingsControls,
   theaterControl,
+  exitControl,
+  reconnect,
+  itemHref,
   roomSwitch,
   actions,
   failure,
@@ -101,7 +113,6 @@ export const FoundryHud = memo(function FoundryHud({
   onRailOpenChange,
   railOpen,
   suppressRailAutoOpen,
-  renderAge,
   stagedMessage = null,
 }: FoundryHudProps) {
   const zones = useMemo(
@@ -127,6 +138,8 @@ export const FoundryHud = memo(function FoundryHud({
   const [rank, setRank] = useState(readRank);
   const [badgesOpen, setBadgesOpen] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
+  const pending = attention.filter(item => item.level === "act" && item.state === "open").length;
+  const passed = snapshot.run.checks.filter(check => check.exit === 0 && !check.error).length;
   const toggleRank = () => {
     setRank((value) => {
       try {
@@ -167,20 +180,23 @@ export const FoundryHud = memo(function FoundryHud({
     (snapshot.elapsed === null
       ? "—"
       : `${formatClock(snapshot.elapsed)}${timeline.truncated ? "+" : ""}`);
+  const hasRailContent = railOpen || pending > 0 || ownerStep || results || actions || badgesOpen ||
+    attention.some(item => item.kind === "lost" || item.kind === "summary" || item.level === "act");
+  const status = state === "link-down" || state === "stale" ? caption : localRunLabel(snapshot.run);
   return (
     <>
       <TopBar
         id={snapshot.run.work.id}
         title={displayTitle(snapshot.run)}
-        attempt={attemptLabel(snapshot.run)}
-        zones={zones}
-        line={board.line}
-        turn={board.turn}
-        caption={clock ? "" : caption}
-        clock={clock ?? elapsedText}
-        theater={theaterControl}
+        itemHref={itemHref}
+        detail={<>
+          {attemptLabel(snapshot.run) && <span>{attemptLabel(snapshot.run)}</span>}
+          <span className="run-menu-clock">{clock ?? <>{caption} · {elapsedText}</>}</span>
+        </>}
+        views={theaterControl}
+        exit={exitControl}
+        reconnect={reconnect}
         roomSwitch={roomSwitch}
-        replay={replay}
         tempo={tempo}
         onTempo={onTempo}
         rank={rank}
@@ -196,46 +212,60 @@ export const FoundryHud = memo(function FoundryHud({
         />
         <BadgePop badges={badges} replay={replay} />
       </div>
-      <div className="board-dock" data-compact={!!roomSwitch} data-recorder={recorderOpen}>
-        {roomSwitch && <button type="button" className="board-recorder-toggle" aria-expanded={recorderOpen}
-          onClick={() => setRecorderOpen(value => !value)}><History size={16} />{replay ? "Replay" : "Recorder"}</button>}
-        {(!roomSwitch || recorderOpen) && <>
-        <section className="board-telemetry">
-          {telemetry ?? (
-            <Telemetry
-              combo={game.combo}
-              charge={game.charge}
-              counts={snapshot.counts}
-              at={snapshot.at}
-              phase={snapshot.phase}
-              signalTimes={signalTimes}
-              partial={
-                timeline.truncated ||
-                snapshot.nodes.some((node) => node.path === null)
-              }
-            />
-          )}
-          <button
-            type="button"
-            className="board-badge-count"
-            aria-label={`Badges ${badges.length}`}
-            aria-expanded={badgesOpen}
-            onClick={() => setBadgesOpen((value) => !value)}
-          >
-            <Award size={15} />
-            {badges.length}
+      {recorderOpen && recordedFacts}
+      <footer className="board-dock" aria-label="Run controls" data-recorder={recorderOpen}>
+        <span className="board-dock-status">{replay ? "Replay" : status}</span>
+        {dockControls && timeline.events.length > 0 && <button type="button" className="board-recorder-toggle" aria-expanded={recorderOpen}
+          onClick={() => setRecorderOpen(value => !value)}><History size={18} />{replay ? "Replay" : "Recorder"}</button>}
+        {onOpenTool && <nav className="board-dock-tools" aria-label="Run details">
+          <button type="button" aria-expanded={activeTool === "activity"} onClick={() => onOpenTool("activity")}>
+            <Activity size={18} />Activity
           </button>
-        </section>
-        {dockControls}
-        </>}
-        <div className="board-dock-tools">{dockTools}</div>
-      </div>
+          <button type="button" aria-expanded={activeTool === "verification"} onClick={() => onOpenTool("verification")}>
+            <ListChecks size={18} />Checks{snapshot.run.checks.length > 0 && <span className="dock-count">{passed}/{LOCAL_CHECKS.length}</span>}
+          </button>
+          {hasRailContent && onRailOpenChange && <button type="button" className="board-tasks-toggle" aria-expanded={railOpen}
+            onClick={() => onRailOpenChange(!railOpen)}>
+            <PanelRight size={18} />{pending ? "Tasks" : "Run details"}{pending > 0 && <span className="dock-count">{pending}</span>}
+          </button>}
+        </nav>}
+        {recorderOpen && <div className="board-recording-controls">
+          <section className="board-telemetry">
+            {telemetry ?? (
+              <Telemetry
+                combo={game.combo}
+                charge={game.charge}
+                counts={snapshot.counts}
+                at={snapshot.at}
+                phase={snapshot.phase}
+                signalTimes={signalTimes}
+                partial={
+                  timeline.truncated ||
+                  snapshot.nodes.some((node) => node.path === null)
+                }
+              />
+            )}
+            <button
+              type="button"
+              className="board-badge-count"
+              aria-label={`Badges ${badges.length}`}
+              aria-expanded={badgesOpen}
+              onClick={() => setBadgesOpen((value) => !value)}
+            >
+              <Award size={15} />
+              {badges.length}
+            </button>
+          </section>
+          {dockControls}
+        </div>}
+      </footer>
       <AttentionRail
         items={attention}
         selectedId={selectedAttentionId}
         onAction={onAttention}
         canAct={canAct}
         actions={actions}
+        ownerStep={ownerStep}
         results={results}
         failure={failure}
         question={question}
@@ -245,7 +275,7 @@ export const FoundryHud = memo(function FoundryHud({
         onOpenChange={onRailOpenChange}
         open={railOpen}
         suppressAutoOpen={suppressRailAutoOpen}
-        renderAge={renderAge}
+        replay={replay}
         stale={state === "stale"}
       />
     </>

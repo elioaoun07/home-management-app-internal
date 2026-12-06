@@ -1,6 +1,6 @@
 ---
 created: 2026-11-11
-updated: 2026-11-29
+updated: 2026-12-03
 type: archive
 status: superseded
 owner: Elio
@@ -631,5 +631,16 @@ Item plans use the [execution-plan convention](<../../_Conventions.md#9-item-exe
 
 - You · 18:09 — Add Mop Chores today _(navigate)_
 - ERA · 18:09 — Chores _(navigate · handed\_off)_ ← reported
+
+### HUB-126
+
+- ✅ 2026-12-03 — **HUB-126** A new ERA Gym miss fails the tests — [criteria](#hub-126) (tests/era-gym/known-misses.json + ratchet in gym.test.ts. Proved: removing voice-083 from the list fails naming it; list matches the 20 misses in CI run 47075345640 and the HUB-117 Seal run. Full suite 404 files / 5995 tests pass; typecheck clean.)
+
+**Outcome:** A sentence the ERA Gym answered correctly yesterday cannot silently regress today.
+**Kind:** friction
+**Source:** owner, 2026-12-03: "can it be fixed once and for all?" The Gym's release gates cover wrong money and negation only. Its 20 known fast-path misses are printed and compared by eye ("known-miss list unchanged (20)"), so a broken owner-report case passes CI.
+**Touches:** `tests/era-gym/gym.test.ts`, `tests/era-gym/known-misses.json`
+
+- **Acceptance:** `pnpm test` fails when a Gym case misses on the fast path (B) and is not in `tests/era-gym/known-misses.json`, naming the case. It also fails when a listed case now passes or no longer exists, so the list only shrinks. Recorded replays that skip are unchanged: refreshing them is the owner's paid pass (Hard Rule 29).
 
 ## State log

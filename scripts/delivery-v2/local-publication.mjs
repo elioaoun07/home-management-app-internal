@@ -8,7 +8,6 @@ import {
   readdirSync,
   renameSync,
   statSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -60,7 +59,7 @@ export function safeRunPath(root, name) {
   return abs;
 }
 
-function contents(root, path) {
+export function contents(root, path) {
   const file = safeRunPath(root, path);
   if (!existsSync(file)) return null;
   if (!statSync(file).isFile()) throw new Error("Expected a file: " + path);
@@ -79,9 +78,12 @@ export function obstructedCopyPath(root, path) {
   }
 }
 
-// Compute the exact PM edits before overwriting anything in the checkout.
-// The regular CLI's sweep processes all campaigns; this operation owns one item.
-async function receiptChanges(root, d, changes, id, original, git, mainHead) {
+// DLV-193: the PM receipt of one item, computed on `root`, the private merge worktree that
+// holds main plus the candidate (never the owner's checkout). The regular CLI's sweep
+// processes all campaigns; this operation owns one item. `original(path)` reads the tree's
+// bytes, `pmFiles()` lists its PM files and `committed(path)` reads one for the index.
+// `row` is the item's checklist row on main: the candidate must not have edited it.
+export async function receiptChanges({ root, d, id, original, pmFiles, committed, row: mainRow, changes = new Map(), day = now().slice(0, 10) }) {
   const read = (path) => (changes.has(path) ? changes.get(path) : original(path));
   const text = (path) => read(path)?.toString("utf8") ?? "";
   const put = (path, value) => {
@@ -91,11 +93,11 @@ async function receiptChanges(root, d, changes, id, original, git, mainHead) {
   };
   const checklist = PM + "/" + slash(d.work.file),
     book = PM + "/" + slash(d.work.book);
-  const day = now().slice(0, 10);
   const checklistRaw = lf(text(checklist)),
     bookRaw = lf(text(book));
   const rows = parseWorkItems(checklistRaw).filter((r) => r.alias === d.work.id && r.state === "open");
-  if (rows.length !== 1 || rows[0].rest !== d.work.row) throw new Error("candidate-edits-pm-row");
+  // Main has exactly one open row (checked by the caller): any other count here is the candidate's edit.
+  if (rows.length !== 1 || rows[0].rest !== mainRow) throw new Error("candidate-edits-pm-row");
   const selected = idSection(bookRaw, d.work.id);
   if (!selected) throw new Error("Acceptance section missing for " + d.work.id);
   const lines = bookRaw.split("\n");
@@ -150,11 +152,8 @@ async function receiptChanges(root, d, changes, id, original, git, mainHead) {
   }
   const index = PM + "/_index.md";
   if (existsSync(join(root, index))) {
-    // An unrelated campaign may be open in the owner's editor. Render the index
-    // from BETA plus this run's edits, so its commit cannot disclose that draft.
-    const tracked = splitZ(
-      await git(root, "--literal-pathspecs", "ls-tree", "-r", "--name-only", "-z", mainHead, "--", PM),
-    );
+    // Rendered from the merge tree only: the owner's uncommitted drafts never reach the commit.
+    const tracked = await pmFiles();
     const sources = new Set(
       [...tracked, ...changes.keys()].filter((path) => path.startsWith(PM + "/") && changes.get(path) !== null),
     );
@@ -177,160 +176,11 @@ async function receiptChanges(root, d, changes, id, original, git, mainHead) {
     if (sources.has(PM + "/_Planning.json")) inputs.push(PM + "/_Planning.json");
     const snapshot = new Map();
     for (const path of inputs)
-      snapshot.set(path, changes.has(path) ? text(path) : await git(root, "show", mainHead + ":" + path));
+      snapshot.set(path, changes.has(path) ? text(path) : await committed(path));
     const readForIndex = (abs) => snapshot.get(slash(relative(root, abs))) || "";
     put(index, refreshIndex(lf(text(index)), buildIndexBlock(join(root, PM), day, readForIndex, books)));
   }
-}
-
-const journalDir = (root, id) => join(root, ".delivery/local", id, "merge-inputs");
-/** `hand` (DLV-176): merge the colliding `paths` three-way into the owner's
- * current file instead of refusing; uncommitted edits elsewhere are allowed. */
-export async function prepareCopy(root, d, plan, id, git, hand = null) {
-  const merged = [];
-  const changes = new Map();
-  const originals = new Map();
-  const modes = new Map();
-  const priorModes = new Map();
-  const dir = journalDir(root, id);
-  mkdirSync(dir, { recursive: true });
-  const candidatePaths = plan.files.map((file) => file.path);
-  if (process.platform === "win32") {
-    const modeChanges = await git(
-      d.workspace,
-      "--literal-pathspecs",
-      "diff",
-      "--summary",
-      d.base,
-      d.head,
-      "--",
-      ...candidatePaths,
-    );
-    if (/^ mode change /mu.test(modeChanges))
-      throw new Error("Executable mode changed. This file needs a manual merge on Windows.");
-  }
-  const entries = splitZ(
-    await git(d.workspace, "--literal-pathspecs", "ls-tree", "-z", d.head, "--", ...candidatePaths),
-  );
-  const tested = new Map(
-    entries.map((entry) => {
-      const tab = entry.indexOf("\t");
-      return [entry.slice(tab + 1), entry.slice(0, tab).split(" ")];
-    }),
-  );
-  const original = (path) => {
-    if (!originals.has(path)) originals.set(path, contents(root, path));
-    return originals.get(path);
-  };
-  for (const { path, status } of plan.files) {
-    const byHand = !!hand?.paths.has(path);
-    if (obstructedCopyPath(root,path) || (!byHand && status === "A" && existsSync(safeRunPath(root,path))))
-      throw new Error("Changed in your checkout: " + path);
-    original(path);
-    if (!["A", "M", "D"].includes(status)) throw new Error("Unsupported change: " + path);
-    let data = status === "D" ? null : contents(d.workspace, path);
-    if (status !== "D" && data === null) throw new Error("Missing candidate file: " + path);
-    if (data !== null) {
-      const tree = tested.get(path);
-      if (!tree || !["100644", "100755"].includes(tree[0])) throw new Error("Unsupported candidate file: " + path);
-      const snapshot = join(dir, digest(data));
-      writeFileSync(snapshot, data);
-      if ((await git(d.workspace, "hash-object", "--path=" + path, "--", snapshot)) !== tree[2])
-        throw new Error("Candidate changed since testing: " + path);
-      modes.set(path, tree[0] === "100755" ? 0o755 : 0o644);
-      const target = safeRunPath(root, path);
-      const priorMode = existsSync(target) ? statSync(target).mode & 0o777 : null;
-      priorModes.set(path, priorMode);
-      if (process.platform === "win32" && status === "A" && tree[0] === "100755")
-        throw new Error("Executable mode requires a manual merge: " + path);
-    }
-    const ours = byHand ? original(path) : null;
-    if (byHand && ours !== null) {
-      // A deletion never removes the owner's edited file; it stays as theirs.
-      if (status === "D") {
-        data = ours;
-        merged.push({ path, conflicts: 0, kept: true });
-      } else {
-        const result = await hand.merge(path, ours, data);
-        data = result.bytes;
-        merged.push({ path, conflicts: result.conflicts });
-      }
-    }
-    changes.set(path, data);
-  }
-  await receiptChanges(root, d, changes, id, original, git, plan.refreshBase);
-  const paths = [...changes.keys()]
-    .filter(
-      (path) =>
-        fingerprint(original(path)) !== fingerprint(changes.get(path)) ||
-        (process.platform !== "win32" &&
-          modes.has(path) &&
-          (priorModes.get(path) & 0o111) !== (modes.get(path) & 0o111)),
-    )
-    .sort();
-  if (!paths.length) throw new Error("No changes to merge");
-  const dirty = hand ? "" : await git(
-    root,
-    "--literal-pathspecs",
-    "status",
-    "--porcelain",
-    "-z",
-    "--ignored=matching",
-    "--untracked-files=all",
-    "--",
-    ...paths,
-  );
-  if (dirty)
-    throw new Error(
-      "Changed in your checkout: " +
-        splitZ(dirty)
-          .map((entry) => entry.slice(3))
-          .join(", "),
-    );
-  const mainHead = await git(root, "rev-parse", "HEAD");
-  if (mainHead !== plan.refreshBase) throw new Error("Checkout moved during Merge");
-  const manifest = paths.map((path) => {
-    const before = fingerprint(original(path));
-    if (fingerprint(contents(root, path)) !== before) throw new Error("Changed during Merge: " + path);
-    const bytes = changes.get(path),
-      after = fingerprint(bytes);
-    if (bytes !== null) writeFileSync(join(dir, after), bytes);
-    const mode = modes.get(path) ?? (before === null ? 0o644 : statSync(safeRunPath(root, path)).mode & 0o777);
-    return { path, before, after, mode };
-  });
-  return { manifest, files: candidatePaths, main_head: mainHead, ...(hand ? { by_hand: merged } : {}) };
-}
-
-export function applyCopy(root, id, pending) {
-  // Restart after a partial copy is safe only while every path is still either
-  // its original content or the exact bytes already written by this run.
-  const remaining = pending.manifest.filter((row) => {
-    const hash = fingerprint(contents(root, row.path));
-    if (hash !== row.before && hash !== row.after) throw new Error("Changed during Merge: " + row.path);
-    const modeChanged =
-      hash !== null &&
-      process.platform !== "win32" &&
-      (statSync(safeRunPath(root, row.path)).mode & 0o111) !== (row.mode & 0o111);
-    return hash !== row.after || modeChanged;
-  });
-  for (const row of remaining) {
-    const dest = safeRunPath(root, row.path);
-    if (fingerprint(contents(root, row.path)) !== row.before) throw new Error("Changed during Merge: " + row.path);
-    if (row.after === null) {
-      unlinkSync(dest);
-      continue;
-    }
-    const bytes = readFileSync(join(journalDir(root, id), row.after));
-    if (digest(bytes) !== row.after) throw new Error("Merge evidence damaged: " + row.path);
-    mkdirSync(dirname(dest), { recursive: true });
-    const tmp = dest + ".delivery-" + randomUUID();
-    try {
-      writeFileSync(tmp, bytes, { flag: "wx", mode: row.mode });
-      renameSync(tmp, dest);
-    } finally {
-      if (existsSync(tmp)) unlinkSync(tmp);
-    }
-  }
+  return changes;
 }
 
 function summary(command, exit, tail) {
@@ -613,6 +463,7 @@ export function createPublication({ root, git, run, env, dataOf, save, event, ho
   return { pushSettings, inspectPushDestination: destination, configurePush, plan, publish };
 }
 
-function commitMessage(d) {
+/** `<ID> <title>`: the one commit a Local run lands on main. */
+export function commitMessage(d) {
   return [d.work.id, localItemTitle(d.work.title, d.work.id)].filter(Boolean).join(" ");
 }

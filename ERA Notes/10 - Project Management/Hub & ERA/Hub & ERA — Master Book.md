@@ -272,6 +272,8 @@ The remaining retained defects, decisions and enhancements are indexed below and
 **Source:** ERA report e1069cd0-c5fa-44ca-a502-b2c3c5e138d9 · missed · owner · 2026-10-18 17:11 (Asia/Beirut)
 
 - **Acceptance:** This request ends in the right outcome — done with Undo, one confirm card, one question with chips, a prefilled form, or an honest limit with a door — never a wrong action or a dead end. An ERA Gym case replays the transcript below.
+- **Acceptance:** "Location for Women's night is Kobeize" saves Kobeize on the existing event and offers Undo that restores the previous location.
+- **Acceptance:** Setting or undoing a location leaves the event's current date, time and alerts unchanged, including if it was rescheduled while "Which one?" was open.
 - **Comment:** Locations should have been added
 - **Reading guide:** start at `src/features/era/useEraTurn.ts` (one turn), then the router in `src/features/era/intents/` and the capability's resolver; add the sentence to `tests/era-gym/`.
 
@@ -3089,6 +3091,7 @@ The remaining retained defects, decisions and enhancements are indexed below and
 - ✅ 2026-11-25 — **HUB-93** ERA gets "Add Racha as a Contact" right → [record](<../_Archive/Shipped/Hub & ERA.md#hub-93>)
 - ✅ 2026-11-29 — **HUB-125** Speed up the ERA Hub and clear false Offline indications → [record](<../_Archive/Shipped/Hub & ERA.md#hub-125>)
 - ✅ 2026-11-29 — **HUB-87** ERA handles "Add Mop Chores today" → [record](<../_Archive/Shipped/Hub & ERA.md#hub-87>)
+- ✅ 2026-12-03 — **HUB-126** A new ERA Gym miss fails the tests → [record](<../_Archive/Shipped/Hub & ERA.md#hub-126>)
 
 ## Delivery session log
 

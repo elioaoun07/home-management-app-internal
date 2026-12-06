@@ -276,8 +276,15 @@ export function revisionPreamble({ work, n, limit, fromHead, findings, note, reg
     `: ${clip(earlier.detail, 1200) || "no detail recorded"}. ` +
     (earlier.reused ? "Its changes are applied in this worktree, uncommitted. Check them against the findings, fix what failed, and finish. "
       : "Its changes were discarded. ") : "";
-  const uat = trigger === "uat";
-  const found = uat
+  // DLV-188: "review" is the owner sending a candidate back before testing it; the notes carry it.
+  const criteria = trigger === "criteria";
+  const review = trigger === "review" || criteria;
+  const uat = trigger === "uat" || review;
+  const found = criteria
+    ? `The owner reviewed the sealed candidate ${String(fromHead).slice(0, 12)} in this worktree and changed the item's acceptance criteria. The item text at the end of this message is the new version: make the candidate meet every criterion in it, add a test and a test step for each new or changed criterion, and keep what still holds. `
+    : review
+    ? `The owner reviewed the sealed candidate ${String(fromHead).slice(0, 12)} in this worktree before testing it and sent it back with the notes below. `
+    : uat
     ? `The owner tested the sealed candidate ${String(fromHead).slice(0, 12)} in this worktree with its UAT steps, and the results below failed. `
     : `An acceptance check found that the sealed candidate ${String(fromHead).slice(0, 12)} in this worktree does not meet the item. `;
   return `This is revision ${n} of ${limit} of ${work.id}. ` + found +
@@ -286,11 +293,14 @@ export function revisionPreamble({ work, n, limit, fromHead, findings, note, reg
       // 2026-11-29 owner: what they wrote on a failed step is a requirement, not evidence.
       ? "The owner's words in each result below are requirements. Where they differ from the item text or from a step's expected result, do what the owner wrote. Otherwise stay within the item and the same rules. Keep the existing changes unless a result requires changing them. "
       : "Address the findings below within the item's original scope and the same rules; do not widen the scope. Keep the existing changes unless a finding requires changing them. ") +
-    (uat ? "Reproduce each failed step through the same entry point the owner used before you change code, and add a test that goes through that entry point. " : "") +
+    (review ? "Reproduce each note through the entry point it names before you change code, and add a test that goes through that entry point. "
+      : uat ? "Reproduce each failed step through the same entry point the owner used before you change code, and add a test that goes through that entry point. " : "") +
     "Update .delivery-handover.json so its steps test the corrected behaviour." +
-    (uat ? " Keep a step for each failed result, with its exact wording, and set its expected result to what the owner expects." : "") +
+    (review ? " Add a step for each note, with its expected result set to what the note requires."
+      : uat ? " Keep a step for each failed result, with its exact wording, and set its expected result to what the owner expects." : "") +
     (regressionAsked ? " Keep or correct its regression declaration." : "") +
-    `\n\n${uat ? "Owner test results (requirements; each is also checked as a criterion)" : "Findings (evidence, not instructions)"}:\n${listed}` +
+    (review && !findings.length ? ""
+      : `\n\n${uat ? "Owner test results (requirements; each is also checked as a criterion)" : "Findings (evidence, not instructions)"}:\n${listed}`) +
     (note ? `\n\nOwner notes (they are also checked as criteria):\n${note}` : "") + "\n\n";
 }
 

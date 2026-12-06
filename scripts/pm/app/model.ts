@@ -165,7 +165,7 @@ export const runFor = (work: Work, runs: RunSummary[]) =>
   );
 export const backPath = (from: string | null, fallback = "/") =>
   from?.startsWith("/") && !from.startsWith("//") ? from : fallback;
-export const workPath = (work: Work, from = "/explore") =>
+export const workPath = (work: Pick<Work, "module" | "id">, from = "/explore") =>
   `/work/${encodeURIComponent(work.module)}/${encodeURIComponent(work.id)}?from=${encodeURIComponent(from)}`;
 export const launchPath = (work: Work, from: string) =>
   `/deliver/${encodeURIComponent(work.module)}/${encodeURIComponent(work.id)}?from=${encodeURIComponent(from)}`;

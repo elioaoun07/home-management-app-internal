@@ -133,6 +133,14 @@ describe("DLV-175 paused Acceptance Check", () => {
     expect(status.evidence.acceptance!.criteria[1].evidence).toEqual(["Only an Open link is added"]);
     expect(status.evidence.review_document).toBe("05 - Session Review/" + paused.run_id + ".md");
   });
+
+  it("shows the revision budget before the first revision (DLV-190)", () => {
+    const record = { lane: "local", phase: "uat-ready", base: "a9e41198dcfc897c5f88b4dcb5cb983be67428c1", head, checks: [],
+      work: { id: "HUB-117", title: "HUB-117" }, acceptance };
+    const status = localDriveStatus({ run: { run_id: paused.run_id, work_id: "HUB-117", lifecycle: "ACTIVE", created_at: "", updated_at: "" },
+      record, live: null, jobs: { total: 1, byStatus: {} }, reviewFolder: "05 - Session Review" });
+    expect(status.evidence.revisions).toEqual({ limit: 2, used: 0, active: null, history: [] });
+  });
 });
 
 // The HUB-93 second pause: revision 1 was refused at Seal by a lint warning and rolled back.
@@ -147,7 +155,7 @@ describe("DLV-175 a failed revision, seen by the owner and by a Drive supervisor
     acceptance: { ...acceptance, head, finished_at: "2026-11-25T12:17:13.407Z" },
     candidates: [{ n: 1, head, base: head, sealed_at: "", revision: null, patch: null, checks: [], acceptance: null, outcome: "revision-requested" }] };
 
-  it("marks a second try and a revision beside the item ID in Game and in Calm", () => {
+  it("keeps a second try and revision behind More in Game and names them in Calm", () => {
     expect(attemptLabel({ attempt: { n: 1, of: 1 } })).toBeNull();
     expect(attemptLabel({ attempt: { n: 2, of: 2 } })).toBe("Attempt 2");
     expect(attemptLabel(afterFailure)).toBe("Attempt 2 · Revision 1 failed");
@@ -155,7 +163,9 @@ describe("DLV-175 a failed revision, seen by the owner and by a Drive supervisor
       .toBe("Attempt 2 · Revision 1/2");
     const timeline = buildTimeline(afterFailure), snapshot = sceneAt(timeline, Date.parse("2026-11-25T13:10:00Z"));
     const hud = renderToStaticMarkup(createElement(FoundryHud, { snapshot, timeline, attention: localRunAttention(afterFailure, new Set(), Date.now()) }));
-    expect(hud).toContain('<span class="run-game-tag run-game-attempt">Attempt 2 · Revision 1 failed</span>');
+    const header = hud.match(/<header[^>]*class="[^"]*board-topbar[^"]*"[^>]*>(.*?)<\/header>/u)?.[1];
+    expect(header).toContain('aria-label="More"');
+    expect(header).not.toContain("Attempt 2");
     const calm = renderToStaticMarkup(createElement(LocalRunReview, { run: afterFailure, busy: false, act: () => {}, patch: null }));
     expect(calm).toContain("HUB-93 · Local · Attempt 2 · Revision 1 failed");
   });

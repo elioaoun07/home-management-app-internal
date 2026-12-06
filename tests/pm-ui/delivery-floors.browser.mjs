@@ -223,6 +223,7 @@ async function verify({ width, height, mobile }) {
     await shot("ai-board");
     await toMerge.click();
     await checkStep("Owner room", "Merge", "03 / 06");
+    await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Explore 3D", exact: true }).click();
     await floor("owner");
     await checkStep("Owner room", "Merge", "03 / 06");

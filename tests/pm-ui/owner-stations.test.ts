@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { OwnerStationDetail } from "../../scripts/pm/app/OwnerStationDetail";
 import { OwnerRoom } from "../../scripts/pm/app/OwnerRoom";
 import { OWNER_STATIONS, activeOwnerStation, currentOwnerStation, ownerStationState } from "../../scripts/pm/app/ownerStations";
+import { LocalActions } from "../../scripts/pm/app/LocalWorkflow";
+import { localRunLabel } from "../../scripts/pm/app/localRunModel";
 import { boardRun, handover } from "./local-board-fixtures";
 
 describe("Owner workstations", () => {
@@ -25,6 +27,31 @@ describe("Owner workstations", () => {
     expect(activeOwnerStation(boardRun({ phase: "discarded" }))).toBeNull();
     expect(activeOwnerStation(boardRun({ phase: "refresh-conflict" }))).toBe("merge");
     expect(activeOwnerStation(boardRun({ phase: "acceptance-paused" }))).toBe("test");
+  });
+
+  it("DLV-193 never stops the run for files main or your open edits also changed", () => {
+    const overlap = (committed: boolean) => ({ files: [{ status: "M", path: "tests/era-gym/gym.test.ts" }], conflicts: [],
+      overlaps: [{ path: "tests/era-gym/gym.test.ts", committed, uncommitted: !committed }], branch: "main", expected: "main" });
+    const untested = boardRun({ phase: "uat-ready", head: "candidate", handover: handover(), canMerge: false, mergePlan: overlap(false) });
+    expect(activeOwnerStation(untested)).toBe("test");
+    expect(activeOwnerStation({ ...untested, mergePlan: overlap(true) })).toBe("test");
+    expect(localRunLabel(untested)).toBe("Ready to test");
+    const actions = renderToStaticMarkup(createElement(LocalActions, { run: untested, busy: false, act: vi.fn() }));
+    expect(actions).toContain(">Test steps</button>");
+    expect(actions).not.toContain(">Merge</button>");
+    // Signed off: Merge is the step; only a failed preparation stops it.
+    const signed = { ...untested, handover: handover(true), canMerge: true, mergeState: "ready" as const };
+    expect(activeOwnerStation(signed)).toBe("merge");
+    expect(ownerStationState(signed, "merge")).toBe("current");
+    expect(localRunLabel(signed)).toBe("Ready to merge");
+    const preparing = { ...signed, canMerge: false, mergeState: "preparing" as const };
+    expect(ownerStationState(preparing, "merge")).toBe("current");
+    expect(localRunLabel(preparing)).toBe("Preparing merge");
+    const failed = { ...signed, mergeState: "failed" as const };
+    expect(activeOwnerStation(failed)).toBe("merge");
+    expect(ownerStationState(failed, "merge")).toBe("stopped");
+    expect(localRunLabel(failed)).toBe("Merge failed");
+    expect(ownerStationState({ ...signed, mergePlan: { ...overlap(false), branch: "side" } }, "merge")).toBe("stopped");
   });
 
   it("keeps a legacy merge inspectable without inventing a commit or push", () => {

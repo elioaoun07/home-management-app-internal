@@ -104,14 +104,24 @@ const nextConfig: NextConfig = {
       { key: "Cross-Origin-Resource-Policy", value: "same-site" },
     ];
 
+    // Immutable cache for fingerprinted JS/CSS chunks — browser won't even check the server.
+    // Production only: development chunks keep the same names from build to build, so an
+    // immutable copy from an earlier build (another checkout, another branch) is reused on
+    // the same origin and every module fails with "reading 'call'" (DLV-192).
+    const staticCache =
+      process.env.NODE_ENV === "production"
+        ? [
+            {
+              source: "/_next/static/(.*)",
+              headers: [
+                { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+              ],
+            },
+          ]
+        : [];
+
     return [
-      {
-        // Immutable cache for fingerprinted JS/CSS chunks — browser won't even check the server
-        source: "/_next/static/(.*)",
-        headers: [
-          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
-        ],
-      },
+      ...staticCache,
       {
         source: "/(.*)",
         headers: securityHeaders,

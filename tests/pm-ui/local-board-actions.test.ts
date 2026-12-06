@@ -7,7 +7,7 @@ import {
   attentionActionAllowed,
 } from "../../scripts/pm/app/localBoardActions";
 import { localRunAttention } from "../../scripts/pm/app/localRunAttention";
-import { boardRun, epoch } from "./local-board-fixtures";
+import { boardRun, epoch, handover } from "./local-board-fixtures";
 
 describe("R123 attention command admission", () => {
   it("matches canonical buttons across phase, busy and recovery capability combinations", () => {
@@ -50,19 +50,42 @@ describe("R123 attention command admission", () => {
       }
     }
   });
-  it("DLV-167 shows changed files as an alert and the next step after a merge", () => {
-    const conflicted = renderToStaticMarkup(createElement(LocalActions, { busy: false, act: () => {}, run: boardRun({
-      phase: "uat-ready", head: "candidate", canMerge: false,
-      mergePlan: { files: [{ status: "M", path: "src/a.ts" }], conflicts: [{ path: "src/a.ts", committed: true, uncommitted: false }], branch: "main", expected: "main" },
+  it("DLV-193 shows where the merge stands and one button for it", () => {
+    const integration: NonNullable<LocalRunView["integration"]> = { state: "ready", step: null, requested: false, target: "main", commit: "landed",
+      files: [{ status: "M", path: "src/a.ts" }, { status: "M", path: "b.md" }], ai: ["src/a.ts"], carried: ["b.md"], fixed: null,
+      error: null, failure: null, started_at: "", finished_at: null };
+    const render = (changes: Partial<LocalRunView>) => renderToStaticMarkup(createElement(LocalActions, { busy: false, act: () => {}, run: boardRun({
+      phase: "uat-ready", head: "candidate", handover: handover(true), canMerge: true,
+      mergePlan: { files: [{ status: "M", path: "src/a.ts" }], conflicts: [], overlaps: [{ path: "src/a.ts", committed: true, uncommitted: true }],
+        branch: "main", expected: "main" },
+      ...changes,
     }) }));
-    expect(conflicted).toContain('role="alert"');
-    expect(conflicted).toContain("<code>src/a.ts</code>");
-    expect(conflicted).toContain(">Recheck</button>");
-    expect(conflicted).not.toContain(">Merge</button>");
+    // Files main or your open edits also changed never block: Merge combines both sides.
+    const waiting = render({ mergeState: "waiting" });
+    expect(waiting).not.toContain('role="alert"');
+    expect(waiting).toContain('<button class="primary">Merge</button>');
+    const preparing = render({ mergeState: "preparing", canMerge: false, integration: { ...integration, state: "preparing", step: "Running checks · Typecheck" } });
+    expect(preparing).toContain("Preparing merge · Running checks · Typecheck");
+    expect(preparing).not.toContain(">Merge</button>");
+    expect(preparing).not.toContain(">Recheck</button>");
+    expect(preparing).not.toContain("<summary>Discard</summary>");
+    expect(render({ mergeState: "preparing", canMerge: false, integration: { ...integration, state: "preparing", requested: true, step: "AI merging 1 file" } }))
+      .toContain("Merging · AI merging 1 file");
+    expect(render({ mergeState: "ready", integration })).toContain("Ready · 2 files · AI merged 1 · 1 open edit kept");
+    expect(render({ mergeState: "stale", integration })).toContain("Main moved · Merge prepares again");
+    const failed = render({ mergeState: "failed", integration: { ...integration, state: "failed", error: "Checks failed at Typecheck on the merged code",
+      failure: { step: "Merge", stage: "Typecheck", detail: "error TS2322" } } });
+    expect(failed).toContain('role="alert"');
+    expect(failed).toContain("Checks failed at Typecheck on the merged code");
+    expect(failed).toContain("<pre>error TS2322</pre>");
+    expect(failed).toContain('<button class="primary">Try again</button>');
+    expect(render({ mergeState: "landing", landing: { target: "main", commit: "landed", at: "now" } })).toContain('<button class="primary">Finish merge</button>');
     const merged = renderToStaticMarkup(createElement(LocalActions, { busy: false, act: () => {}, run: boardRun({
-      phase: "shipped", head: "candidate", applied: { at: "2026-11-22T10:00:00Z", files: ["a", "b"], main_head: "abc", pm_error: null },
+      phase: "committed", head: "candidate", committed: { sha: "abcdef1234567890", at: "now", via: "merge" },
+      applied: { at: "now", files: ["src/a.ts"], main_head: "main", pm_error: null, landed: "abcdef1234567890", moved: ["src/a.ts"] },
     }) }));
-    expect(merged).toContain("Merged in your folder");
+    expect(merged).toContain(">Merged</h3>");
+    expect(merged).toContain("Changed during Merge: <code>src/a.ts</code>");
     expect(merged).not.toContain(">Merge</button>");
     expect(merged).not.toContain(">Undo</button>");
   });
@@ -90,21 +113,9 @@ describe("R123 attention command admission", () => {
     expect(attentionActionAllowed(run, false, item)).toBe(false);
   });
 
-  it("shows the conditional abort, retries checks without a rebase, and resumes a partially copied merge", () => {
-    const plan = { files: [{ status: "M", path: "app.ts" }], conflicts: [{ path: "app.ts", committed: true, uncommitted: false }],
-      branch: "main", expected: "main", canRefresh: true, refreshBase: "new-base",
-      refreshCommands: [["git", "rebase", "--onto", "new-base"], ["git", "rebase", "--abort"]] };
+  it("keeps a legacy merge discardable and a merged run pushable", () => {
     const render = (changes: Partial<LocalRunView>) => renderToStaticMarkup(
-      createElement(LocalActions, { run: boardRun({ phase: "uat-ready", head: "candidate", mergePlan: plan, ...changes }), busy: false, act: () => {} }));
-    const conflict = render({});
-    expect(conflict).toContain("On rebase conflict");
-    expect(conflict).toContain("git rebase --abort");
-    expect(conflict).toContain(">Refresh</button>");
-    expect(render({ phase: "refresh-failed", mergePlan: { ...plan, refreshCommands: [] } })).toContain(">Retry checks</button>");
-    const partial = render({ canMerge: true, merge_pending: { main_head: "new-base" } });
-    expect(partial).toContain(">Resume merge</button>");
-    expect(partial).not.toContain("git rebase");
-    expect(partial).not.toContain("<summary>Discard</summary>");
+      createElement(LocalActions, { run: boardRun({ head: "candidate", ...changes }), busy: false, act: () => {} }));
     const legacy = render({ phase: "merged", mergePlan: null, applied: { at: "now", main_head: "base", files: ["a"], pm_error: null } });
     expect(legacy).toContain("<summary>Discard worktree</summary>");
     const committed = render({ phase: "committed", publication: { action: "push", recover: true, commands: [["git", "ls-remote", "internal"]],
@@ -112,4 +123,5 @@ describe("R123 attention command admission", () => {
     expect(committed).toContain("<summary>Discard worktree</summary>");
     expect(committed).toContain(">Verify push</button>");
   });
+
 });

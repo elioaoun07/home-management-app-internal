@@ -9,9 +9,9 @@ import {
 
 type BoardGame = ReturnType<typeof localBoardGame>;
 const titles: Record<string, string> = {
-  shipped: "MISSION COMPLETE",
-  "uat-ready": "READY FOR TEST",
-  cancelled: "STOPPED",
+  shipped: "Shipped",
+  "uat-ready": "Ready to test",
+  cancelled: "Stopped",
   reverted: "Reverted",
 };
 export interface ResultsProps {
@@ -41,12 +41,8 @@ export const Results = memo(function Results({
     <section className="board-results foundry-results" aria-label={title}>
       <h2>{title}</h2>
       {rank && game.rank && (
-        <div
-          className="board-rank foundry-rank"
-          tabIndex={0}
-          aria-label={`${game.rank} · ${game.rubric}`}
-        >
-          <strong>{game.rank}</strong>
+        <div className="board-rank foundry-rank">
+          <strong>Grade {game.rank}</strong>
           <small>{game.rubric}</small>
         </div>
       )}

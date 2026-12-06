@@ -19,6 +19,7 @@ import { listStewardRequests } from "../../scripts/delivery-v2/steward-requests.
 import { buildSessionOptions } from "../../scripts/delivery-v2/adapters/claude.mjs";
 import { runProcess } from "../../scripts/delivery-v2/process.mjs";
 import { createPreviews } from "../../scripts/delivery-v2/local-preview.mjs";
+import { mergeWorkspacePath } from "../../scripts/delivery-v2/local-integration.mjs";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { LocalRunView } from "../../scripts/pm/app/LocalDelivery";
@@ -42,6 +43,11 @@ const verdictReview = (states: Record<string, "met" | "missed" | "unclear"> = {}
     return { status: "finished", observations: { nativeOutcome: "succeeded", finalText: "Reviewed.\n" + JSON.stringify({ criteria }) } };
   };
 const passingReview = verdictReview();
+/** The fixture's dependency install: the lockfile copy a real offline install leaves. */
+const fixtureDependencies = async (workspace: string) => {
+  put(workspace, "node_modules/.pnpm/lock.yaml", readFileSync(join(workspace, "pnpm-lock.yaml"), "utf8"));
+  return { status: 0 };
+};
 async function fixture(risk = false, red = false, failFirst = false, executor = "claude",
   options: Pick<Parameters<typeof createLocalLane>[0], "run" | "limits" | "checks" | "session" | "prepareDependencies" | "reviewSession" | "lintStaged"> = {}) {
   const parent = temp(), root = join(parent, "repo"), remote = join(parent, "origin.git");
@@ -66,7 +72,7 @@ async function fixture(risk = false, red = false, failFirst = false, executor = 
   let requestedSettings: unknown = null;
   const lane = createLocalLane({ root, store, authenticate: () => ({ ok: true, method: "fixture", directory: credential }),
     catalog: () => ({ revision: 1, models: { claude: [{ id: "fixture-claude", efforts: ["medium"] }, { id: "disabled-claude", disabled: true }], codex: [{ id: "fixture-codex", efforts: ["medium"] }] } }),
-    prepareDependencies: async (workspace: string) => { put(workspace, "node_modules/.pnpm/lock.yaml", readFileSync(join(workspace, "pnpm-lock.yaml"), "utf8")); return { status: 0 }; },
+    prepareDependencies: fixtureDependencies,
     session: async ({ request, env }: { request: { workspace: { root: string }; instruction: string }; env: Record<string, string> }) => {
       launches++;
       if (failFirst && launches === 1) {
@@ -114,6 +120,26 @@ function accept(root: string, handover: { handover_id: string; revision: number 
   expect(recordResult({ ...args, scenario_id: "greeting", result: "pass", command_id: randomUUID() }).ok).toBe(true);
   expect(signOff({ ...args, command_id: randomUUID() }).ok).toBe(true);
 }
+type Lane = ReturnType<typeof createLocalLane>;
+/** DLV-193: until the merge preparation, and the landing it may start, have finished. */
+async function settle(lane: Lane, id: string) {
+  for (let round = 0; round < 10; round++) {
+    await lane.wait(id);
+    if (!lane.isWorking()) return;
+  }
+  throw new Error("Merge preparation did not settle");
+}
+/** DLV-193: the signed candidate's merge, prepared in the background, then the owner's Merge. */
+async function mergeSigned(lane: Lane, id: string): Promise<LocalRunView> {
+  await lane.prepareSigned();
+  await settle(lane, id);
+  await lane.merge(id);
+  await settle(lane, id);
+  return lane.detail(id);
+}
+const handoverJson = (expected: string) => JSON.stringify({ summary: "Greeting",
+  scenarios: [{ id: "greeting", title: "Greeting", required: true, steps: [{ action: "Read", expected }] }] });
+const summaries = (view: LocalRunView) => view.activity.map((row: { summary: string | null }) => row.summary);
 
 it("continues bulk cleanup after a selection fails its preview check", async () => {
   const f = await built();
@@ -193,77 +219,14 @@ describe("Owner station comparison", () => {
   }, 30_000);
 });
 
-describe("DLV-174 Refresh", () => {
-  async function candidate() {
-    let passes = 0;
-    let failNext = false;
-    const f = await fixture(false, false, false, "claude", {
-      checks: async () => {
-        passes++;
-        const results = ["typecheck", "lint", "test", "pm:lint"].map(name => ({ name, started_at: "", finished_at: "",
-          exit: failNext && name === "test" ? 1 : 0, stdout: "", stderr: "", error: null }));
-        failNext = false;
-        return results;
-      },
-      session: async ({ request }) => {
-        const workspace = request.workspace.root;
-        const content = readFileSync(join(workspace, "greeting.txt"), "utf8").replace("last", "candidate");
-        put(workspace, "greeting.txt", content);
-        put(workspace, ".delivery-handover.json", JSON.stringify({ summary: "Greeting", scenarios: [
-          { id: "greeting", title: "Greeting", required: true, steps: [{ action: "Read", expected: "candidate" }] }] }));
-        return { status: "finished", observations: { nativeOutcome: "succeeded" } };
-      },
-    });
-    const original = ["first", "2", "3", "4", "5", "6", "7", "8", "9", "last", ""].join("\n");
-    put(f.root, "greeting.txt", original);
-    git(f.root, "commit", "-am", "prepare multi-line fixture");
-    const id = (await f.lane.start(f.input)).run_id!;
-    await f.lane.wait(id);
-    const view = await f.lane.detail(id);
-    accept(f.root, view.handover!);
-    return { ...f, original, id, view, passes: () => passes, failChecks: () => { failNext = true; } };
-  }
-  it("rechecks a clean rebase, revokes the old sign-off, and never alters main", async () => {
-    const f = await candidate();
-    put(f.root, "greeting.txt", f.original.replace("first", "owner"));
-    expect((await f.lane.detail(f.id)).mergePlan).toMatchObject({ canRefresh: false, dirtyConflicts: ["greeting.txt"] });
-    git(f.root, "commit", "-am", "owner changed the first line");
-    const base = git(f.root, "rev-parse", "HEAD");
-    const detail = await f.lane.detail(f.id);
-    expect(detail.mergePlan).toMatchObject({ canRefresh: true, refreshBase: base, committedConflicts: ["greeting.txt"] });
-    await expect(f.lane.refresh(f.id, f.view.base, f.view.head)).rejects.toThrow(/preview changed/i);
-    f.failChecks();
-    const refreshRequest = { method: "POST", path: "/api/delivery/v2/local", loopbackPeer: true,
-      body: { action: "refresh", run_id: f.id, expected_base: base, expected_head: f.view.head } };
-    const routed = await routeLocal(refreshRequest, { kind: "browser" }, { local: f.lane });
-    expect(routed?.status).toBe(200);
-    const failed = routed!.json;
-    expect(failed).toMatchObject({ phase: "refresh-failed", handover_id: null, canMerge: false });
-    const next = await f.lane.refresh(f.id, base, failed.head);
-    expect(f.passes()).toBe(3);
-    expect(next).toMatchObject({ phase: "uat-ready", base, canMerge: false, reviewed_head: null });
-    expect(next.head).not.toBe(f.view.head);
-    expect(next.handover!.binding.source_revision).toBe(next.head);
-    expect(next.handover!.revision).toBeGreaterThan(f.view.handover!.revision);
-    accept(f.root, next.handover!);
-    expect((await f.lane.detail(f.id)).canMerge).toBe(true);
-    expect(git(f.root, "rev-parse", "HEAD")).toBe(base);
-    expect(git(f.root, "status", "--porcelain")).toBe("");
-  }, 60_000);
-  it("records the conflicting paths and restores the original tested branch", async () => {
-    const f = await candidate();
-    put(f.root, "greeting.txt", f.original.replace("last", "owner"));
-    git(f.root, "commit", "-am", "overlapping owner change");
-    const base = git(f.root, "rev-parse", "HEAD");
-    const result = await f.lane.refresh(f.id, base, f.view.head);
-    expect(result).toMatchObject({ phase: "refresh-conflict", handover_id: null, canMerge: false,
-      refresh: { conflicts: ["greeting.txt"] } });
-    expect(result.refresh.commands.map((c: { exit: number }) => c.exit)).toEqual([1, 0]);
-    expect(git(result.workspace, "rev-parse", "HEAD")).toBe(f.view.head);
-    expect(git(result.workspace, "status", "--porcelain")).toBe("");
-    expect(git(f.root, "rev-parse", "HEAD")).toBe(base);
-    expect(f.passes()).toBe(1);
-  }, 60_000);
+describe("DLV-193 retired Refresh and Merge by hand", () => {
+  it("refuses both commands at the command boundary", async () => {
+    const ctx = { local: { refresh: () => { throw new Error("must not execute"); }, mergeByHand: () => { throw new Error("must not execute"); } } };
+    const run_id = "local-" + randomUUID();
+    for (const body of [{ action: "refresh", run_id, expected_base: "a".repeat(40), expected_head: "b".repeat(40) }, { action: "merge-by-hand", run_id }])
+      expect(await routeLocal({ method: "POST", path: "/api/delivery/v2/local", body, loopbackPeer: true }, { kind: "browser" }, ctx))
+        .toMatchObject({ status: 400, json: { error: "invalid-local-command" } });
+  });
 });
 
 describe("DLV-159 supervisor Git limits", () => {
@@ -569,6 +532,12 @@ describe("DLV-164/165 owner questions and messages", () => {
     expect(f.store.getJob(id!).status).toBe("paused");
     const lane = restart(f, asking(calls));
     expect(lane.list()[0]).toMatchObject({ active: false, ownerAction: "Question", ownerActionKind: "local-question" });
+    // DLV-186: the Drive supervisor sees the question itself, activity counts and the agent's narration.
+    const drive = lane.list(null, { drive: true })[0];
+    expect(drive).toMatchObject({ questions: [{ id: "toolu_lane", state: "open", questions: [question] }], messages: [],
+      activity: { tools: expect.any(Object), messages: expect.any(Number) }, narration: expect.any(Array), events: expect.any(Array),
+      milestones: expect.arrayContaining([expect.objectContaining({ step: "Asked you a question" })]) });
+    expect(lane.list()[0].questions).toBeUndefined();
     expect(await lane.detail(id!)).toMatchObject({ parked: true, interrupted: false, questions: [{ state: "open" }] });
     await expect(lane.answer(id!, "toolu_lane", {})).rejects.toThrow("answer-every-question");
     await expect(lane.answer(id!, "missing", { [question.question]: "Hello" })).rejects.toThrow("unknown-question");
@@ -974,9 +943,10 @@ describe("DLV-161 Ship, Undo and command recovery / R121 interrupted attempts", 
     const row = f.store.getRun(f.id);
     f.store.updateRun(f.id, { lifecycle: "ACTIVE", base_manifest_json: { ...JSON.parse(row.base_manifest_json), phase } });
   }
-  function rejectHook(root: string, name = "pre-commit") {
-    put(root, `.git/hooks/${name}`, "#!/bin/sh\necho 'fixture hook rejected' >&2\nexit 1\n");
-    if (process.platform !== "win32") chmodSync(join(root, `.git/hooks/${name}`), 0o755);
+  /** The repository's pre-commit hook; worktrees share it. */
+  function hook(root: string, script: string) {
+    put(root, ".git/hooks/pre-commit", script);
+    if (process.platform !== "win32") chmodSync(join(root, ".git/hooks/pre-commit"), 0o755);
   }
   it("refuses a candidate that ticked its own row before touching main", async () => {
     const f = await ready({ session: async ({ request }) => {
@@ -984,42 +954,70 @@ describe("DLV-161 Ship, Undo and command recovery / R121 interrupted attempts", 
       const checklist = `${PM}/Delivery/4 - Checklist.md`;
       put(workspace, checklist, readFileSync(join(workspace, checklist), "utf8").replace("[ ] **DLV-900**", "[x] **DLV-900**"));
       put(workspace, "greeting.txt", "after\n");
-      put(workspace, ".delivery-handover.json", JSON.stringify({ summary: "Greeting", scenarios: [{ id: "greeting", title: "Greeting", required: true, steps: [{ action: "Read", expected: "after" }] }] }));
+      put(workspace, ".delivery-handover.json", handoverJson("after"));
       return { status: "finished", observations: { nativeOutcome: "succeeded" } };
     } });
-    await f.lane.review(f.id);
-    await expect(f.lane.merge(f.id)).rejects.toThrow("candidate-edits-pm-row");
+    expect(await f.lane.prepareSigned()).toEqual([f.id]);
+    await settle(f.lane, f.id);
+    expect(await f.lane.detail(f.id)).toMatchObject({ phase: "uat-ready", mergeState: "failed", canMerge: true,
+      integration: { state: "failed", error: "candidate-edits-pm-row" } });
+    await f.lane.merge(f.id);
+    await settle(f.lane, f.id);
+    expect((await f.lane.detail(f.id)).integration).toMatchObject({ state: "failed", error: "candidate-edits-pm-row", requested: false });
     expect(git(f.root, "rev-parse", "HEAD")).toBe(f.view.base);
     expect(git(f.root, "status", "--porcelain")).toBe("");
-    expect(git(f.root, "rev-parse", "--git-path", "MERGE_HEAD")).toBe(".git/MERGE_HEAD");
-    expect(existsSync(join(f.root, ".git/MERGE_HEAD"))).toBe(false);
-    expect((await f.lane.detail(f.id)).phase).toBe("uat-ready");
   }, 60_000);
-  it("keeps the merged files and retries only the reviewed Commit after a hook failure", async () => {
-    const f = await ready();
-    const merged = await f.lane.merge(f.id);
-    const base = git(f.root, "rev-parse", "HEAD");
-    rejectHook(f.root);
-    await expect(f.lane.commit(f.id, merged.publication!.token)).rejects.toThrow("fixture hook rejected");
-    expect(git(f.root, "rev-parse", "HEAD")).toBe(base);
-    rmSync(join(f.root, ".git/hooks/pre-commit"));
-    const restarted = createLocalLane({root:f.root, store:f.store});
-    const retry = await restarted.detail(f.id);
-    const view = await restarted.commit(f.id, retry.publication!.token);
-    expect(view.phase).toBe("committed");
-    expect(git(f.root,"rev-parse","HEAD^")).toBe(base);
-    expect(view.publication_log.map((row: {exit:number}) => row.exit)).toEqual([0,1,0,0]);
+  it("gives the merged code one AI fix turn when the repository's commit check refuses it", async () => {
+    const fixes: string[] = [];
+    const f = await ready({ session: async ({ request }) => {
+      const workspace = request.workspace.root;
+      if (String(request.job_id).includes(":merge-fix:")) {
+        fixes.push(request.instruction);
+        put(workspace, "greeting.txt", "fixed after\n");
+      } else {
+        put(workspace, "greeting.txt", "after\n");
+        put(workspace, ".delivery-handover.json", handoverJson("after"));
+      }
+      return { status: "finished", observations: { nativeOutcome: "succeeded" } };
+    } });
+    // Installed after the build: only the merge commit meets it.
+    hook(f.root, "#!/bin/sh\nif grep -qx after greeting.txt; then echo 'fixture hook rejected' >&2; exit 1; fi\n");
+    const view = await mergeSigned(f.lane, f.id);
+    expect(view).toMatchObject({ phase: "committed", integration: { fixed: { stage: null, detail: expect.stringContaining("fixture hook rejected") } } });
+    expect(fixes).toHaveLength(1);
+    expect(fixes[0]).toContain("fixture hook rejected");
+    expect(git(f.root, "show", "HEAD:greeting.txt")).toBe("fixed after");
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("fixed after\n");
+    expect(git(f.root, "status", "--porcelain")).toBe("");
   }, 60_000);
-  it("publishes exactly the run and its PM receipt to internal and preserves the owner's index", async () => {
+  it("stops at Merge with the check's output when the fix turn does not satisfy it", async () => {
+    const f = await ready({ session: async ({ request }) => {
+      if (!String(request.job_id).includes(":merge-fix:")) {
+        put(request.workspace.root, "greeting.txt", "after\n");
+        put(request.workspace.root, ".delivery-handover.json", handoverJson("after"));
+      }
+      return { status: "finished", observations: { nativeOutcome: "succeeded" } };
+    } });
+    hook(f.root, "#!/bin/sh\necho 'fixture hook rejected' >&2\nexit 1\n");
+    await f.lane.prepareSigned();
+    await settle(f.lane, f.id);
+    const view = await f.lane.detail(f.id);
+    expect(view).toMatchObject({ phase: "uat-ready", mergeState: "failed", canMerge: true, integration: { state: "failed",
+      error: "Checks failed at the commit hook on the merged code", failure: { step: "Merge", detail: expect.stringContaining("fixture hook rejected") } } });
+    expect(summaries(view)).toContain("Merge · AI fixing the checks");
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(f.view.base);
+    expect(git(f.root, "status", "--porcelain")).toBe("");
+  }, 60_000);
+  it("lands exactly the run and its PM receipt, keeps the owner's index, and pushes to internal", async () => {
     const f = await ready({ session: async ({ request }) => {
       const workspace = request.workspace.root;
       rmSync(join(workspace, "greeting.txt"));
       put(workspace, "new[1].txt", "introduced\n");
-      put(workspace, ".delivery-handover.json", JSON.stringify({ summary: "Replace greeting", scenarios: [{ id:"greeting", title:"Greeting", required:true, steps:[{action:"Read",expected:"introduced"}] }] }));
+      put(workspace, ".delivery-handover.json", handoverJson("introduced"));
       return {status:"finished",observations:{nativeOutcome:"succeeded"}};
     }});
     const internal = join(f.parent, "internal.git");
-    const post = async (lane: typeof f.lane, body: Record<string, unknown>) => {
+    const post = async (lane: Lane, body: Record<string, unknown>) => {
       const result = await routeLocal({method:"POST",path:"/api/delivery/v2/local",body,loopbackPeer:true},
         {kind:"browser",actor:"fixture-owner"},{local:lane});
       expect(result?.status, JSON.stringify(result?.json)).toBe(200);
@@ -1037,36 +1035,32 @@ describe("DLV-161 Ship, Undo and command recovery / R121 interrupted attempts", 
     put(f.root,parallelChecklist,"# Budget\n## Now\n- [ ] **BUD-1** Private editor draft _(friction - S)_\n");
     put(f.root, "owner.txt", "already staged\n"); git(f.root, "add", "owner.txt");
     put(f.root, "owner.txt", "further edit\n");
-    const merged = await f.lane.merge(f.id), commitPlan = merged.publication!;
-    expect(commitPlan.files).toEqual(expect.arrayContaining(["greeting.txt","new[1].txt"]));
-    expect(commitPlan.files).not.toContain("owner.txt");
-    expect(commitPlan.files).not.toContain(parallelChecklist);
-    expect(readFileSync(join(f.root,PM,"_index.md"),"utf8")).toContain("Committed label");
-    expect(readFileSync(join(f.root,PM,"_index.md"),"utf8")).not.toContain("Private editor draft");
-    const committed = await post(f.lane, {action:"commit",run_id:f.id,preview_id:commitPlan.token});
-    expect(committed.phase).toBe("committed");
-    expect(committed.publication!.reason).toContain("Setup");
+    expect(await post(f.lane, {action:"merge",run_id:f.id})).toMatchObject({ mergeState: "preparing", integration: { requested: true } });
+    await settle(f.lane, f.id);
+    expect(await f.lane.detail(f.id)).toMatchObject({ phase: "committed", committed: { via: "merge" } });
     expect(git(f.root,"show","-s","--format=%s","HEAD")).toBe("DLV-900 Change the greeting");
+    expect(git(f.root,"rev-parse","HEAD^")).toBe(internalBase);
+    const landed = git(f.root,"-c","core.quotePath=false","diff","--name-only","HEAD^","HEAD").split("\n");
+    expect(landed).toEqual(expect.arrayContaining(["greeting.txt","new[1].txt",PM+"/_index.md",PM+"/Delivery/4 - Checklist.md"]));
+    for (const path of ["owner.txt", parallelChecklist, ".delivery-handover.json"]) expect(landed).not.toContain(path);
+    expect(git(f.root,"show","HEAD:"+PM+"/_index.md")).toContain("Committed label");
+    expect(git(f.root,"show","HEAD:"+PM+"/_index.md")).not.toContain("Private editor draft");
+    expect(readFileSync(join(f.root,parallelChecklist),"utf8")).toContain("Private editor draft");
+    expect(git(f.root,"show","HEAD:new[1].txt")).toBe("introduced");
+    expect(readFileSync(join(f.root,"new[1].txt"),"utf8")).toBe("introduced\n");
+    expect(existsSync(join(f.root,"greeting.txt"))).toBe(false);
     expect(git(f.root,"diff","--cached","--name-only")).toBe("owner.txt");
     expect(git(f.root,"show",":owner.txt")).toBe("already staged");
-    expect(git(f.root,"diff","--name-only","HEAD^","HEAD").split("\n")).not.toContain("owner.txt");
-    expect(git(f.root,"show","HEAD:new[1].txt")).toBe("introduced");
+    expect(readFileSync(join(f.root,"owner.txt"),"utf8")).toBe("further edit\n");
     expect(git(f.remote,"rev-parse","main")).toBe(old);
     const destination = await f.lane.inspectPushDestination();
     await expect(f.lane.configurePush("stale-destination")).rejects.toThrow("Push URL changed");
     expect(await post(f.lane,{action:"configure-push",expected_url:destination})).toMatchObject({setting:{remote:"internal",branch:"main"}});
-    const restarted = createLocalLane({root:f.root,store:f.store});
-    // Simulate a restart after Git committed but before the receipt was stored.
-    const interrupted = JSON.parse(f.store.getRun(f.id).base_manifest_json);
-    delete interrupted.committed;
-    f.store.updateRun(f.id,{base_manifest_json:{...interrupted,phase:"merged"}});
-    const reconciliation = (await restarted.detail(f.id)).publication!;
-    expect(reconciliation.recover).toBe(true);
-    expect((await restarted.commit(f.id,reconciliation.token)).committed.sha).toBe(committed.committed.sha);
     put(f.root,"parallel.txt","another owner commit\n");
     git(f.root,"add","--","parallel.txt"); git(f.root,"commit","--only","-m","Parallel work","--","parallel.txt");
     const reviewedHead = git(f.root,"rev-parse","HEAD");
     expect(git(f.root,"diff","--cached","--name-only")).toBe("owner.txt");
+    const restarted = createLocalLane({root:f.root,store:f.store});
     const pushPlan = (await restarted.detail(f.id)).publication!;
     expect(pushPlan.commands[0]).toContain("--force-with-lease=refs/heads/main:"+internalBase);
     expect(pushPlan.outgoing).toHaveLength(2);
@@ -1075,87 +1069,78 @@ describe("DLV-161 Ship, Undo and command recovery / R121 interrupted attempts", 
     expect(pushed.pushed).toMatchObject({remote:"internal",branch:"main",sha:reviewedHead});
     expect(git(internal,"rev-parse","main")).toBe(reviewedHead);
     expect(git(f.remote,"rev-parse","main")).toBe(old);
-    expect(pushed.publication_log.map((r: {argv:string[]})=>r.argv)).toEqual([...commitPlan.commands,...pushPlan.commands]);
+    expect(pushed.publication_log.map((r: {argv:string[]})=>r.argv)).toEqual(pushPlan.commands);
     await restarted.push(f.id,pushPlan.token);
     expect(git(f.root,"diff","--cached","--name-only")).toBe("owner.txt");
   }, 80_000);
 
-  it("refuses dirty shared PM files, later run-file edits and repointed destinations", async () => {
+  it("refuses a repointed push destination", async () => {
     const f = await ready();
-    const checklist = PM+"/Delivery/4 - Checklist.md";
-    const original = readFileSync(join(f.root,checklist),"utf8");
-    put(f.root,checklist,original+"\nOwner's unrelated note\n");
-    await expect(f.lane.merge(f.id)).rejects.toThrow("Changed in your checkout");
-    expect(readFileSync(join(f.root,"greeting.txt"),"utf8").trim()).toBe("before");
-    put(f.root,checklist,original);
-    const merged = await f.lane.merge(f.id);
-    put(f.root,"greeting.txt","owner edits after Merge\n");
-    await expect(f.lane.commit(f.id,merged.publication!.token)).rejects.toThrow("Changed since Merge");
-    expect(git(f.root,"diff","--cached","--name-only")).toBe("");
     git(f.root,"remote","add","internal",f.remote);
     await expect(f.lane.configurePush()).rejects.toThrow("points to origin");
     expect(f.lane.pushSettings()).toBe(null);
   }, 60_000);
 
-  it("verifies an owner's manual push with a remote read and keeps the original candidate receipt", async () => {
+  it("verifies an owner's manual push with a remote read and keeps the merge receipt", async () => {
     const f = await ready(), internal = join(f.parent,"internal.git");
     git(f.parent,"init","--bare",internal); git(f.root,"remote","add","internal",internal);
     git(f.root,"push","internal","main"); await f.lane.configurePush();
-    const merged = await f.lane.merge(f.id), committed = await f.lane.commit(f.id,merged.publication!.token);
+    const merged = await mergeSigned(f.lane, f.id);
     git(f.root,"push","internal","main");
     const plan = (await f.lane.detail(f.id)).publication!;
     const check = ["git","ls-remote","--refs","internal","refs/heads/main"];
     expect(plan).toMatchObject({recover:true,outgoing:[],commands:[check]});
     // A stale local tracking ref alone cannot establish Pushed.
     git(internal,"update-ref","refs/heads/main",f.view.base);
-    await expect(f.lane.push(f.id,plan.token)).rejects.toThrow("Remote confirmation failed");
+    await expect(f.lane.push(f.id,plan.token!)).rejects.toThrow("Remote confirmation failed");
     expect((await f.lane.detail(f.id)).phase).toBe("committed");
     git(f.root,"push","internal","main");
-    const confirmed = await f.lane.push(f.id,plan.token);
-    expect(confirmed.pushed).toMatchObject({sha:committed.committed.sha,evidence:"verified-external"});
+    const confirmed = await f.lane.push(f.id,plan.token!);
+    expect(confirmed.pushed).toMatchObject({sha:merged.committed!.sha,evidence:"verified-external"});
     expect(confirmed.publication_log.at(-1).argv).toEqual(check);
     expect(confirmed.publication_log.some((r: {argv:string[]}) => r.argv[1] === "push")).toBe(false);
     expect(git(f.remote,"rev-parse","main")).toBe(f.view.base);
   }, 60_000);
 
-  it("lists ignored additions and file-to-directory collisions without touching the owner's bytes", async () => {
+  it("stops at Merge when a folder in your checkout stands where a landed file goes, without touching your bytes", async () => {
     const f = await ready({session: async ({request}) => {
       const workspace = request.workspace.root;
       rmSync(join(workspace,"greeting.txt"));
       put(workspace,"new.txt","candidate content\n");
-      put(workspace,".delivery-handover.json",JSON.stringify({summary:"Greeting",scenarios:[{id:"greeting",title:"Greeting",required:true,steps:[{action:"Read",expected:"after"}]}]}));
+      put(workspace,".delivery-handover.json",handoverJson("after"));
       return {status:"finished",observations:{nativeOutcome:"succeeded"}};
     }});
-    expect((await f.lane.detail(f.id)).canMerge).toBe(true);
     put(f.root,".git/info/exclude","new.txt\ngreeting.txt/\n");
     put(f.root,"new.txt","ignored owner file\n");
     rmSync(join(f.root,"greeting.txt")); put(f.root,"greeting.txt/owner.txt","ignored owner child\n");
     const view = await f.lane.detail(f.id);
-    expect(view.mergePlan?.conflicts).toEqual([
+    expect(view.mergePlan?.overlaps).toEqual([
       {path:"greeting.txt",committed:false,uncommitted:true},
       {path:"new.txt",committed:false,uncommitted:true},
     ]);
-    expect(view.canMerge).toBe(false); expect(view.mergePlan?.canRefresh).toBe(false);
-    await expect(f.lane.merge(f.id)).rejects.toThrow("changed-in-your-repo");
+    expect(view.canMerge).toBe(true);
+    await f.lane.prepareSigned();
+    await settle(f.lane, f.id);
+    expect(await f.lane.detail(f.id)).toMatchObject({ mergeState: "failed", integration: { error: "In the way in your checkout: greeting.txt" } });
     expect(readFileSync(join(f.root,"new.txt"),"utf8")).toBe("ignored owner file\n");
     expect(readFileSync(join(f.root,"greeting.txt/owner.txt"),"utf8")).toBe("ignored owner child\n");
+    expect(git(f.root,"rev-parse","HEAD")).toBe(f.view.base);
   }, 60_000);
 
-  it("refuses remote movement under the reviewed lease and retains the committed receipt", async () => {
+  it("refuses remote movement under the reviewed lease and retains the merge receipt", async () => {
     const f = await ready(), internal = join(f.parent,"internal.git");
     git(f.parent,"init","--bare",internal); git(f.root,"remote","add","internal",internal);
     git(f.root,"push","internal","main"); await f.lane.configurePush();
-    const merged = await f.lane.merge(f.id), committed = await f.lane.commit(f.id,merged.publication!.token);
-    const pushPlan = committed.publication!;
+    const pushPlan = (await mergeSigned(f.lane, f.id)).publication!;
     git(f.root,"remote","set-url","internal",f.remote);
-    await expect(f.lane.push(f.id,pushPlan.token)).rejects.toThrow("origin");
+    await expect(f.lane.push(f.id,pushPlan.token!)).rejects.toThrow("origin");
     git(f.root,"remote","set-url","internal",internal);
     const elsewhere = join(f.parent,"elsewhere");
     git(f.parent,"clone","-b","main",internal,elsewhere);
     git(elsewhere,"config","user.name","Owner"); git(elsewhere,"config","user.email","another@example.invalid");
     put(elsewhere,"elsewhere.txt","parallel work\n");
     git(elsewhere,"add","."); git(elsewhere,"commit","-m","Parallel work"); git(elsewhere,"push","origin","main");
-    await expect(f.lane.push(f.id,pushPlan.token)).rejects.toThrow();
+    await expect(f.lane.push(f.id,pushPlan.token!)).rejects.toThrow();
     const blocked = await f.lane.detail(f.id);
     expect(blocked.phase).toBe("committed"); expect(blocked.pushed).toBeUndefined();
     expect(blocked.publication_log.at(-1)).toMatchObject({argv:pushPlan.commands[0],exit:1});
@@ -1167,8 +1152,11 @@ describe("DLV-161 Ship, Undo and command recovery / R121 interrupted attempts", 
     const dead = Number(execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8", windowsHide: true }));
     expect(() => process.kill(dead, 0)).toThrow();
     put(f.root, ".delivery/local-command.lock/owner.json", JSON.stringify({ pid: dead, action: "ship", run_id: f.id, at: "2026-11-16T00:00:00Z" }));
-    expect((await f.lane.merge(f.id)).phase).toBe("merged");
-    expect((await f.lane.detail(f.id)).activity.filter((row: { summary: string }) => row.summary === "Recovered stale lock")).toHaveLength(1);
+    expect((await f.lane.merge(f.id)).mergeState).toBe("preparing");
+    await settle(f.lane, f.id);
+    const view = await f.lane.detail(f.id);
+    expect(view.phase).toBe("committed");
+    expect(summaries(view).filter(summary => summary === "Recovered stale lock")).toHaveLength(1);
     expect(existsSync(join(f.root, ".delivery/local-command.lock"))).toBe(false);
   }, 60_000);
   it.each(["live", "missing", "invalid"])("does not reclaim a %s lock owner", async owner => {
@@ -1249,7 +1237,7 @@ describe("DLV-166 Run app from Test steps", () => {
         calls.push({ args, options });
         return Object.assign(new EventEmitter(), { pid: 7000 + calls.length, stdout: new PassThrough(), stderr: new PassThrough() });
       }) as never });
-    return { ...f, lane: createLocalLane({ root: f.root, store: f.store, previews }), calls, kill };
+    return { ...f, lane: createLocalLane({ root: f.root, store: f.store, previews, prepareDependencies: fixtureDependencies }), calls, kill };
   }
 
   it("serves the candidate from its own worktree with the checkout's env and writes no file there", async () => {
@@ -1282,108 +1270,282 @@ describe("DLV-166 Run app from Test steps", () => {
     expect([...failed.calls, ...dirty.calls]).toHaveLength(0);
   }, 60_000);
 
-  it("stops the app when the candidate ships", async () => {
+  it("stops the app when the candidate merges", async () => {
     const f = await previewing();
     await f.lane.preview(f.id);
     accept(f.root, f.view.handover!);
-    const shipped = await f.lane.merge(f.id);
-    expect(shipped.phase).toBe("merged");
-    expect(shipped.preview?.state).toBe("stopped");
+    const merged = await mergeSigned(f.lane, f.id);
+    expect(merged.phase).toBe("committed");
+    expect(merged.preview?.state).toBe("stopped");
     expect(f.kill).toHaveBeenCalledWith(7001);
   }, 60_000);
 });
 
-describe("DLV-167 Merge into the main checkout", () => {
+describe("DLV-193 Merge: prepared after sign-off, landed by the owner", () => {
   const book = (root: string) => join(root, PM, "Delivery/Delivery — Master Book.md");
-  it("copies only the session's files, records UAT, ships the PM item and writes nothing to Git", async () => {
+  const checklist = `${PM}/Delivery/4 - Checklist.md`;
+  const passingChecks = async () => ["typecheck", "lint", "test", "pm:lint"].map(name => ({ name, started_at: "", finished_at: "", exit: 0, stdout: "", stderr: "", error: null }));
+  const lines = (...values: string[]) => values.map(value => value + "\n").join("");
+  const ten = (first: string, last: string) => lines(first, "2", "3", "4", "5", "6", "7", "8", "9", last);
+  type MergeJob = (workspace: string, instruction: string) => void;
+  /** The build writes `value` into the greeting's last line; merge jobs (merge, carry, merge-fix) run their handler. */
+  const sessionFor = (value: string, handlers: Record<string, MergeJob> = {}, jobs: string[] = []) =>
+    async ({ request }: { request: { job_id: string; instruction: string; workspace: { root: string } } }) => {
+      const workspace = request.workspace.root;
+      const job = Object.keys(handlers).find(name => request.job_id.includes(`:${name}:`));
+      jobs.push(job ?? "build");
+      if (job) handlers[job](workspace, request.instruction);
+      else {
+        put(workspace, "greeting.txt", readFileSync(join(workspace, "greeting.txt"), "utf8").replace("last", value));
+        put(workspace, ".delivery-handover.json", handoverJson(value));
+      }
+      return { status: "finished", observations: { nativeOutcome: "succeeded" } };
+    };
+  /** A signed candidate built from a ten-line greeting. */
+  async function signed(session: ReturnType<typeof sessionFor>, options: Parameters<typeof fixture>[4] = {}) {
+    const f = await fixture(false, false, false, "claude", { checks: passingChecks, session: session as never, ...options });
+    put(f.root, "greeting.txt", ten("first", "last"));
+    git(f.root, "commit", "-am", "ten-line greeting");
+    const id = (await f.lane.start(f.input)).run_id!;
+    await f.lane.wait(id);
+    const view: LocalRunView = await f.lane.detail(id);
+    expect(view.phase).toBe("uat-ready");
+    accept(f.root, view.handover!);
+    return { ...f, id, view };
+  }
+
+  it("prepares one commit privately and lands it with the PM receipt beside your parallel work", async () => {
     const f = await built();
-    // Parallel owner work on other files: committed (ALPHA → BETA) and uncommitted.
     put(f.root, "other.txt", "owner\n"); git(f.root, "add", "other.txt"); git(f.root, "commit", "-m", "owner work");
     put(f.root, "scratch.txt", "wip\n");
+    const main = git(f.root, "rev-parse", "HEAD"), remoteMain = git(f.remote, "rev-parse", "main");
+    expect(await f.lane.detail(f.id)).toMatchObject({ mergeState: null, canPrepareMerge: false });
     accept(f.root, f.view.handover!);
-    const before = await f.lane.detail(f.id);
-    expect(before.mergePlan).toMatchObject({ files: [{ status: "M", path: "greeting.txt" }], conflicts: [], branch: "main", expected: "main" });
-    expect(before.canMerge).toBe(true);
-    const head = git(f.root, "rev-parse", "HEAD"), remoteMain = git(f.remote, "rev-parse", "main");
-    const view = await f.lane.merge(f.id);
+    expect(await f.lane.detail(f.id)).toMatchObject({ mergeState: "waiting", canPrepareMerge: true, canMerge: true });
+    expect(await f.lane.prepareSigned()).toEqual([f.id]);
+    await settle(f.lane, f.id);
+    const ready: LocalRunView = await f.lane.detail(f.id);
+    expect(ready).toMatchObject({ phase: "uat-ready", mergeState: "ready", canMerge: true,
+      integration: { state: "ready", target: main, ai: [], carried: [], fixed: null, files: expect.arrayContaining([{ status: "M", path: "greeting.txt" }]) } });
+    const commit = ready.integration!.commit!;
+    // Nothing in your checkout changes before Merge.
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(main);
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("before\n");
+    expect(git(f.root, "status", "--porcelain")).toBe("?? scratch.txt");
+    const view: LocalRunView = await f.lane.merge(f.id);
+    expect(view).toMatchObject({ phase: "committed", canMerge: false, mergeState: null, landing: null,
+      committed: { sha: commit, via: "merge" }, applied: { main_head: main, landed: commit, moved: [] } });
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(commit);
+    expect(git(f.root, "rev-parse", "HEAD^")).toBe(main);
+    expect(git(f.root, "show", "-s", "--format=%s", "HEAD")).toBe("DLV-900 Change the greeting");
+    const landed = git(f.root, "-c", "core.quotePath=false", "diff", "--name-only", "HEAD^", "HEAD").split("\n");
+    expect(landed).toEqual(expect.arrayContaining(["greeting.txt", checklist, `${PM}/Delivery/Delivery — Master Book.md`]));
+    expect(landed).not.toContain(".delivery-handover.json");
     expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("after\n");
     expect(existsSync(join(f.root, ".delivery-handover.json"))).toBe(false);
     expect(readFileSync(join(f.root, "other.txt"), "utf8")).toBe("owner\n");
-    expect(readFileSync(join(f.root, "scratch.txt"), "utf8")).toBe("wip\n");
-    expect(git(f.root, "rev-parse", "HEAD")).toBe(head);
+    expect(git(f.root, "status", "--porcelain")).toBe("?? scratch.txt");
     expect(git(f.remote, "rev-parse", "main")).toBe(remoteMain);
-    expect(view).toMatchObject({ phase: "merged", canUndo: false, canMerge: false, applied: { files: ["greeting.txt"], main_head: head, pm_error: null } });
-    const checklist = readFileSync(join(f.root, PM, "Delivery/4 - Checklist.md"), "utf8");
-    expect(checklist).not.toMatch(/- \[ \] \*\*DLV-900\*\*/u);
-    expect(checklist).toContain("DLV-899");
+    const rows = readFileSync(join(f.root, checklist), "utf8");
+    expect(rows).not.toMatch(/- \[ \] \*\*DLV-900\*\*/u);
+    expect(rows).toContain("DLV-899");
     const archive = join(f.root, PM, "_Archive/Shipped/Delivery.md");
     const pm = readFileSync(book(f.root), "utf8") + (existsSync(archive) ? readFileSync(archive, "utf8") : "");
     expect(pm).toMatch(/DLV-900[\s\S]*merged from Local run/u);
     expect(pm).toMatch(/\*\*UAT:\*\* passed \d{4}-\d{2}-\d{2} \(owner sign-off, Test steps /u);
     expect(pm).not.toContain("**UAT:** pending");
-    expect(view.activity.map((row: { summary: string | null }) => row.summary)).toContain("Owner merged 1 file into the main checkout");
-    await expect(f.lane.undo()).rejects.toThrow("retired");
+    expect(summaries(view)).toEqual(expect.arrayContaining(["Preparing merge", expect.stringMatching(/^Merge ready · \d+ files$/u),
+      expect.stringMatching(/^Owner merged \d+ files into main · [0-9a-f]{12}$/u)]));
+    expect(view.publication).toMatchObject({ action: "push", reason: "Set the push destination in Setup" });
+    expect(existsSync(mergeWorkspacePath(f.root, f.view.workspace))).toBe(false);
+    expect(await f.lane.merge(f.id)).toMatchObject({ phase: "committed", committed: { sha: commit } });
+    expect(await f.lane.prepareSigned()).toEqual([]);
   }, 60_000);
 
-  it("refuses and lists the file when the repo changed it since the clone, committed or not", async () => {
+  it("has the run's agent resolve what main changed in the same lines and keeps your open edit in that file", async () => {
+    const jobs: string[] = [], briefs: string[] = [], conflicted: string[] = [];
+    const f = await signed(sessionFor("candidate", { merge: (workspace, instruction) => {
+      briefs.push(instruction);
+      conflicted.push(readFileSync(join(workspace, "greeting.txt"), "utf8"));
+      put(workspace, "greeting.txt", ten("first", "owner and candidate"));
+    } }, jobs));
+    put(f.root, "greeting.txt", ten("first", "owner"));
+    git(f.root, "commit", "-am", "owner changed the last line");
+    const main = git(f.root, "rev-parse", "HEAD");
+    put(f.root, "greeting.txt", ten("mine", "owner"));
+    const view = await mergeSigned(f.lane, f.id);
+    expect(jobs).toEqual(["build", "merge"]);
+    expect(briefs[0]).toContain("- greeting.txt");
+    expect(briefs[0]).toContain("owner changed the last line");
+    expect(briefs[0]).toContain(`HEAD is main, ${f.view.branch} is the item`);
+    expect(conflicted[0]).toMatch(/^<{7} HEAD$/mu);
+    expect(conflicted[0]).toMatch(/^\|{7} /mu);
+    expect(conflicted[0]).toContain(`\n>>>>>>> ${f.view.branch}\n`);
+    expect(view).toMatchObject({ phase: "committed", applied: { ai: ["greeting.txt"], carried: ["greeting.txt"], moved: [] } });
+    expect(git(f.root, "rev-parse", "HEAD^")).toBe(main);
+    expect(git(f.root, "show", "HEAD:greeting.txt")).toBe(ten("first", "owner and candidate").trimEnd());
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe(ten("mine", "owner and candidate"));
+    expect(git(f.root, "diff", "--cached", "--name-only")).toBe("");
+    expect(git(f.root, "diff", "--name-only")).toBe("greeting.txt");
+  }, 60_000);
+
+  it("has the agent combine your open edit when it overlaps what lands, outside your checkout", async () => {
+    const jobs: string[] = [], folders: string[] = [];
+    const f = await signed(sessionFor("candidate", { carry: (workspace, instruction) => {
+      folders.push(workspace);
+      expect(instruction).toContain("- greeting.txt");
+      const text = readFileSync(join(workspace, "greeting.txt"), "utf8");
+      expect(text).toMatch(/^<{7} your edit$/mu);
+      expect(text).toMatch(/^>{7} DLV-900 merged$/mu);
+      put(workspace, "greeting.txt", ten("first", "mine and candidate"));
+    } }, jobs));
+    put(f.root, "greeting.txt", ten("first", "mine"));
+    const view = await mergeSigned(f.lane, f.id);
+    expect(jobs).toEqual(["build", "carry"]);
+    expect(relative(f.root, folders[0]).startsWith("..")).toBe(true);
+    expect(existsSync(folders[0])).toBe(false);
+    expect(view).toMatchObject({ phase: "committed", applied: { ai: [], carried: ["greeting.txt"] } });
+    expect(git(f.root, "show", "HEAD:greeting.txt")).toBe(ten("first", "candidate").trimEnd());
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe(ten("first", "mine and candidate"));
+    expect(git(f.root, "diff", "--name-only")).toBe("greeting.txt");
+  }, 60_000);
+
+  it("keeps your open edits elsewhere in the files it lands", async () => {
+    const f = await built();
+    const draft = readFileSync(join(f.root, checklist), "utf8").replace("# Checklist\n", "# Checklist\n\nOwner's unrelated note\n");
+    put(f.root, checklist, draft);
+    accept(f.root, f.view.handover!);
+    const view = await mergeSigned(f.lane, f.id);
+    expect(view).toMatchObject({ phase: "committed", applied: { carried: [checklist], ai: [] } });
+    const committed = git(f.root, "show", `HEAD:${checklist}`);
+    expect(committed).not.toContain("Owner's unrelated note");
+    expect(committed).not.toContain("**DLV-900**");
+    const mine = readFileSync(join(f.root, checklist), "utf8");
+    expect(mine).toContain("Owner's unrelated note");
+    expect(mine).toContain("**DLV-899**");
+    expect(mine).not.toContain("**DLV-900**");
+    expect(git(f.root, "diff", "--name-only")).toBe(checklist);
+    expect(git(f.root, "diff", "--cached", "--name-only")).toBe("");
+  }, 60_000);
+
+  it("prepares again when main moves before Merge", async () => {
     const f = await built();
     accept(f.root, f.view.handover!);
-    put(f.root, "greeting.txt", "owner edit\n");
-    let view = await f.lane.detail(f.id);
-    expect(view.canMerge).toBe(false);
-    expect(view.mergePlan?.conflicts).toEqual([{ path: "greeting.txt", committed: false, uncommitted: true }]);
-    await expect(f.lane.merge(f.id)).rejects.toThrow("changed-in-your-repo: greeting.txt");
-    git(f.root, "add", "greeting.txt"); git(f.root, "commit", "-m", "owner edit");
-    view = await f.lane.detail(f.id);
-    expect(view.mergePlan?.conflicts).toEqual([{ path: "greeting.txt", committed: true, uncommitted: false }]);
-    await expect(f.lane.merge(f.id)).rejects.toThrow("changed-in-your-repo");
-    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("owner edit\n");
-    expect(view.phase).toBe("uat-ready");
+    await f.lane.prepareSigned();
+    await settle(f.lane, f.id);
+    const first = (await f.lane.detail(f.id)).integration.commit;
+    put(f.root, "other.txt", "owner\n"); git(f.root, "add", "other.txt"); git(f.root, "commit", "-m", "owner work");
+    const main = git(f.root, "rev-parse", "HEAD");
+    expect(await f.lane.detail(f.id)).toMatchObject({ mergeState: "stale", canMerge: true });
+    expect(await f.lane.merge(f.id)).toMatchObject({ mergeState: "preparing", integration: { requested: true } });
+    await settle(f.lane, f.id);
+    const view = await f.lane.detail(f.id);
+    expect(view.phase).toBe("committed");
+    expect(git(f.root, "rev-parse", "HEAD^")).toBe(main);
+    expect(git(f.root, "rev-parse", "HEAD")).not.toBe(first);
+    expect(readFileSync(join(f.root, "other.txt"), "utf8")).toBe("owner\n");
+    expect(summaries(view)).toContain("Merge requested; preparing it");
   }, 60_000);
 
-  it("needs the owner's sign-off and the main branch", async () => {
+  it("prepares again when your open edits change after the preparation", async () => {
+    const jobs: string[] = [];
+    const f = await signed(sessionFor("candidate", { carry: workspace => put(workspace, "greeting.txt", ten("first", "mine and candidate")) }, jobs));
+    await f.lane.prepareSigned();
+    await settle(f.lane, f.id);
+    expect((await f.lane.detail(f.id)).integration).toMatchObject({ state: "ready", carried: [] });
+    put(f.root, "greeting.txt", ten("first", "mine"));
+    expect(await f.lane.merge(f.id)).toMatchObject({ mergeState: "preparing" });
+    await settle(f.lane, f.id);
+    const view = await f.lane.detail(f.id);
+    expect(view.phase).toBe("committed");
+    expect(jobs).toEqual(["build", "carry"]);
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe(ten("first", "mine and candidate"));
+    expect(summaries(view)).toContain("Merge requested; your open edits changed, preparing again");
+  }, 60_000);
+
+  it("lands as soon as the preparation finishes when you press Merge during it", async () => {
+    let hold: Promise<void> | null = null, release = () => {};
+    const f = await fixture(false, false, false, "claude", { checks: passingChecks, prepareDependencies: async (workspace: string) => {
+      if (hold) await hold;
+      return fixtureDependencies(workspace);
+    } });
+    const id = (await f.lane.start(f.input)).run_id!;
+    await f.lane.wait(id);
+    accept(f.root, (await f.lane.detail(id)).handover!);
+    hold = new Promise<void>(resolve => { release = resolve; });
+    expect(await f.lane.prepareSigned()).toEqual([id]);
+    await expect.poll(async () => (await f.lane.detail(id)).integration?.step).toBe("Installing dependencies");
+    expect(await f.lane.merge(id)).toMatchObject({ phase: "uat-ready", mergeState: "preparing", canMerge: false, integration: { requested: true } });
+    release();
+    await settle(f.lane, id);
+    expect((await f.lane.detail(id)).phase).toBe("committed");
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("after\n");
+  }, 60_000);
+
+  it("finishes a landing interrupted after main moved", async () => {
+    let stop = false;
+    const run = (async (...params: Parameters<typeof runProcess>) => {
+      const result = await runProcess(...params);
+      if (stop && params[1].includes("update-ref") && params[1].includes("refs/heads/main")) {
+        stop = false;
+        throw new Error("synthetic stop after main moved");
+      }
+      return result;
+    }) as typeof runProcess;
+    const f = await fixture(false, false, false, "claude", { checks: passingChecks, run });
+    const id = (await f.lane.start(f.input)).run_id!;
+    await f.lane.wait(id);
+    accept(f.root, (await f.lane.detail(id)).handover!);
+    await f.lane.prepareSigned();
+    await settle(f.lane, id);
+    const commit = (await f.lane.detail(id)).integration.commit;
+    put(f.root, "scratch.txt", "wip\n");
+    stop = true;
+    await expect(f.lane.merge(id)).rejects.toThrow("synthetic stop after main moved");
+    expect(git(f.root, "rev-parse", "main")).toBe(commit);
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("before\n");
+    expect(existsSync(join(f.root, ".git/index.lock"))).toBe(false);
+    expect(await f.lane.detail(id)).toMatchObject({ phase: "uat-ready", mergeState: "landing", canMerge: true, landing: { commit } });
+    expect(await f.lane.merge(id)).toMatchObject({ phase: "committed", landing: null, committed: { sha: commit } });
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("after\n");
+    expect(git(f.root, "status", "--porcelain")).toBe("?? scratch.txt");
+  }, 60_000);
+
+  it("leaves a file you save during Merge as you saved it and names it", async () => {
+    let save = false;
+    const run = (async (...params: Parameters<typeof runProcess>) => {
+      const result = await runProcess(...params);
+      if (save && params[1].includes("update-ref") && params[1].includes("refs/heads/main")) {
+        save = false;
+        put(params[2]!.cwd!, "greeting.txt", "saved during merge\n");
+      }
+      return result;
+    }) as typeof runProcess;
+    const f = await fixture(false, false, false, "claude", { checks: passingChecks, run });
+    const id = (await f.lane.start(f.input)).run_id!;
+    await f.lane.wait(id);
+    accept(f.root, (await f.lane.detail(id)).handover!);
+    await f.lane.prepareSigned();
+    await settle(f.lane, id);
+    save = true;
+    const view = await f.lane.merge(id);
+    expect(view).toMatchObject({ phase: "committed", applied: { moved: ["greeting.txt"] } });
+    expect(summaries(view).at(-1)).toMatch(/· check greeting\.txt$/u);
+    expect(git(f.root, "show", "HEAD:greeting.txt")).toBe("after");
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("saved during merge\n");
+  }, 60_000);
+
+  it("needs your sign-off and the main branch", async () => {
     const f = await built();
-    expect((await f.lane.detail(f.id)).canMerge).toBe(false);
+    expect(await f.lane.detail(f.id)).toMatchObject({ canMerge: false, canPrepareMerge: false, mergeState: null });
     await expect(f.lane.merge(f.id)).rejects.toThrow("merge-needs-passed-checks-sign-off-and-review");
+    expect(await f.lane.prepareSigned()).toEqual([]);
     accept(f.root, f.view.handover!);
     git(f.root, "checkout", "-b", "side");
-    const view = await f.lane.detail(f.id);
-    expect(view.mergePlan?.branch).toBe("side");
-    expect(view.canMerge).toBe(false);
+    expect(await f.lane.detail(f.id)).toMatchObject({ canMerge: false, canPrepareMerge: false, mergePlan: { branch: "side" } });
     await expect(f.lane.merge(f.id)).rejects.toThrow("checkout-main-first");
+    expect(await f.lane.prepareSigned()).toEqual([]);
     expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe("before\n");
-  }, 60_000);
-});
-
-describe("DLV-176 Merge by hand", () => {
-  it("shows your side of a colliding file and merges it three-way, keeping both", async () => {
-    const f = await built();
-    accept(f.root, f.view.handover!);
-    expect((await f.lane.detail(f.id)).canMergeByHand).toBe(false);
-    await expect(f.lane.mergeByHand(f.id)).rejects.toThrow("Nothing collides");
-    put(f.root, "greeting.txt", "owner edit\n");
-    put(f.root, "scratch.txt", "wip\n");
-    const before = await f.lane.detail(f.id);
-    expect(before).toMatchObject({ canMerge: false, canMergeByHand: true });
-    const request = (fields: Record<string, string>) => routeLocal({
-      method: "GET", path: "/api/delivery/v2/local/comparison", query: new URLSearchParams({ id: f.id, head: before.head!, ...fields }),
-      loopbackPeer: true,
-    }, { kind: "browser" }, { local: f.lane });
-    expect((await request({ against: "checkout", path: "greeting.txt" }))?.json).toMatchObject({ head: "checkout", patch: expect.stringContaining("-before\n+owner edit") });
-    expect((await request({ against: "checkout" }))?.status).toBe(409);
-    expect((await request({ against: "checkout", path: "scratch.txt" }))?.status).toBe(409);
-    const head = git(f.root, "rev-parse", "HEAD");
-    const view = await f.lane.mergeByHand(f.id);
-    expect(readFileSync(join(f.root, "greeting.txt"), "utf8"))
-      .toBe("<<<<<<< your repo\nowner edit\n=======\nafter\n>>>>>>> DLV-900 session\n");
-    expect(readFileSync(join(f.root, "scratch.txt"), "utf8")).toBe("wip\n");
-    expect(git(f.root, "rev-parse", "HEAD")).toBe(head);
-    expect(view).toMatchObject({ phase: "merged", applied: { by_hand: [{ path: "greeting.txt", conflicts: 1 }] } });
-    expect(view.publication).toMatchObject({ action: "commit", reason: "Merged by hand. Resolve, then commit in your repo." });
-    const archive = join(f.root, PM, "_Archive/Shipped/Delivery.md");
-    expect(readFileSync(join(f.root, PM, "Delivery/Delivery — Master Book.md"), "utf8") + (existsSync(archive) ? readFileSync(archive, "utf8") : ""))
-      .toMatch(/\*\*UAT:\*\* passed /u);
-    expect(view.activity.map((row: { summary: string | null }) => row.summary)).toContain("Owner merged 1 file into the main checkout by hand · 1 to resolve");
   }, 60_000);
 });
 
@@ -1442,7 +1604,7 @@ describe("DLV-175 AI check, Request changes and Stop", () => {
     expect(view.acceptance!.criteria.find(entry => entry.id === "a1")).toMatchObject({ state: "missed", evidence: ["fixture evidence for a1"] });
     expect(view.candidates).toMatchObject([{ n: 1, head: view.head, outcome: "handed-over", acceptance: { state: "paused" } }]);
     expect(view.activity.map((row: { summary: string | null }) => row.summary)).toContain("AI check · 2 met · 1 missed · 0 unclear");
-    await expect(f.lane.requestChanges(id, view.head!)).rejects.toThrow("Request changes needs a paused acceptance check or a failed owner test");
+    await expect(f.lane.requestChanges(id, view.head!)).rejects.toThrow("Request changes needs a paused acceptance check, a failed owner test or the owner's notes");
     expect(reviews).toHaveLength(1);
   }, 60_000);
 
@@ -1576,7 +1738,7 @@ describe("DLV-175 AI check, Request changes and Stop", () => {
         reviewSession: verdictReview({}, reviews) as never });
       const { id, view: ready } = await launch(f);
       expect(ready).toMatchObject({ phase: "uat-ready", canRequestChanges: false, uat_findings: [] });
-      await expect(f.lane.requestChanges(id, ready.head!)).rejects.toThrow("Request changes needs a paused acceptance check or a failed owner test");
+      await expect(f.lane.requestChanges(id, ready.head!)).rejects.toThrow("Request changes needs a paused acceptance check, a failed owner test or the owner's notes");
       const tested = ready.handover!;
       fail(f, tested);
       const failed: LocalRunView = await f.lane.detail(id);
@@ -1607,6 +1769,49 @@ describe("DLV-175 AI check, Request changes and Stop", () => {
       expect(revised.candidates).toMatchObject([
         { n: 1, head: ready.head, outcome: "revision-requested" },
         { n: 2, head: revised.head, source: "revision", revision: 1, outcome: "handed-over" }]);
+    }, 90_000);
+
+    // DLV-188: ERA Steward's Fix block sends a ready candidate back before the owner tests it.
+    it("sends a ready candidate back before testing, with the owner's notes as requirements", async () => {
+      const instructions: string[] = [];
+      const f = await fixture(false, false, false, "claude", { checks: passChecks, session: writer(["after", "after, fixed"], instructions) as never });
+      const { id, view: ready } = await launch(f);
+      const tested = ready.handover!;
+      await expect(f.lane.requestChanges(id, ready.head!, "  ")).rejects.toThrow("the owner's notes");
+      const routed = await routeLocal({ method: "POST", path: "/api/delivery/v2/local", loopbackPeer: true,
+        body: { action: "request-changes", run_id: id, expected_head: ready.head, note: "- Keep the time when the place changes." } }, { kind: "browser" }, { local: f.lane });
+      expect(routed).toMatchObject({ status: 200, json: { ok: true, run_id: id } });
+      await f.lane.wait(id);
+      const revised: LocalRunView = await f.lane.detail(id);
+      expect(revised).toMatchObject({ phase: "uat-ready", revisions_used: 1, revision: null, uat_findings: [],
+        revisions: [{ n: 1, kind: "uat", review: true, state: "sealed", from_head: ready.head, note: "- Keep the time when the place changes.", findings: [] }] });
+      expect(revised.head).not.toBe(ready.head);
+      expect(revised.handover).toMatchObject({ handover_id: tested.handover_id, revision: tested.revision + 1, binding: { source_revision: revised.head } });
+      expect(instructions[1]).toContain("The owner reviewed the sealed candidate " + ready.head!.slice(0, 12) + " in this worktree before testing it");
+      expect(instructions[1]).toContain("Owner notes (they are also checked as criteria):\n- Keep the time when the place changes.");
+      expect(instructions[1]).not.toContain("Owner test results");
+      expect(revised.activity.map((row: { summary: string | null }) => row.summary)).toContain("Owner requested changes before testing · revision 1 of 2");
+    }, 90_000);
+
+    // DLV-189: the owner changed the item's criteria from UAT; the run takes the new item text and is revised to meet it.
+    it("sends a ready candidate back with new criteria, only when the request says the criteria changed", async () => {
+      const instructions: string[] = [];
+      const f = await fixture(false, false, false, "claude", { checks: passChecks, session: writer(["after", "after, fixed"], instructions) as never });
+      const { id, view: ready } = await launch(f);
+      const book = join(f.root, PM, "Delivery/Delivery — Master Book.md"), original = readFileSync(book, "utf8");
+      writeFileSync(book, original.replace("- **Acceptance:** changed greeting\n", "- **Acceptance:** changed greeting\n- **Acceptance:** greeting is read aloud\n"));
+      await expect(f.lane.requestChanges(id, ready.head!, "Read it aloud.")).rejects.toThrow("Acceptance changed. Stop this run and start a new one.");
+      const routed = await routeLocal({ method: "POST", path: "/api/delivery/v2/local", loopbackPeer: true,
+        body: { action: "request-changes", run_id: id, expected_head: ready.head, criteria: "true" } }, { kind: "browser" }, { local: f.lane });
+      expect(routed).toMatchObject({ status: 200, json: { ok: true, run_id: id } });
+      await f.lane.wait(id);
+      const revised: LocalRunView = await f.lane.detail(id);
+      expect(revised).toMatchObject({ phase: "uat-ready", revisions_used: 1,
+        revisions: [{ n: 1, kind: "uat", review: true, state: "sealed", note: null, criteria: { before: ["changed greeting"], after: ["changed greeting", "greeting is read aloud"] } }] });
+      expect(revised.work.brief).toContain("greeting is read aloud");
+      expect(instructions[1]).toContain("changed the item's acceptance criteria");
+      expect(instructions[1]).toContain("greeting is read aloud");
+      expect(revised.activity.map((row: { summary: string | null }) => row.summary)).toContain("Owner requested changes with new criteria · revision 1 of 2");
     }, 90_000);
 
     it("returns to the tested candidate and its failed handover when the revision fails Verify, without counting it", async () => {

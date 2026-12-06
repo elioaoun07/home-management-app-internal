@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkoutEnv, choosePort, createPreviews, portFree } from "../../scripts/delivery-v2/local-preview.mjs";
+import { checkoutEnv, choosePort, createPreviews, portFree, previewSlot } from "../../scripts/delivery-v2/local-preview.mjs";
 import { routeLocal } from "../../scripts/delivery-v2/local-routes.mjs";
 
 const roots: string[] = [];
@@ -43,9 +43,17 @@ describe("DLV-166 checkout env", () => {
 });
 
 describe("DLV-166 port choice", () => {
-  it("prefers 3000, then the first free port from 3100", async () => {
-    expect(await choosePort(async port => port === 3000)).toBe(3000);
+  // DLV-192: never the owner's 3000; the run and head pick a stable slot in 3100–3199.
+  it("never offers 3000 and keeps a build on its own origin", async () => {
+    await expect(choosePort(async port => port === 3000)).rejects.toThrow("preview-no-free-port");
     expect(await choosePort(async port => port > 3101)).toBe(3102);
+    const first = await choosePort(async () => true, "run-a:abc");
+    expect(first).toBe(3100 + previewSlot("run-a:abc"));
+    expect(await choosePort(async () => true, "run-a:abc")).toBe(first);
+    const ports = new Set(["run-a:1", "run-a:2", "run-b:1", "run-c:1"].map(key => 3100 + previewSlot(key)));
+    expect(ports.size).toBeGreaterThan(1);
+    // A taken slot moves to the next free port and wraps inside the range.
+    expect(await choosePort(async port => port !== first, "run-a:abc")).toBe(first === 3199 ? 3100 : first + 1);
     await expect(choosePort(async () => false)).rejects.toThrow("preview-no-free-port");
   });
   it("sees a taken port as busy", async () => {
@@ -112,6 +120,20 @@ describe("DLV-166 previews", () => {
     expect(f.previews.view("run-a")?.state).toBe("stopped");
     expect(f.previews.stop("run-b")?.state).toBe("stopped");
     expect(f.kill).toHaveBeenLastCalledWith(f.calls[1].child.pid);
+  });
+
+  it("restarts the same run when its head changes and passes the key to the port choice", async () => {
+    const root = checkout({ ".env": "A=1" }), fake = fakeSpawn(), kill = vi.fn(), keys: string[] = [];
+    const previews = createPreviews({ root, spawn: fake.spawn as never, command: () => ["node", "pnpm.cjs"], kill, env: {} as NodeJS.ProcessEnv,
+      choose: async key => { keys.push(key); return 3100 + keys.length; } });
+    await previews.start("run-a", { workspace: "/a", key: "run-a:one" });
+    await previews.start("run-a", { workspace: "/a", key: "run-a:one" });
+    expect(fake.calls).toHaveLength(1);
+    const next = await previews.start("run-a", { workspace: "/a", key: "run-a:two" });
+    expect(kill).toHaveBeenCalledWith(fake.calls[0].child.pid);
+    expect(fake.calls).toHaveLength(2);
+    expect(keys).toEqual(["run-a:one", "run-a:two"]);
+    expect(next).toMatchObject({ state: "starting", port: 3102 });
   });
 
   it("reports an unexpected exit with its output", async () => {

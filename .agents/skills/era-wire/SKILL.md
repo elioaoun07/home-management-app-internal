@@ -53,7 +53,7 @@ Router order (`intents/index.ts` `routeIntent`): explicit nav → follow-ups →
 ```json
 {"id": "report-hub-89", "slice": "report", "split": "dev", "source": "HUB-89", "turns": ["Add Laura as a contact person"], "context": {"page": "/era", "turnState": null, "focus": [], "lexicon": [], "clock": "2026-10-03T10:00:00+03:00", "timezone": "Asia/Beirut", "actor": "owner", "face": "brain"}, "expect": {"outcome": "done", "effect": {"cap": "contact.create", "name": "Laura"}, "tier": "act"}}
 ```
-Use the report's sentence verbatim. Add 1–2 paraphrases (`report-hub-89-b` …) and one negated twin with `"slice": "speech-act"`, `"expect": {"outcome": "no_action"}`. Run the step-6 vitest command once. Your new ids must show as `B ✗`. Keep that run's `B ✗` lines as the **baseline**, since about 20 known misses already exist.
+Use the report's sentence verbatim. Add 1–2 paraphrases (`report-hub-89-b` …) and one negated twin with `"slice": "speech-act"`, `"expect": {"outcome": "no_action"}`. Run the step-6 vitest command once. Your new ids must show as `B ✗`, and the HUB-126 ratchet test fails naming them: that is the red step. The accepted misses live in `tests/era-gym/known-misses.json`; never add your ids there (only the owner adds to it). A known miss your change fixes must be removed from it.
 
 **5 — Wire it.** Mirror the 11 rows above:
 - **Face file:** kitchen/list → `chef.ts`; schedule/chores → `schedule.ts`; everything else (catalogue, contacts, places, outfits …) → `brain.ts`. Money → STOP.
@@ -73,7 +73,7 @@ pnpm vitest run tests/era-gym src/features/era src/lib/era
 pnpm typecheck
 pnpm eslint <changed files>
 ```
-The new ids are absent from the `B ✗` list; the contract test has your row and passes. The Gym release gates (zero wrong money effects, negation writes nothing) are hard. Diff the `B ✗` list against the step-4 baseline. Lines may disappear but none may appear. A new line is a regression, so narrow your grammar.
+The new ids are absent from the `B ✗` list; the contract test has your row and passes. The Gym release gates (zero wrong money effects, negation writes nothing, and since HUB-126 no `B ✗` outside `tests/era-gym/known-misses.json`) are hard. A new line is a regression, so narrow your grammar.
 
 **7 — Close the PM item.** Add `**Implementation:** done` and `**UAT:** pending` to the item's `### HUB-n` section (the owner confirms on the phone), then run `pnpm pm:ship HUB-n --note "<Gym case + contract row>"`. It ticks the row, stamps the Shipped Log and runs the PM checks. Final reply, 4 lines max: class · route reused · files touched · Gym result. Add `Device check pending` because the owner confirms on the phone.
 

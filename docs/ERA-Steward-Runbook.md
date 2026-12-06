@@ -2,63 +2,43 @@
 
 ## Supervise one owner-launched Local delivery
 
-**Current procedure, 22 November 2026.** Ask ERA Steward to recommend one item, watch the Local session you start, review the candidate evidence and prepare your UAT. You keep Start, answers to the delivery agent, testing, acceptance and publication in PM Command Center. BUD-95 is the completed reference run.
+**Current procedure, 3 December 2026 (DLV-187).** Three files, one job each:
 
-### Before the first pilot
+- [ERA-Steward-Prompts.md](ERA-Steward-Prompts.md): what you send Steward, for every situation, and Steward's saved rules.
+- [ERA-Steward-Playbook.md](ERA-Steward-Playbook.md): what Steward reads, when it alerts you, how it reviews, and the exact format of its replies. Steward reads it from Drive on every supervision reply (saved rule 8).
+- This runbook: setup, the Drive fields behind the playbook, and history.
 
-1. **Laptop.** Review and commit the supervisor tooling on `main` before launching a Local delivery. Start checks for a clean `main` checkout. At a break between sessions, restart the existing PM Command Center once to load the updated Drive publisher. Keep the laptop awake, PM running and Drive syncing while you are away. Local controls require the paired laptop browser on loopback. From away, you can operate that browser through your own remote desktop if available. The phone can receive Steward's reports. [Laptop controls](<../ERA Notes/06 - Setup & Onboarding/PM Relay Setup.md#using-the-windows-shortcut>) · [Local owner workflow](Delivery-UAT.md#local-delivery-from-start-to-push--dlv-168)
-2. **Dot.** In your existing private chat with ERA Steward, give it read access to the Drive folder **ERA PM Command Center** and enable notifications for that chat on the phone you will carry. Drive is sufficient for this pilot. A separate coding task, computer connection and the old R44 tunnel are unnecessary. [Google Drive setup](https://help.openai.com/en/articles/10929079-google-drive-app-and-setup-in-chatgpt) · [Dot controls](https://learn.chatgpt.com/docs/dots/controls) · [Dot messaging](https://learn.chatgpt.com/docs/dots/channels)
-3. **Read check.** Ask Steward to open `02 - Delivery Status/status.json` in Drive and quote its `generatedAt`, the newest Local row's run ID and status, or that no Local row is listed. Compare the timestamp with the laptop copy. A snapshot older than ten minutes or marked stale/unavailable warrants one “status unconfirmed” message with the last good time. An empty folder or a search snippet cannot establish that a run ended. Read the current campaign checklist and the recommended item's Master Book criteria from `01 - PM Documentation/PM/`.
+You keep Start, answers to the build, testing, sign-off, merge and shipping in PM Command Center. BUD-95 is the completed reference run.
 
-### Paste before choosing an item
+### Before the first run
 
-> ERA Steward, use the ERA PM Command Center folder in Google Drive as my read-only delivery supervisor. Check the actual status file now and give me its publication time. Recommend one ready item for the best household or business outcome. Give its ID, who benefits, the cost of waiting, the evidence for urgency, any dependency or existing session/candidate, and why it beats your runner-up. Prefer a reviewable small item when the outcomes are close. Cite the checklist and acceptance criteria. I will choose and launch it. Keep this exchange in our private chat. Use Drive directly for status and keep coding, shell and PM actions with me and the delivery runner.
+1. **Laptop.** Commit the supervisor tooling on `main`; Start checks for a clean `main` checkout. Restart PM Command Center at a break whenever `server.restart_needed` is true, so the Drive publisher runs the current code. Keep the laptop awake, PM running and Drive syncing while you are away. Local controls need the paired laptop browser on loopback. [Laptop controls](<../ERA Notes/06 - Setup & Onboarding/PM Relay Setup.md#using-the-windows-shortcut>) · [Local owner workflow](Delivery-UAT.md#local-delivery-from-start-to-push--dlv-168)
+2. **Dot.** Give ERA Steward read access to the Drive folder **ERA PM Command Center**, enable notifications for the private chat on your phone, and paste the saved rules from the prompts file. [Google Drive setup](https://help.openai.com/en/articles/10929079-google-drive-app-and-setup-in-chatgpt) · [Dot controls](https://learn.chatgpt.com/docs/dots/controls) · [Dot messaging](https://learn.chatgpt.com/docs/dots/channels)
+3. **Connection.** Send the "Check the connection" prompt and compare the time it quotes with `status.md` on the laptop.
 
-On 22 November the current sprint index showed its four named items already closed. **HUB-93** was a small Now blocker with a short observable test: asking ERA to add a contact should open a prefilled form. **HUB-119** was the higher-consequence alternative for households relying on offline capture: an old queued write or a sign-in interruption could otherwise lose the operation. Recheck the dated recommendation against today's queue, existing candidates, prerequisites and your priorities. [Current PM index](<../ERA Notes/10 - Project Management/_index.md>) · [HUB-93 criteria](<../ERA Notes/10 - Project Management/Hub & ERA/Hub & ERA — Master Book.md#hub-93>) · [HUB-119 criteria](<../ERA Notes/10 - Project Management/Hub & ERA/Hub & ERA — Master Book.md#hub-119>)
+**Prove the notification once.** After Steward acknowledges a run, leave the chat. At the next real alert, look for a private notification while the chat is idle and compare its run, situation and time with PM. Dot's documented event triggers cover Gmail, Slack and GitHub, and a recurring ChatGPT task runs at most hourly, so a Drive change alone may not wake Steward. If background checks cannot be demonstrated, ask "Check my run." and use PM directly for timely decisions. [Tasks and memory](https://learn.chatgpt.com/docs/dots/tasks-and-memory) · [Scheduled tasks](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt)
 
-### Paste after you press Start
+### What Drive carries for a Local run
 
-In PM, open the chosen item, select **Local**, press **Start** once and copy the `local-…` ID from the session. Replace both placeholders.
-
-> Supervise **<ITEM-ID>**, Local run **<local-run-id>**, until I ship, close it or ask you to stop. Read the exact run from Drive now and repeat its ID, phase and evidence time. Follow only this run. Confirm how you will follow up here while I am away and whether you can check Drive in the background. Interrupt me once for each new blocker, owner question or decision, when the candidate is ready for my tests, and on final closure. A useful alert gives the recorded reason, its time and the one action I need to take. If status goes stale or the run cannot be matched, say “status unconfirmed” once with the last reliable fact. On recovery, read the same ID again.
->
-> When the candidate is ready, read its review document and matching UAT handover. Compare the changed behavior and automated checks with every acceptance criterion. Cite concrete findings, failed or missing evidence, likely regressions and what still needs hands-on testing. Give me a verdict and a short UAT checklist with steps and expected results. If the candidate revision changes, repeat the review against the new head. You may read and advise. I answer questions, authorize fixes, test, sign off and publish. Stop following this session when it closes.
-
-**Prove the notification once.** After Steward acknowledges the exact run, leave the chat. At the next genuine blocker, owner question or UAT-ready transition, look for a private notification while the chat is idle. Compare its run ID, transition and evidence timestamp with PM. Record the receipt time to judge whether the delay works for you. Dot supports ongoing responsibilities and wake-ups, but delivery timing depends on the product, permissions and Drive freshness. The documented event triggers cover Gmail, Slack and GitHub. A fixed recurring ChatGPT task can run at most once per hour. There is no standing schedule in this procedure. If the background read or phone notification cannot be demonstrated, ask **“Check my run now”** when needed and use PM directly for timely decisions. [Personalize your Dot](https://learn.chatgpt.com/training/walkthroughs/personalize-your-dot) · [Tasks and memory](https://learn.chatgpt.com/docs/dots/tasks-and-memory) · [Scheduled tasks](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt)
-
-### Pauses, acceptance findings and revisions (25 November 2026)
-
-`status.json` now leads with `attention`: one entry per run that is not closed, with `state` (`working`, `waiting-owner` or `blocked`), `reason`, `since` and the next owner `action`. `paused` is true when any run waits on the owner or is blocked. `status.md` shows the same as **Now** at the top. For each Local run, `evidence` adds:
+`status.json` leads with `steward` (playbook path, time zone, staleness limit) and `attention`: one entry per open run with `state`, `reason`, `since_local`, `needs_you`, `next`, `link` and `key`. `paused` is true when any run waits on the owner or is blocked. `status.md` shows the same as **Now**. Each Local row in `delivery.runs` adds:
 
 | Field | What it tells Steward |
 | --- | --- |
-| `acceptance.findings` | Only the criteria that stopped Handover (`missed` or `unclear`), with evidence. `acceptance.criteria` keeps the full list, including owner revision notes as `note<n>` criteria. |
-| `revisions` | Each owner revision: note, state, and for a failed one the step, hook stage and decisive lines. A failed or cancelled revision is not counted against the limit; the earlier candidate is restored. |
-| `attempt` | This run's place among the item's Local runs, such as attempt 2 of 2. |
-| `events` | The last supervisor events, one line each, newest last. Tool calls, agent text and chat are never included. |
-| `server.restart_needed` | PM runs server code older than the checkout, so a fix may not be loaded yet. Tell the owner to restart PM at a break. |
-| `uat.failures` | DLV-184: each failed or blocked owner test, with its step, action, expected result, the owner's note and time. A failure sets `attention.reason` to "UAT failed · n of m required", and the next action to "Request changes or Discard". |
+| `brief` | DLV-187. PM's own answer: `headline`, `needs_you`, `next` (the owner action in plain words), `pm_next`, `link`, `timeline` in the owner's clock, and `key`, which changes exactly when the situation does. |
+| `settings`, `branch` | Executor, model, effort and branch. |
+| `evidence.work` | The item's Master Book section and checklist row. |
+| `evidence.checks[]` | Per check: timing, `reused` (Seal hook), `scope` (`related` or `full`), file and test counts, failing test names, lint and TypeScript counts, and the Gym's misses, unrecorded replays and decision. Raw output stays on the laptop. |
+| `evidence.warnings` | DLV-186. Gaps PM computed: related-only tests, skipped tests, failed checks, new Gym misses, the item's missed Gym cases, risk flags, added-line red flags, migrations, API and shared-code changes, files with no excerpt, main drift, uncommitted main edits and other open runs in the same files, open questions, and that owner testing writes real household data. |
+| `evidence.risk`, `evidence.regression`, `evidence.reviewer`, `evidence.acceptance` | Risk-classifier flags, the regression proof, and the AI check with its model and cost. The AI check is advice, never a sign-off. |
+| `evidence.session`, `evidence.cost_usd` | Builder segments, start and finish, tokens, provider-reported cost and its final summary. |
+| `evidence.activity`, `evidence.narration` | Tool-call counts, last activity time and the builder's last 25 narration lines. Narration and the final summary are claims, not evidence. |
+| `evidence.questions`, `evidence.owner_messages` | Questions the build asked with options and answers, and your messages. |
+| `evidence.timeline`, `evidence.events` | Milestones from the whole run, and the last 40 supervisor events (successful Git steps left out). |
+| `evidence.revisions`, `evidence.attempt` | Each owner revision with its note and, for a failed one, the step and detail; this run's place among the item's Local runs. |
+| `evidence.uat` | Your test: state, passed of required, the frozen scenarios inline, and each failure with your note (DLV-184). |
+| `server.restart_needed` | PM runs older server code than the checkout. |
 
-The review document repeats these under **Now**, **Revisions**, **Acceptance check** and **Recent supervisor events**.
-
-**Paste into an existing supervision chat** to use them:
-
-> Read `attention` and `paused` in `02 - Delivery Status/status.json` first. For my run, alert me once on each change of `attention.state` or `attention.reason`. On an acceptance pause, list each item in `evidence.acceptance.findings` with its evidence. On a failed revision, give its step, stage and failure detail from `evidence.revisions`. On a failed UAT, list each entry in `evidence.uat.failures` with my note, and review the next candidate once Request changes has built it. If `server.restart_needed` is true, tell me once that PM must be restarted.
-
-### What a pre-UAT review must contain
-
-| Read | What Steward should give you |
-| --- | --- |
-| The exact Local row in `02 - Delivery Status/status.json` | Item, run ID, phase, evidence time, and any owner action for this run. A new heartbeat alone establishes mirror freshness. |
-| The row's `evidence.review_document` in `05 - Session Review/<local-run-id>.md` | Candidate base and head, relevant changed files and lines visible in the packet, what changed for the user, and a concrete failure mode to test. Call out missing, omitted or truncated evidence. Report a suspected defect with its trigger, likely effect and the evidence that supports it. |
-| Recorded host checks and matching UAT handover | For each acceptance criterion, identify the relevant check and what it establishes at this head. Test exit codes can support automated verification. Unobserved behavior remains for manual UAT. Match the handover ID and source revision. A previous attempt for the same item may have a different head. |
-| Steps for the owner | Give a **ready for UAT**, **changes needed**, or **insufficient evidence** verdict. Include setup, a normal action, a regression or failure case, expected observations and cleanup in a test environment where needed. Send the summary here. The owner records the actual result in PM and chooses whether to accept and publish. |
-
-For HUB-93, an owner might enter “Add Pilot Contact as a contact,” verify that the form contains that name, cancel and confirm no contact was created. Repeat in a test household, complete the details, save once and verify one matching contact with those details. For a confirmed defect, request changes in PM and repeat the affected checks on the next candidate. [HUB-93 owner report](<../ERA Notes/10 - Project Management/Hub & ERA/Hub & ERA — Master Book.md#hub-93>)
-
-`05 - Session Review` holds temporary review evidence for active Local sessions and sessions awaiting review or action. After closure or shipment, the publisher retires the generated packet. With no eligible sessions it should contain no generated files. A fresh status row or PM receipt establishes the outcome. A missing packet alone cannot prove a ship.
-
-BUD-95 illustrates why the records matter. Its Local workspace was discarded, its owner accepted all three UAT scenarios on candidate `faa3630a`, and the Budget Shipped Log separately records BUD-95 on 22 November. Report each fact using its own receipt. [BUD-95 sign-off evidence](<../ERA Notes/10 - Project Management/Delivery/Delivery — Master Book.md#dlv-167>) · [Budget Shipped Log](<../ERA Notes/10 - Project Management/Budget/Budget — Master Book.md#shipped-log>)
+The review in `05 - Session Review/<run>.md` starts with **Owner brief** and **Warnings**, then the same facts plus the item's Gym cases and every changed file with prioritised excerpts. The publisher retires it after the run closes; a missing review never proves a ship.
 
 ### What the previous pilot taught us
 

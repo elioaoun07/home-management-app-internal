@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { handover } from "./local-board-fixtures";
 import type { LocalRunView } from "../../scripts/pm/app/LocalDelivery";
 import { buildTimeline, sceneAt } from "../../scripts/pm/app/localRunScene";
 import { localRunAttention } from "../../scripts/pm/app/localRunAttention";
@@ -87,9 +88,7 @@ describe("R123 board HUD", () => {
     const controls = html.slice(html.indexOf('data-layer="motion"'));
     expect(controls).toContain('data-zone="think" aria-current="step"');
     expect(controls).not.toContain('class="board-current-trace"');
-    const shelf = html.indexOf('class="board-readouts"');
-    expect(html.slice(0, shelf)).not.toContain("foundry-command-chip");
-    expect(html.slice(shelf)).toContain('title="SAY ERA update"');
+    expect(html).not.toContain('class="board-readouts"');
   });
   it("disables a blocked primary action while retaining local SQL acknowledgement", () => {
     const item = {
@@ -108,15 +107,12 @@ describe("R123 board HUD", () => {
     expect(html).toContain('class="primary" disabled=""');
     expect(html).toContain('class="secondary" aria-pressed="false"');
   });
-  it("keeps the eleven-zone track and the one title above separate board and rail regions", () => {
+  it("keeps one item title and a navigation footer around the board", () => {
     const html = markup(run());
-    expect(html.match(/aria-label="Delivery stages"/gu)).toHaveLength(1);
-    expect(html.match(/<i data-zone=/gu)).toHaveLength(11);
     expect(html.match(/<h1 /gu)).toHaveLength(1);
     expect(html).toContain(">HUD fixture</h1>");
-    for (const label of ["SETUP", "BUILD", "VERIFY", "TEST", "SHIP"])
-      expect(html).toContain(`>${label}</b>`);
-    expect(html).toContain("2/11 complete");
+    expect(html).not.toContain('class="board-zone-track"');
+    expect(html).toContain('aria-label="Run controls"');
     expect(html).toContain('class="board-hud"');
     expect(html).toContain('class="board-rail"');
     expect(html).not.toContain('class="foundry-mission"');
@@ -124,23 +120,36 @@ describe("R123 board HUD", () => {
   });
   it("keeps actions in the attention rail and settings behind its trigger", () => {
     const html = markup(run());
-    expect(html).toContain('aria-label="Settings" aria-haspopup="dialog"');
-    expect(html).toContain("NEEDS YOU");
-    expect(html).toContain(">Brief</h3>");
-    expect(html).toContain(">Open</button>");
+    expect(html).toMatch(/aria-label="More"[^>]+aria-haspopup="dialog"/u);
+    expect(html).toContain("No pending tasks");
+    expect(html).not.toContain('class="board-attention-card"');
     expect(html).toMatch(
       /<footer class="run-game-commandbar"[^>]*><button>Cancel<\/button><\/footer>/u,
     );
     expect(html).not.toContain("Recorded owner objective");
   });
-  it("keeps telemetry factual without printing a terminal or old narration on mount", () => {
+  it("puts pending tasks before the closed report and gives test steps one navigation target", () => {
+    const value = run({
+      phase: "uat-ready",
+      head: "candidate",
+      activity: [row(1, "message", "Recorded summary"), row(2, "status", "Ready for owner UAT")],
+      handover: { ...handover(), handover_id: "fixture", summary: "Owner handover" },
+    });
+    const html = markup(value);
+    expect(html).toContain('class="board-task-link" href="#/delivery/test/fixture"');
+    expect(html.indexOf('data-kind="test"')).toBeLessThan(html.indexOf('<details class="board-run-report">'));
+    expect(html).toContain("Owner handover");
+    expect(html).not.toContain("Open in activity");
+    expect(html).not.toMatch(/class="board-attention-card"[^>]*data-kind="(?:changes|plan|summary)"/u);
+  });
+  it("keeps telemetry behind Recorder and leaves old narration off the board on mount", () => {
     const activity = [
       row(0, "status", "Native session started"),
       row(1, "command", "pnpm recorded"),
       row(2, "message", "Recorded narration"),
     ];
     const html = markup(run({ activity }));
-    expect(html).toContain("<b>1</b> commands");
+    expect(html).not.toContain('class="board-telemetry"');
     expect(html).not.toContain("pnpm recorded");
     expect(html).not.toContain('data-text="Recorded narration"');
     expect(html).not.toContain("Thinking about");

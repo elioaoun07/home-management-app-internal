@@ -107,6 +107,20 @@ it("DLV-181 counts a related run only with its own proof", () => {
   expect(sealedChecks([{ stage: "tests", at, lines: ["No test files found, exiting with code 0"] }], later).test).toBeUndefined();
 });
 
+it("DLV-186 keeps the Gym's report and misses when long output is trimmed", () => {
+  const at = "2026-12-03T10:40:25.986Z", later = "2026-12-03T10:41:06.900Z";
+  const lines = ["**Decision (plan §7): keep-miss-only**", "- model responses not recorded (A: 12, C: 3 unrecorded)",
+    "  B ✗ export-070 \"Racha to transfer 200$\" → handed_off {}", "x".repeat(5000), " Test Files  38 passed (38)"];
+  const stdout = sealedChecks([{ stage: "tests", at, lines, related: true }, { stage: "lint", at: later, lines: [] }], later).test?.stdout ?? "";
+  expect(stdout).toContain("Decision (plan §7): keep-miss-only");
+  expect(stdout).toContain("not recorded (A: 12, C: 3 unrecorded)");
+  expect(stdout).toContain("B ✗ export-070");
+  expect(stdout).toContain("Test Files  38 passed (38)");
+  // Short output is kept whole, so nothing is repeated.
+  const short = sealedChecks([{ stage: "tests", at, lines: [lines[2], lines[4]], related: true }], later).test?.stdout ?? "";
+  expect(short.split("B ✗").length).toBe(2);
+});
+
 it("reuses only steps a successful hook proved, and never spawns a reused check", async () => {
   const at = "2026-11-25T20:00:00.000Z", later = "2026-11-25T20:05:00.000Z";
   const failedSuite = [{ stage: "typecheck", at, lines: [] }, { stage: "tests", at: later, lines: [" Test Files  1 failed | 2 passed (3)"] }];

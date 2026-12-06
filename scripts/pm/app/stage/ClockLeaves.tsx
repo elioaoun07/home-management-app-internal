@@ -37,16 +37,6 @@ export function BoardClock({
     </>
   );
 }
-export function AttentionAge({ since }: { since: number | null }) {
-  const now = useBoardNow();
-  if (since === null) return null;
-  const minutes = Math.max(0, Math.floor((now - since) / 60000));
-  return (
-    <time>
-      {minutes >= 60 ? `${Math.floor(minutes / 60)}h` : `${minutes}m`}
-    </time>
-  );
-}
 export function BoardTelemetry({
   scene,
   timeline,

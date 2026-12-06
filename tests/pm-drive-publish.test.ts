@@ -22,6 +22,7 @@ import {
   selectVault,
 } from "../scripts/pm/drive-publish.mjs";
 import { bindDirect, bindRun, freezeHandover, listUat, recordResult, submitFeedback } from "../scripts/delivery-v2/uat.mjs";
+import { localTime, ownerBrief } from "../scripts/pm/drive-local-status.mjs";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any;
@@ -154,8 +155,8 @@ describe("temporary Local session review", () => {
     expect(review).toContain(run.evidence.head);
     expect(review).toContain("typecheck · pass · exit 0");
     expect(review).toContain("Frozen handover r1");
-    expect(review).toContain("src/accidental.ts (content withheld)");
-    expect(review).toContain("src/oversized.ts (unavailable or exceeds file limit)");
+    expect(review).toMatch(/src\/accidental\.ts · \+1 −0 \(content withheld by the credential scan\)/u);
+    expect(review).toMatch(/src\/oversized\.ts · \+1 −0 \(over the per-file limit\)/u);
     expect(review).not.toMatch(/PRIVATE FIXTURE|PRIVATE ENV|UNCOMMITTED|BIG PATCH|ghp_/u);
     expect(JSON.stringify(publisher.state())).not.toContain("export const value");
     // A refreshed head invalidates the frozen handover and cached comparison.
@@ -189,8 +190,9 @@ describe("temporary Local session review", () => {
     expect(result.status.delivery.runs[0].evidence.uat).toMatchObject({ state: "needs-changes", passed: 0, required: 2, open_reports: 0,
       failures: [{ scenario_id: "S1", title: "Timed chore", required: true, result: "fail", step: 1, action: "Type: add a chore at 6pm",
         expected: "Added with Undo", note: "Only a Chores card", at: "2026-11-28T17:34:44.982Z" }] });
-    expect(result.status.attention).toEqual([{ run_id: id, work_id: "BUD-95", state: "waiting-owner", reason: "UAT failed · 1 of 2 required",
-      since: "2026-11-28T17:34:44.982Z", action: "Request changes or Discard" }]);
+    expect(result.status.attention).toEqual([expect.objectContaining({ run_id: id, work_id: "BUD-95", state: "waiting-owner", reason: "UAT failed · 1 of 2 required",
+      since: "2026-11-28T17:34:44.982Z", action: "Request changes or Discard", needs_you: true,
+      next: "Your test failed. Request changes sends your notes to the builder as the fix list; Discard ends the run." })]);
     expect(result.status.paused).toBe(true);
     expect(result.status.pendingOwnerActions).toContainEqual(expect.objectContaining({ run_id: id, label: "Request changes or Discard" }));
     const now = readFileSync(join(drive, FOLDERS.status, "status.md"), "utf8");
@@ -200,6 +202,95 @@ describe("temporary Local session review", () => {
     expect(readFileSync(target(), "utf8")).toContain("- fail · Timed chore · step 1: Type: add a chore at 6pm → expected: Added with Undo — Owner: Only a Chores card");
     publisher.stop();
   });
+
+  // DLV-186 (HUB-117, 2026-12-03): Steward called the Gym replay missing and the tests passed. The Gym had run
+  // in Seal over related files only, and the risk classifier had flagged the shared route. Drive showed neither.
+  it("puts computed warnings first, the item's Gym cases with their result, red flags, every file and prioritised excerpts", async () => {
+    const repo = join(base, "fixture");
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.test",
+      "-c", "commit.gpgsign=false", "-c", "core.hooksPath=.no-hooks", ...args], { cwd: repo, encoding: "utf8" }).trim();
+    git("init", "--quiet", "-b", "main");
+    const gymRow = (id: string, source: string) => JSON.stringify({ id, source, turns: ["Location for " + id], expect: { outcome: "done" } });
+    put(join(repo, "src", "app", "api", "items", "route.ts"), "export const a = 1;\n");
+    put(join(repo, "src", "features", "era", "turn.ts"), "export const t = 1;\n");
+    put(join(repo, "src", "features", "era", "zeta.ts"), "export const z = 1;\n");
+    put(join(repo, "tests", "era-gym", "reports.jsonl"), gymRow("report-hub-1", "HUB-1") + "\n");
+    put(join(repo, "tests", "era-gym", "known-misses.json"), JSON.stringify({ B: ["budget-011"] }));
+    put(join(repo, "tests", "a.test.ts"), "it('x', () => {});\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const baseRev = git("rev-parse", "HEAD");
+    git("checkout", "-qb", "candidate");
+    put(join(repo, "src", "app", "api", "items", "route.ts"), "export const a = 2;\nconst r = await fetch('/x');\n");
+    put(join(repo, "src", "features", "era", "zeta.ts"), "export const z = 2;\n");
+    put(join(repo, "src", "features", "era", "turn.ts"), "export const t = 2;\n");
+    put(join(repo, "migrations", "2026-12-03_add.sql"), "alter table x add column y int;\n");
+    put(join(repo, "tests", "a.test.ts"), "it.skip('x', () => {});\n");
+    put(join(repo, "tests", "era-gym", "reports.jsonl"), [gymRow("report-hub-1", "HUB-1"), gymRow("report-hub-1-b", "HUB-1"), gymRow("other", "HUB-2")].join("\n") + "\n");
+    git("add", ".");
+    git("commit", "-qm", "Build HUB-1");
+    const headRev = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main");
+    put(join(repo, "src", "features", "era", "zeta.ts"), "export const z = 3;\n");
+    git("commit", "-qam", "main moves");
+    put(join(repo, "src", "features", "era", "turn.ts"), "UNCOMMITTED MAIN EDIT\n");
+    const gym = { complete: true, unrecorded: "A: 1", decision: null, miss_count: 2,
+      misses: [{ id: "budget-011", turn: "show my expenses", outcome: "no_action" }, { id: "report-hub-1-b", turn: "Location", outcome: "no_action" }] };
+    const run: Loose = { ...active(), work_id: "HUB-1", phase: "uat-ready", settings: { executor: "claude", model: "claude-sonnet-5-5", effort: null },
+      attention: { state: "waiting-owner", reason: "Ready for owner UAT", since: "2026-12-03T10:43:08.761Z", action: "Review candidate and UAT" } };
+    Object.assign(run.evidence, { base: baseRev, head: headRev,
+      checks: [{ name: "test", state: "pass", exit: 0, reused: "seal-hook-related", scope: "related", tests: { passed: 10, skipped: 2 }, gym }],
+      risk: { required: true, reviewed: false, flagged: [{ path: "src/app/api/items/route.ts", domains: ["auth-household"] }] },
+      work: { campaign: "Hub & ERA", book: "Hub & ERA/Book.md", brief: "**Outcome:** x\n- **Reading guide:** start at `src/features/era/turn.ts`" },
+      questions: [{ id: "q1", state: "open", questions: [{ header: "Scope", question: "Which event?", options: ["First", "Second"], multi: false }], answers: null }],
+      narration: [{ at: "2026-12-03T10:00:00Z", text: "I could not run ESLint." }],
+      session: { segments: 1, status: "finished", outcome: "succeeded", usage: { input: 1, cached_input: 2, cache_creation: 3, output: 4, cost_usd: 7.32 }, native_messages: 9, final_text: "# Done\nAll good." } });
+    const sibling: Loose = { ...active(other), work_id: "HUB-2", phase: "building" };
+    Object.assign(sibling.evidence, { base: baseRev, head: headRev });
+    const { publisher } = build({ delivery: observed(run, sibling), publisher: { root: repo, timeZone: "Asia/Beirut" } });
+    const result: Loose = await publisher.publishNow();
+    expect(result.ok).toBe(true);
+    const review = readFileSync(target(), "utf8");
+    // DLV-187: the owner brief comes first, in the owner's clock, with the one thing to do and where.
+    expect(review.indexOf("## Owner brief")).toBeLessThan(review.indexOf("## Warnings"));
+    expect(review).toContain("**HUB-1 · Needs you · Ready for owner UAT** · since Thu 3 Dec, 12:43 (Asia/Beirut)");
+    expect(review).toContain("- Needs you: yes · Answer the build's question in PM: Which event?");
+    expect(review).toContain(`- Open in PM (laptop): http://127.0.0.1:4317/#/delivery/run/${id}`);
+    expect(result.status.steward).toMatchObject({ playbook: "01 - PM Documentation/Docs/ERA-Steward-Playbook.md", time_zone: "Asia/Beirut", stale_after_minutes: 10 });
+    expect(result.status.attention[0]).toMatchObject({ run_id: id, needs_you: true, key: expect.stringMatching(/^[0-9a-f]{12}$/u),
+      next: "Answer the build's question in PM: Which event?", link: `http://127.0.0.1:4317/#/delivery/run/${id}` });
+    const warnings = review.slice(review.indexOf("## Warnings"), review.indexOf("\n## ", review.indexOf("## Warnings") + 5));
+    for (const expected of ["related to the change", "2 tests skipped", "Risk flag: src/app/api/items/route.ts (auth-household), not yet reviewed",
+      "Migration changed: the owner runs the SQL", "raw fetch( in src/", "src/app/api/items/route.ts:2", "Skipped, focused or todo test", "tests/a.test.ts:1",
+      "outside the known list (candidate): report-hub-1-b", "This item's Gym cases missed: report-hub-1-b", "main moved 1 commits", "src/features/era/zeta.ts",
+      "uncommitted edits in this candidate's files (src/features/era/turn.ts)", `Open run ${other} (HUB-2) changes the same files`, "waiting on 1 owner question", "no disposable database"])
+      expect(warnings).toContain(expected);
+    expect(review).toContain("Builder: claude · claude-sonnet-5-5");
+    expect(review).toContain("- Scope: Which event? — options: First / Second");
+    expect(review).toContain("> - **Reading guide:** start at `src/features/era/turn.ts`");
+    expect(review).toContain("### Agent narration (the agent's own claims, not evidence)");
+    expect(review).toContain("    # Done");
+    expect(review).toContain("$7.32 (provider-reported, not a bill)");
+    expect(review).toContain("- pass · report-hub-1 · \"Location for report-hub-1\"");
+    expect(review).toContain("- miss → no_action · report-hub-1-b (new)");
+    expect(review).not.toContain("· other ·");
+    expect(review).toContain("- ✗ budget-011 \"show my expenses\" → no_action · known");
+    expect(review).toContain("- M src/app/api/items/route.ts · +2 −1");
+    expect(review).toMatch(/Commits:\n\n- [0-9a-f]+\tBuild HUB-1/u);
+    // Risk-flagged first, then migrations, then the file the brief names, then other source, then tests.
+    const order = ["src/app/api/items/route.ts", "migrations/2026-12-03_add.sql", "src/features/era/turn.ts", "src/features/era/zeta.ts", "tests/a.test.ts"]
+      .map(path => review.indexOf("### " + path));
+    expect(order.every(index => index > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(review).not.toContain("UNCOMMITTED MAIN EDIT");
+    expect(result.status.delivery.runs[0].evidence.warnings).toEqual(expect.arrayContaining([expect.stringContaining("Risk flag")]));
+    const now = readFileSync(join(drive, FOLDERS.status, "status.md"), "utf8");
+    expect(now).toContain("  - Question for the owner: Which event? — First / Second");
+    expect(now).toContain("  - Warning: Risk flag: src/app/api/items/route.ts");
+    expect(now).toContain(`  - Review: ${FOLDERS.review}/${id}.md`);
+    publisher.stop();
+  }, 60_000);
 
   it("keeps an active or blocked run through an outage and prunes only closed packets on recovery and restart", async () => {
     const running = active(), blocked = { ...active(other), phase: "parked" };
@@ -316,6 +407,93 @@ describe("delivery status", () => {
     expect(read()).toMatchObject({ phase: "CLOSED/discarded", ownerActions: [], evidence: { review_document: null,
       merged_at: "2026-11-22T12:00:00Z", pushed_commit: null, handover_id: record.handover_id } });
     expect(JSON.stringify(read())).not.toContain("private check output");
+  });
+
+  // DLV-186: everything PM records about an open session, scanned and without the worktree or home path.
+  it("projects the builder, usage, parsed checks, risk, brief, regression, activity, narration and conversation of an open Local run", () => {
+    const run_id = "local-22222222-2222-4222-8222-222222222222";
+    const workspace = "C:\\Users\\someone\\WebApp\\budget-app-delivery\\HUB-1";
+    const key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123";
+    const record = { lane: "local", phase: "uat-ready", head: "a".repeat(40), base: "b".repeat(40), workspace, branch: "delivery/HUB-1",
+      work: { id: "HUB-1", title: "ERA sets a location", campaign: "Hub & ERA", book: "Hub & ERA/Book.md", row: "**HUB-1** row", brief: "**Outcome:** x\n\n- **Acceptance:** y" },
+      settings: { executor: "claude", model: "claude-sonnet-5-5", effort: null },
+      risk: { version: "local-risk@1", required: true, flagged: [{ path: "src/app/api/items/[id]/route.ts", domains: ["auth-household"] }] },
+      checks: [
+        { name: "typecheck", exit: 0, stdout: "Passed in the Seal commit hook on this commit.\n", reused: "seal-hook", started_at: "2026-12-03T10:38:40Z", finished_at: "2026-12-03T10:40:26Z" },
+        { name: "test", exit: 0, reused: "seal-hook-related", stdout: "related only\nB ✗ budget-011 \"show my expenses\" → no_action {}\nnot recorded (A: 12)\n Test Files  38 passed (38)\n      Tests  686 passed | 13 skipped (699)\nprivate check output" },
+        { name: "lint", exit: 0, stdout: "✖ 972 problems (0 errors, 972 warnings)" },
+      ],
+      acceptance: { state: "passed", criteria: [], head: "a".repeat(40),
+        regression: [{ test: "src/x.test.ts", name: "x > y", state: "met", base: { status: "failed", message: `AssertionError at ${workspace}\\src\\x.test.ts:1` }, head: { status: "passed", message: "" } }],
+        reviewer: { executor: "claude", model: "claude-sonnet-5-5", usage: { input: 8, cachedInput: 10, cacheCreation: 2, output: 3, costUsd: 0.3504 } } },
+      candidates: [{ n: 1, head: "a".repeat(40), sealed_at: "2026-12-03T10:42:10Z", source: "build", outcome: "handed-over" }] };
+    const row = { run_id, work_id: "HUB-1", lifecycle: "ACTIVE", closed_outcome: null, base_manifest_json: JSON.stringify(record) };
+    const jobs = [
+      { job_id: run_id, status: "finished", dispatch_started_at: "2026-12-03T10:26:27Z", settled_at: "2026-12-03T10:30:00Z",
+        observations_json: JSON.stringify({ usage: { input: 100, cachedInput: 1000, cacheCreation: 10, output: 50, costUsd: 5 }, nativeMessageCount: 300 }) },
+      { job_id: run_id + ":r1", status: "finished", settled_at: "2026-12-03T10:38:20Z",
+        observations_json: JSON.stringify({ usage: { input: 78, cachedInput: 500, cacheCreation: 5, output: 27, costUsd: 2.32 }, nativeMessageCount: 372, finalText: `Done in ${workspace}\\src.\n\nI had no shell.` }) },
+    ];
+    const { store } = fakeStore({ listRuns: () => [row], listJobs: () => jobs });
+    const live = { active: false, attempt: { n: 1, of: 1 }, events: [{ at: "2026-12-03T10:25:17Z", text: `Git exit 0 · ["git","worktree","add","${workspace.replace(/\\/gu, "\\\\")}"]` }],
+      activity: { tools: { Read: 53, Edit: 42 }, messages: 30, subagent_messages: 2, last_at: "2026-12-03T10:38:15Z" },
+      narration: [{ at: "2026-12-03T10:37:34Z", text: "I can't run ESLint here " + key }],
+      questions: [{ id: "toolu_1", state: "answered", asked_at: "2026-12-03T10:30:00Z", answered_at: "2026-12-03T10:31:00Z",
+        questions: [{ header: "Scope", question: "Which event?", options: [{ label: "First" }, { label: "Second" }], multiSelect: false }], answers: { "Which event?": "First" } }],
+      messages: [{ at: "2026-12-03T10:32:00Z", text: "Use the later one", delivered_at: "2026-12-03T10:32:05Z" }] };
+    const run = readDeliveryFromStore(store, { localSummaries: () => [{ run_id, ...live }] }).runs[0] as Loose;
+    expect(run).toMatchObject({ settings: { executor: "claude", model: "claude-sonnet-5-5", effort: null }, branch: "delivery/HUB-1" });
+    expect(run.evidence).toMatchObject({
+      checks: [
+        { name: "typecheck", reused: "seal-hook", duration_s: 106, typescript_errors: 0 },
+        { name: "test", reused: "seal-hook-related", scope: "related", files: { passed: 38 }, tests: { passed: 686, skipped: 13 },
+          gym: { complete: true, unrecorded: "A: 12", miss_count: 1, misses: [{ id: "budget-011", turn: "show my expenses", outcome: "no_action" }] } },
+        { name: "lint", lint: { errors: 0, warnings: 972 } },
+      ],
+      work: { id: "HUB-1", campaign: "Hub & ERA", brief: "**Outcome:** x\n\n- **Acceptance:** y" },
+      risk: { required: true, reviewed: false, flagged: [{ path: "src/app/api/items/[id]/route.ts", domains: ["auth-household"] }] },
+      regression: [{ name: "x > y", state: "met", base: { status: "failed" }, head: { status: "passed" } }],
+      reviewer: { model: "claude-sonnet-5-5", usage: { input: 8, cached_input: 10, cache_creation: 2, output: 3, cost_usd: 0.35 } },
+      session: { segments: 2, status: "finished", started_at: "2026-12-03T10:26:27Z", settled_at: "2026-12-03T10:38:20Z", native_messages: 672,
+        usage: { input: 178, cached_input: 1500, cache_creation: 15, output: 77, cost_usd: 7.32 } },
+      cost_usd: 7.67,
+      activity: { tools: { Read: 53, Edit: 42 }, messages: 30, subagent_messages: 2, last_at: "2026-12-03T10:38:15Z" },
+      questions: [{ state: "answered", questions: [{ header: "Scope", question: "Which event?", options: ["First", "Second"], multi: false }], answers: [{ question: "Which event?", answer: "First" }] }],
+      owner_messages: [{ text: "Use the later one", delivered_at: "2026-12-03T10:32:05Z" }],
+      candidates: [{ n: 1, source: "build", outcome: "handed-over" }],
+    });
+    expect(run.evidence.session.final_text).toBe("Done in src.\n\nI had no shell.");
+    expect(run.evidence.events[0].text).toBe("Git exit 0 · [\"git\",\"worktree\",\"add\",\"\"]");
+    expect(run.evidence.regression[0].base.message).toBe("AssertionError at src\\x.test.ts:1");
+    expect(run.evidence.narration).toEqual([{ at: "2026-12-03T10:37:34Z", text: "[withheld by the credential scan]" }]);
+    const json = JSON.stringify(run);
+    for (const leak of ["someone", "budget-app-delivery", "private check output", key]) expect(json).not.toContain(leak);
+    // A closed run keeps its checks but drops the session detail.
+    row.lifecycle = "CLOSED";
+    const closed = readDeliveryFromStore(store, { localSummaries: () => [{ run_id, ...live }] }).runs[0] as Loose;
+    expect(closed.evidence.narration).toBeUndefined();
+    expect(closed.evidence.checks[1].gym.misses).toEqual([]);
+  });
+
+  // DLV-187: one deterministic answer to "what is happening, does it need me, what do I do".
+  it("briefs the owner in their clock, and changes the key only when the situation changes", () => {
+    const options = { timeZone: "Asia/Beirut", pmUrl: "http://127.0.0.1:4317" };
+    const run: Loose = { run_id: "local-x", work_id: "HUB-117", phase: "uat-ready", ownerActions: [],
+      attention: { state: "waiting-owner", reason: "Ready for owner UAT", since: "2026-12-03T10:43:08.761Z", action: "Review candidate and UAT" },
+      evidence: { head: "a".repeat(40), activity: { last_at: "2026-12-03T10:38:15Z" }, timeline: [
+        { at: "2026-12-03T10:25:17Z", step: "Preparing" }, { at: "2026-12-03T10:26:27Z", step: "Builder started" },
+        { at: "2026-12-03T10:41:20Z", step: "Checking" }, { at: "2026-12-03T10:41:21Z", step: "Checking" }, { at: "2026-12-03T10:43:08Z", step: "Ready for your test" }] } };
+    const brief = ownerBrief(run, options) as Loose;
+    expect(brief).toMatchObject({ headline: "HUB-117 · Needs you · Ready for owner UAT", since_local: "Thu 3 Dec, 12:43", needs_you: true,
+      next: expect.stringContaining("Test the candidate"), pm_next: "PM waits for you.", link: "http://127.0.0.1:4317/#/delivery/run/local-x",
+      last_activity_local: "Thu 3 Dec, 12:38",
+      timeline: ["Thu 3 Dec, 12:25 Preparing", "12:26 Builder started", "12:41 Checking", "12:43 Ready for your test"] });
+    expect((ownerBrief({ ...run, evidence: { ...run.evidence, activity: { last_at: "2026-12-03T11:00:00Z" } } }, options) as Loose).key).toBe(brief.key);
+    expect((ownerBrief({ ...run, attention: { ...run.attention, reason: "UAT failed · 1 of 2 required", action: "Request changes or Discard" } }, options) as Loose)).toMatchObject({
+      key: expect.not.stringMatching(brief.key), next: expect.stringContaining("Request changes sends your notes") });
+    const working = ownerBrief({ ...run, attention: { state: "working", reason: "Building", since: run.attention.since, action: null } }, options) as Loose;
+    expect(working).toMatchObject({ needs_you: false, next: null, pm_next: "PM is busy (Building). Nothing is needed from you yet." });
+    expect(localTime("not a time", "Asia/Beirut")).toBeNull();
   });
 
   it("leaves historical cancelled questions and applied results out of pending owner actions", () => {

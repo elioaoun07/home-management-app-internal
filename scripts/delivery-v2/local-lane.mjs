@@ -11,15 +11,16 @@ import { validateRunSettings } from "./adapters/registry.mjs";
 import { loadExecutionPolicy } from "./policy.mjs";
 import { makeJobRequest } from "./adapters/adapter.mjs";
 import { parseWorkItems } from "./work-ref.mjs";
+import { acceptanceOf } from "./era-action.mjs";
 import { idSection } from "../pm/shared/work-id.mjs";
 import { bindDirect, freezeHandover, uatFindings, validateContent, viewOne } from "./uat.mjs";
 import { REGRESSION_INSTRUCTION, REVISION_LIMIT, SEAL_INSTRUCTION, UAT_CRITERION, acceptanceCriteria, acceptanceInstruction, decideAcceptance,
   findingsOf, isBugItem, noteCriteria, parseVerdict, regressionDeclarations, regressionVerdict, revisionPreamble, revisionSpent, revisionsUsed,
   runRegressions, sealRepairPrompt, uatCriteria } from "./local-acceptance.mjs";
-import { applyCopy, createPublication, obstructedCopyPath, prepareCopy } from "./local-publication.mjs";
+import { createPublication, obstructedCopyPath } from "./local-publication.mjs";
+import { createIntegration } from "./local-integration.mjs";
 import { localMessageBodies, normalizeAnswers, normalizeMessage, normalizeQuestion, projectQuestions, readLedger, resumePrompt, writeLedger } from "./local-questions.mjs";
 import { createPreviews } from "./local-preview.mjs";
-import { needsRefreshPlan, refreshCandidate, refreshPlan } from "./local-refresh.mjs";
 import { createLocalStorage, individualDiscard } from "./local-storage.mjs";
 import { BUILD_INFO, hasTypecheckCache, saveTypecheckCache, seedTypecheckCache } from "./typecheck-cache.mjs";
 import { fileURLToPath } from "node:url";
@@ -33,6 +34,7 @@ const at = () => new Date().toISOString();
 const PM = "ERA Notes/10 - Project Management";
 /** Phases a supervisor task drives; without one they read as interrupted. */
 const WORKING_PHASES = ["preparing", "building", "checking", "accepting"];
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const trimTail = (value, max = 4000) => typeof value === "string" && value.length > max ? value.slice(-max) : value;
 const HOOK_STAGES = new Map([
   ["Checking AI guidance docs...", "docs"],
@@ -56,6 +58,20 @@ export const SEAL_TEST_ENV = Object.freeze({ ERA_SEAL_TESTS: "related" });
 const FULL_PROOF = /^\s*Test Files\s+\d+ passed/mu;
 const RELATED_PROOF = /^\s*Test Files\s+\d+ passed|No test files found|^Related tests: none/mu;
 const RELATED_NOTE = "Passed in the Seal commit hook on this commit: tests related to the changed files only. The full suite runs when the merge is committed on main.\n";
+const GYM_LINE = /^\s*B ✗ |not recorded \(|Decision \(plan §7\)/u;
+/** Supervisor events → the owner's timeline. "=" keeps the event's own words. */
+const MILESTONES = [
+  [/^Installing dependencies/u, "Preparing"], [/^Native session started/u, "Builder started"], [/^Session resumed/u, "Builder resumed"],
+  [/^Question:/u, "Asked you a question"], [/^Owner answered/u, "You answered"], [/^Owner message/u, "You sent a message"],
+  [/^Committing candidate/u, "Sealing"], [/^Seal refused|^Seal still refused/u, "="], [/^Seal fix turn started/u, "Fixing the Seal refusal"],
+  [/^Host checks started/u, "Checking"], [/^Acceptance check started/u, "AI check"], [/^Test steps incomplete/u, "="],
+  [/^Ready for owner UAT|^Refreshed candidate ready/u, "Ready for your test"], [/^Owner started testing/u, "You started testing"],
+  [/^Owner requested changes/u, "You requested changes"], [/^Revision \d+ /u, "="],
+  // DLV-193: the merge is prepared after sign-off and landed by the owner.
+  [/^Preparing merge|^Merge requested/u, "Preparing merge"], [/^Merge · AI /u, "="], [/^Merge ready/u, "Merge ready"],
+  [/^Merge failed|^Merge stopped/u, "="], [/^Owner merged/u, "Merged"],
+  [/^Owner stopped|^Owner cancelled/u, "Stopped"], [/^Pushed/u, "Pushed"], [/^Delivery files archived and cleaned/u, "Cleaned up"],
+];
 /** DLV-177: host checks a successful Seal hook already ran on the sealed tree.
  * The hook stops at the first failing step, so a commit that succeeded passed every
  * step it printed. Tests also need Vitest's own pass summary as proof they ran.
@@ -71,8 +87,11 @@ export function sealedChecks(stages, finishedAt) {
     const output = entry.lines.join("\n").replace(/\u001b\[[\d;]*m/gu, "");
     const related = name === "test" && entry.related === true;
     if (name === "test" && !(related ? RELATED_PROOF : FULL_PROOF).test(output)) return;
+    // DLV-186: the Gym's report and misses survive the trim, so a supervisor can read them.
+    const kept = trimTail(output);
+    const gym = kept.length < output.length ? output.slice(0, output.length - kept.length).split("\n").filter(text => GYM_LINE.test(text)).join("\n") : "";
     reuse[name] = { name, started_at: entry.at, finished_at: stages[index + 1]?.at ?? finishedAt, exit: 0,
-      stdout: (related ? RELATED_NOTE : "Passed in the Seal commit hook on this commit.\n") + trimTail(output), stderr: "", error: null,
+      stdout: (related ? RELATED_NOTE : "Passed in the Seal commit hook on this commit.\n") + (gym ? gym + "\n…\n" : "") + kept, stderr: "", error: null,
       reused: related ? "seal-hook-related" : "seal-hook" };
   });
   return reuse;
@@ -181,9 +200,39 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
   function prepareRunDependencies(id, d) {
     return prepareDependencies ? prepareDependencies(d.workspace) : storage.prepare(id, d, pnpmCommand);
   }
+  /** DLV-193: the merge worktree shares the run's install when main kept its lockfile. */
+  async function installMergeDeps(id, d, workspace) {
+    const result = prepareDependencies ? await prepareDependencies(workspace) : await storage.prepareMerge(id, d, workspace, pnpmCommand);
+    if (result.status !== 0 || result.error || !dependencies(workspace))
+      throw new Error("Dependencies changed on main and are not installed. Run pnpm install in your checkout, then Merge again.");
+  }
+  /** DLV-193: the run's own agent, in the merge worktree or in a scratch copy of the owner's files. */
+  async function mergeAgent({ id, d, workspace, instruction, signal, job }) {
+    const childEnv = prepareHome(id, d);
+    try {
+      const request = makeJobRequest({ job_id: `${id}:${job}:${randomUUID().slice(0, 8)}`, run_id: id, backend_id: d.settings.backend_id,
+        contract: { contract_id: id, revision: 1 }, grant: { grant_id: "local-owner", revision: 1 },
+        reservation: { unit: "tokens", basis: "subscription-advisory" },
+        workspace: { root: workspace, access: "write", backing: job === "carry" ? "scratch-snapshot" : "git-worktree" }, settings: d.settings, instruction });
+      const result = await session({ request: { ...request, settings: d.settings }, env: childEnv, signal,
+        onActivity: nativeActivity(id), onQuestion: () => {}, onDelivered: () => {}, onChannel: () => {} });
+      const observations = accumulate(id, result.observations);
+      s().updateJob(id, { observations_json: observations });
+      if (signal.aborted) throw new Error("cancelled");
+      if (result.status !== "finished" || observations?.nativeOutcome !== "succeeded")
+        throw new Error("The merge agent did not finish: " + String(observations?.error || observations?.nativeOutcome || result.status).slice(0, 300));
+      return observations;
+    } finally {
+      try { await storage.removeHome(id); } catch (error) { event(id, "Credential home cleanup pending: " + error.message); }
+    }
+  }
+  const integration = createIntegration({ root, baseBranch, run, env, git, buildGit, dataOf, agent: mergeAgent, installDeps: installMergeDeps,
+    seed: seedTypecheck, keep: keepTypecheck, hookMs, hookStages: HOOK_STAGES, sealRefusal,
+    extra: d => { const text = checkInstructionFor(d); return text === "Finish with checks." ? "" : text; } });
   async function releaseStorage(id, witness, individual) {
     const row = s().getRun(id), d = dataOf(id);
     if (d.cleaned_at) return { run_id: id, cleaned_at: d.cleaned_at };
+    if (d.integration) await disposeMerge(id);
     const fields = await storage.clean(id, witness, individual);
     const discarded = individualDiscard.has(d.phase) || (d.phase === "shipped" && d.applied && !d.pushed);
     const phase = discarded ? "discarded" : d.phase;
@@ -366,11 +415,38 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     if (d.applied) return "merged";
     return d.phase;
   }
-  /** Supervisor events only (no tool calls, agent text or chat), newest last, one line each. */
-  const supervisorEvents = id => s().listActivity(id, 400, true).filter(row => row.kind === "status")
+  /** Supervisor events, newest last, one line each. Git argv lines and successful Git exits are left out. */
+  const supervisorEvents = rows => rows.filter(row => row.kind === "status")
     .map(row => ({ at: row.at, text: String(row.summary ?? "").split(/\r?\n/u)[0].slice(0, 200) }))
-    .filter(row => row.text && !row.text.startsWith("[")).slice(-15);
-  /** `drive` adds what the Drive mirror's supervisor needs: attempt order and recent supervisor events. */
+    .filter(row => row.text && !row.text.startsWith("[") && !row.text.startsWith("Git exit 0 ")).slice(-40);
+  /** DLV-187: the run's milestones in owner words, from every supervisor event (not only the last 40). */
+  const supervisorMilestones = rows => rows.filter(row => row.kind === "status").flatMap(row => {
+    const text = String(row.summary ?? "").split(/\r?\n/u)[0];
+    const step = MILESTONES.find(([pattern]) => pattern.test(text))?.[1];
+    return step ? [{ at: row.at, step: step === "=" ? text.slice(0, 120) : step }] : [];
+  }).slice(-30);
+  const agentRole = row => { try { return JSON.parse(row.agent_json || "null")?.role ?? null; } catch { return null; } };
+  /** DLV-186: what the session did, for a supervisor reading Drive. Tool names and counts only, never
+   * tool inputs; the main thread's narration as the agent's own claims; the Q&A ledger and owner messages. */
+  function sessionFacts(id, d, rows) {
+    const tools = {};
+    let messages = 0, subagentMessages = 0, last = null;
+    for (const row of rows) {
+      const tool = String(row.summary || "tool").slice(0, 40);
+      if (row.kind === "tool") tools[tool] = (tools[tool] || 0) + 1;
+      if (row.kind === "message") {
+        if (agentRole(row) === "subagent") subagentMessages++;
+        else messages++;
+      }
+      if ((row.kind === "tool" || row.kind === "message") && (!last || row.at > last)) last = row.at;
+    }
+    const narration = rows.filter(row => row.kind === "message" && agentRole(row) !== "subagent")
+      .map(row => ({ at: row.at, text: String(row.summary ?? "").replace(/\s+/gu, " ").trim().slice(0, 400) })).filter(row => row.text).slice(-25);
+    const chat = chatOf(id, d);
+    return { activity: { tools, messages, subagent_messages: subagentMessages, last_at: last }, narration,
+      questions: chat.questions.slice(-10), messages: chat.messages.slice(-10) };
+  }
+  /** `drive` adds what the Drive mirror's supervisor needs: attempt order, supervisor events and session facts. */
   function list(selectedRows = null, { drive = false } = {}) {
     if (!hasStore()) return [];
     const order = new Map(), totals = new Map();
@@ -383,8 +459,10 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     return (selectedRows ?? s().listRuns()).filter(localRecord).map(row => {
       const d = localRecord(row);
       const active = tasks.has(row.run_id);
+      const rows = drive && row.lifecycle !== "CLOSED" ? s().listActivity(row.run_id, 5000, true) : [];
       const facts = drive ? { attempt: { n: order.get(row.run_id) ?? 1, of: totals.get(d.work.id) ?? 1 },
-        events: row.lifecycle === "CLOSED" ? [] : supervisorEvents(row.run_id) } : {};
+        events: supervisorEvents(rows), milestones: supervisorMilestones(rows),
+        ...(row.lifecycle === "CLOSED" ? {} : sessionFacts(row.run_id, d, rows)) } : {};
       // A parked session has no process by design; it is waiting, not interrupted.
       const parked = !!d.parked && !active && row.lifecycle !== "CLOSED";
       const interrupted = WORKING_PHASES.includes(d.phase) && !active && !parked;
@@ -408,31 +486,6 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     return { files, risk: classifyLocalDiff(files), patch: await git(data.workspace, "diff", "--no-ext-diff", "--no-textconv", data.base, head) };
   }
 
-  // DLV-176: the owner's side of a colliding file — run base → the file in the
-  // main checkout now, uncommitted edits included. Read-only.
-  async function checkoutSide(d, id, path) {
-    if (path === null) throw new Error("Pick a file");
-    const files = (await git(root, "--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z", d.base, d.head, "--", path));
-    if (files !== path + "\0") throw new Error("File is outside the recorded change");
-    const diffArgs = ["--no-optional-locks", "--literal-pathspecs", "-c", "color.ui=false", "diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
-    const options = { cwd: root, env: env(), timeout: 15_000, maxBuffer: 4 * 1024 * 1024 };
-    const tracked = (await run("git", ["--no-optional-locks", "ls-files", "--error-unmatch", "--", path], options)).status === 0;
-    const inBase = (await run("git", ["--no-optional-locks", "cat-file", "-e", d.base + ":" + path], options)).status === 0;
-    let result;
-    if (tracked || inBase) result = await run("git", [...diffArgs, d.base, "--", path], options);
-    else if (existsSync(join(root, path))) {
-      // Untracked in the checkout and absent at base: the whole file is the owner's.
-      const empty = join(root, ".delivery/local", id, "empty");
-      mkdirSync(dirname(empty), { recursive: true });
-      writeFileSync(empty, "");
-      result = await run("git", [...diffArgs, "--no-index", "--", empty, path], options);
-      if (result.status === 1) result = { ...result, status: 0 };
-    } else result = { status: 0, stdout: "" };
-    if (result.error?.code === "ENOBUFS") throw new Error("Comparison exceeds the 4 MB reader limit");
-    if (result.status !== 0 || result.error) throw new Error("Your checkout's file is unreadable");
-    return { base: d.base, head: "checkout", path, patch: result.stdout };
-  }
-
   // A station inspects immutable Git objects, even after a file-copy merge or
   // worktree removal. Opening it must never satisfy the owner's review gate.
   async function comparison(id, expectedHead, path = null, against = "base", expectedSource = null) {
@@ -440,7 +493,6 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     const revision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
     if (!revision.test(d.base) || !revision.test(d.head)) throw new Error("No recorded candidate comparison");
     if (expectedHead !== d.head) throw new Error("Candidate changed. Reopen the comparison.");
-    if (against === "checkout") return checkoutSide(d, id, path);
     const source = against === "repo" ? await git(root, "rev-parse", "HEAD") : d.base;
     if (expectedSource && expectedSource !== source) throw new Error("Repository HEAD changed. Reload the file list.");
     const args = ["--no-optional-locks", "--literal-pathspecs", "-c", "color.ui=false", "diff",
@@ -490,9 +542,21 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     const running = s().getRun(id)?.lifecycle !== "CLOSED" && ["preparing", "building"].includes(d.phase);
     const passed = !!d.checks?.length && d.checks.every(c => c.exit === 0 && !c.error);
     let mergePlan = null;
-    if ((d.phase === "uat-ready" && current) || needsRefreshPlan(d)) {
-      try { mergePlan = await planMerge(d); } catch (error) { mergePlan = { files: [], conflicts: [], branch: null, expected: baseBranch, error: String(error.message) }; }
+    if (d.phase === "uat-ready" && current) {
+      try { mergePlan = await planMerge(d); } catch (error) { mergePlan = { files: [], conflicts: [], overlaps: [], branch: null, expected: baseBranch, error: String(error.message) }; }
     }
+    // DLV-193: where the merge of this signed candidate stands.
+    const prepared = integrationOf(d);
+    let mergeState = null;
+    if (d.landing) mergeState = "landing";
+    else if (d.phase === "uat-ready" && signed && !d.committed && s().getRun(id)?.lifecycle !== "CLOSED") {
+      if (prepared?.state === "preparing") mergeState = task?.integrating || supervisorAlive(prepared.supervisor) ? "preparing" : "interrupted";
+      else if (prepared?.state === "ready")
+        mergeState = await git(root, "rev-parse", "--verify", `refs/heads/${baseBranch}`).catch(() => null) === prepared.target ? "ready" : "stale";
+      else mergeState = prepared?.state === "failed" ? "failed" : "waiting";
+    }
+    const mergeGate = d.phase === "uat-ready" && current && signed && passed && !!mergePlan && !mergePlan.error
+      && mergePlan.branch === baseBranch && mergePlan.files.length > 0;
     const publicationPlan = await publication.plan({...d,run_id:id});
     const cancelCleanupCommands = ["preparing", "building", "checking"].includes(d.phase)
       ? await storage.cleanupCommands(d.workspace, d.branch).catch(() => []) : [];
@@ -515,17 +579,16 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       handover, questions: chat.questions, messages: chat.messages, parked, preview: apps.view(id), activeCommand: activeCommand(id), cancelCleanupCommands,
       canMessage: running && (!!task?.accepting || parked),
       canShip: false,
-      mergePlan, canMerge: !!d.merge_pending || (d.phase === "uat-ready" && current && reviewed && signed && passed && !!mergePlan && !mergePlan.error && mergePlan.branch === baseBranch
-        && mergePlan.files.length > 0 && mergePlan.conflicts.length === 0),
-      // DLV-176: the same gates, when files collide with the owner's checkout.
-      canMergeByHand: !d.merge_pending && d.phase === "uat-ready" && current && reviewed && signed && passed && !!mergePlan && !mergePlan.error
-        && mergePlan.branch === baseBranch && mergePlan.files.length > 0 && mergePlan.conflicts.length > 0,
+      mergePlan, mergeState, integration: prepared ? { ...prepared, carry: undefined } : null,
+      // DLV-193: Merge lands the prepared merge, or prepares it and lands it when ready.
+      canMerge: !!d.landing || (mergeGate && reviewed && mergeState !== "preparing"),
+      canPrepareMerge: mergeGate && !task && (mergeState === "waiting" || mergeState === "interrupted"),
       // A file-copy merge (DLV-167) has no merge commit to revert.
       canUndo: false, interrupted: WORKING_PHASES.includes(d.phase) && !task && !parked };
   }
 
-  // DLV-167. The run started from `main` at d.base (ALPHA); the owner's checkout
-  // may since have moved (BETA). Only the session's own files matter.
+  // DLV-167/193. The run started from `main` at d.base; main may since have moved and the
+  // owner may have open edits. Overlaps no longer block: Merge combines both sides.
   const HANDOVER_FILE = ".delivery-handover.json";
   const inside = (base, path) => { const rel = relative(base, resolve(base, path)); return !!rel && !isAbsolute(rel) && !rel.startsWith(".."); };
   async function planMerge(d) {
@@ -538,39 +601,19 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       files.push({ status: parts[i][0], path });
     }
     const branch = await git(root, "symbolic-ref", "--quiet", "--short", "HEAD").catch(() => null);
-    const target = await git(root, "rev-parse", "HEAD");
-    if (!files.length) return refreshPlan(d, { files, conflicts: [], branch, expected: baseBranch }, target);
+    if (!files.length) return { files, conflicts: [], overlaps: [], branch, expected: baseBranch };
+    const target = await git(root, "rev-parse", "--verify", `refs/heads/${baseBranch}`);
     const paths = files.map(file => file.path);
     const committed = new Set((await git(root, "--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z", d.base, target, "--", ...paths)).split("\0").filter(Boolean));
     const uncommitted = (await git(root, "--literal-pathspecs", "status", "--porcelain", "-z", "--no-renames", "--ignored=matching", "--untracked-files=all", "--", ...paths))
       .split("\0").filter(Boolean).map(entry => entry.slice(3).replace(/\/$/u,""));
     const overlaps = (changed, path) => changed === path || changed.startsWith(path + "/") || path.startsWith(changed + "/");
-    const conflicts = files.map(({path, status}) => {
-      const inHistory = [...committed].some(name => overlaps(name,path));
-      const occupied = obstructedCopyPath(root,path) || (status === "A" && !inHistory && existsSync(join(root,path)));
-      return {path, committed:inHistory, uncommitted:occupied || uncommitted.some(name => overlaps(name,path))};
+    const touched = files.map(({ path, status }) => {
+      const inHistory = [...committed].some(name => overlaps(name, path));
+      const occupied = obstructedCopyPath(root, path) || (status === "A" && !inHistory && existsSync(join(root, path)));
+      return { path, committed: inHistory, uncommitted: occupied || uncommitted.some(name => overlaps(name, path)) };
     }).filter(file => file.committed || file.uncommitted);
-    return refreshPlan(d, { files, conflicts, branch, expected: baseBranch }, target);
-  }
-
-  async function refresh(id, expectedBase, expectedHead) {
-    return locked("refresh", id, async () => {
-      await refreshCandidate({ id, root, d: dataOf(id), expectedBase, expectedHead, git, run, env, save,
-        event, planMerge, checks, inspect: diff, stopPreview: key => apps.stop(key), hookMs,
-        // DLV-175: a rebased candidate is a new sealed candidate; it passes the check before Handover.
-        accept: key => accept(key, null, { readyEvent: "Refreshed candidate ready for owner UAT", source: "refresh" }),
-        ensureDeps: async (key, candidate) => {
-          assertNoLocalSecrets(candidate.workspace);
-          const changed = await git(candidate.workspace, "diff", "--name-only", candidate.refresh.old_base,
-            candidate.base, "--", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc");
-          if (changed || !dependencies(candidate.workspace)) {
-            const install = await prepareRunDependencies(key, candidate);
-            if (install.status !== 0 || install.error || !dependencies(candidate.workspace))
-              throw new Error("Refreshed dependencies could not be prepared");
-          }
-        } });
-      return detail(id);
-    });
+    return { files, conflicts: [], overlaps: touched, branch, expected: baseBranch };
   }
 
   function freezeCandidate(id, d, head) {
@@ -806,25 +849,30 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
   /** The owner's explicit request: one revision of the paused candidate, within the original scope.
    * DLV-184: also of a handed-over candidate whose owner test failed; its findings drive the revision.
    * A revision that ended without a candidate is not counted; `reuse` reapplies its kept changes.
-   * @param {string} id @param {string} expectedHead @param {string} [note] @param {boolean} [reuse] */
-  async function requestChanges(id, expectedHead, note = "", reuse = false) {
+   * DLV-189: `criteria` — the owner changed the item's criteria from UAT; the run takes the new brief.
+   * @param {string} id @param {string} expectedHead @param {string} [note] @param {boolean} [reuse] @param {boolean} [criteria] */
+  async function requestChanges(id, expectedHead, note = "", reuse = false, criteria = false) {
     return locked("request-changes", id, async () => {
       const d = dataOf(id), row = s().getRun(id);
       const view = d.phase === "uat-ready" && d.handover_id ? viewOne({ root, handover_id: d.handover_id, now: at() }) : null;
       const tested = ownerTestFindings(d, view);
-      if (row.lifecycle === "CLOSED" || tasks.has(id) || (d.phase !== "acceptance-paused" && !tested.length))
-        throw new Error("Request changes needs a paused acceptance check or a failed owner test");
+      const text = String(note ?? "").trim();
+      // DLV-188: the owner may send a ready candidate back before testing it; the notes are the requirements.
+      const ownerReview = !tested.length && (!!text || criteria) && d.phase === "uat-ready" && !!view && !view.signoff
+        && !d.merge_pending && !d.applied && !d.committed && !d.pushed;
+      if (row.lifecycle === "CLOSED" || tasks.has(id) || (d.phase !== "acceptance-paused" && !tested.length && !ownerReview))
+        throw new Error("Request changes needs a paused acceptance check, a failed owner test or the owner's notes");
       if (!expectedHead || d.head !== expectedHead) throw new Error("Candidate changed. Reload the run.");
       const limit = d.revision_limit ?? REVISION_LIMIT, used = revisionsUsed(d.revisions);
       if (used >= limit) throw new Error(`revision-limit-reached: ${used} of ${limit}`);
-      const text = String(note ?? "").trim();
       if (text.length > 4000) throw new Error("Notes are limited to 4000 characters");
       const current = selected(d.work.file, d.work.id);
-      if (current.brief !== d.work.brief || current.row !== d.work.row)
+      const criteriaChanged = criteria && current.brief !== d.work.brief;
+      if (current.row !== d.work.row || (current.brief !== d.work.brief && !criteria))
         throw new Error(`Acceptance changed. ${tested.length ? "Discard" : "Stop"} this run and start a new one.`);
       if (await git(d.workspace, "rev-parse", "HEAD") !== d.head || await git(d.workspace, "status", "--porcelain", "--untracked-files=all")) throw new Error("candidate-changed");
       // The app preview serves this worktree; the revision is about to change it.
-      if (tested.length) apps.stop(id);
+      if (tested.length || ownerReview) apps.stop(id);
       const unfinished = lastUnfinished(d);
       if (reuse) {
         if (!unfinished?.attempt_patch) throw new Error("No kept attempt to reuse");
@@ -838,17 +886,20 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       const n = (d.revisions || []).length + 1, ordinal = used + 1;
       const previous = { head: d.head, checks: (d.checks || []).map(check => ({ ...check, stdout: trimTail(check.stdout), stderr: trimTail(check.stderr) })),
         risk: d.risk ?? null, acceptance: d.acceptance ?? null, reviewed_head: d.reviewed_head ?? null, reviewed_risk: d.reviewed_risk ?? null, native_ref: d.native_ref ?? null,
-        ...(tested.length ? { phase: "uat-ready", handover_id: d.handover_id } : {}) };
+        ...(tested.length || ownerReview ? { phase: "uat-ready", handover_id: d.handover_id } : {}) };
       const after = unfinished ? { n: unfinished.n, ordinal: unfinished.ordinal ?? unfinished.n, step: unfinished.failure?.step ?? null, stage: unfinished.failure?.stage ?? null,
         code: unfinished.failure?.code ?? unfinished.state, detail: String(unfinished.failure?.detail ?? "").slice(0, 2000), reused: !!reuse } : null;
       const entry = { n, ordinal, requested_at: at(), actor: "owner", from_head: d.head, note: text || null, state: "building",
         ...(tested.length
           ? { kind: "uat", handover: { handover_id: d.handover_id, revision: view.revision }, findings: tested }
-          : { findings: findingsOf(d.acceptance) }),
-        ...(after ? { after } : {}), previous };
-      save(id, withCandidate({ ...d, revision_limit: limit, revision: n, revisions: [...(d.revisions || []), entry], phase: "building",
+          : ownerReview ? { kind: "uat", review: true, handover: { handover_id: d.handover_id, revision: view.revision }, findings: [] }
+            : { findings: findingsOf(d.acceptance) }),
+        ...(after ? { after } : {}), previous,
+        ...(criteriaChanged ? { criteria: { before: acceptanceOf(d.work.brief), after: acceptanceOf(current.brief) } } : {}) };
+      save(id, withCandidate({ ...d, ...(criteriaChanged ? { work: { ...d.work, brief: current.brief } } : {}),
+        revision_limit: limit, revision: n, revisions: [...(d.revisions || []), entry], phase: "building",
         native_ref: null, parked: null, error: null, failure: null, handover_id: null }, { outcome: "revision-requested", revision_requested: n }));
-      event(id, `Owner requested changes${tested.length ? ` after UAT (${tested.length} finding${tested.length === 1 ? "" : "s"})` : ""} · revision ${ordinal} of ${limit}` +
+      event(id, `Owner requested changes${tested.length ? ` after UAT (${tested.length} finding${tested.length === 1 ? "" : "s"})` : criteriaChanged ? " with new criteria" : ownerReview ? " before testing" : ""} · revision ${ordinal} of ${limit}` +
         `${after ? ` · after revision ${after.ordinal} ${unfinished.state}${reuse ? ", reusing its changes" : ""}` : ""}`);
       const controller = new AbortController();
       tasks.set(id, { controller, promise: null, send: null, accepting: true });
@@ -965,7 +1016,7 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     const revision = revisionOf(d);
     return revision ? revisionPreamble({ work: d.work, n: revision.ordinal ?? revision.n, limit: d.revision_limit ?? REVISION_LIMIT, fromHead: revision.from_head,
       findings: revision.findings, note: revision.note, regressionAsked: bug, earlier: revision.after ?? null,
-      trigger: revision.kind === "uat" ? "uat" : "acceptance" }) + instruction : instruction;
+      trigger: revision.criteria ? "criteria" : revision.review ? "review" : revision.kind === "uat" ? "uat" : "acceptance" }) + instruction : instruction;
   }
 
   /** Native activity rows; ordinals restart per segment, so drop only repeats within one. */
@@ -1322,7 +1373,8 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     const view = await detail(id);
     if (!view.clean || view.current_head !== d.head) throw new Error("candidate-changed");
     const was = apps.view(id)?.state;
-    await apps.start(id, { workspace: d.workspace });
+    // DLV-192: the run and its head pick the origin, so no browser reuses another build's chunks.
+    await apps.start(id, { workspace: d.workspace, key: id + ":" + d.head });
     if (was !== "starting" && was !== "ready") event(id, "Owner started the app");
     return detail(id);
   }
@@ -1335,60 +1387,153 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     return detail(id);
   }
 
-  // DLV-176: one colliding file, three-way. Lines only one side changed merge
-  // cleanly; lines both sides changed keep both, between conflict markers.
-  async function mergeText(d, id, path, ours, theirs) {
-    const shown = await run("git", ["--no-optional-locks", "cat-file", "blob", d.base + ":" + path],
-      { cwd: d.workspace, env: env(), timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
-    const base = shown.status === 0 && !shown.error ? shown.stdout : "";
-    const oursText = ours.toString("utf8"), theirsText = theirs.toString("utf8");
-    if ([oursText, theirsText, base].some(text => text.includes("\0"))) throw new Error("Binary file needs a manual merge: " + path);
-    const lf = text => text.replaceAll("\r\n", "\n");
-    const dir = join(root, ".delivery/local", id, "by-hand");
-    mkdirSync(dir, { recursive: true });
-    const inputs = [oursText, base, theirsText].map(text => { const file = join(dir, randomUUID()); writeFileSync(file, lf(text)); return file; });
-    try {
-      const out = await run("git", ["--no-optional-locks", "merge-file", "-p", "-L", "your repo", "-L", "base", "-L", d.work.id + " session", ...inputs],
-        { cwd: root, env: env(), timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
-      if (out.error || !Number.isInteger(out.status) || out.status < 0 || out.status > 127) throw new Error("Three-way merge failed: " + path);
-      const text = oursText.includes("\r\n") ? out.stdout.replaceAll("\n", "\r\n") : out.stdout;
-      return { bytes: Buffer.from(text, "utf8"), conflicts: out.status };
-    } finally {
-      for (const file of inputs) rmSync(file, { force: true });
+  // ---------------------------------------------------------------------------
+  // DLV-193. Merge: prepared after the owner's sign-off, landed by the owner.
+  // ---------------------------------------------------------------------------
+  const MERGE_ATTEMPTS = 3;
+  const integrationOf = d => d?.integration?.head && d.integration.head === d.head ? d.integration : null;
+  /** A different, still running supervisor process owns this preparation. */
+  function supervisorAlive(owner) {
+    if (!owner || owner.instance === supervisor.instance || !Number.isSafeInteger(owner.pid) || owner.pid < 1) return false;
+    try { process.kill(owner.pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+  }
+  const mergeRefusal = view => view.mergePlan?.error || (view.mergePlan && view.mergePlan.branch !== baseBranch ? "checkout-" + baseBranch + "-first"
+    : view.mergePlan && !view.mergePlan.files.length ? "No changes to merge" : "merge-needs-passed-checks-sign-off-and-review");
+
+  /** Prepares the merge in the background. `requested`: the owner pressed Merge; land when ready. */
+  function startIntegration(id, { requested = false, attempts = 0 } = {}) {
+    if (tasks.has(id)) return false;
+    const d = dataOf(id), earlier = integrationOf(d), token = randomUUID();
+    save(id, { ...d, integration: { token, head: d.head, state: "preparing", step: "Starting", started_at: at(), finished_at: null,
+      requested: requested || !!earlier?.requested, attempts, supervisor, target: null, commit: null, files: [], ai: [], carried: [], carry: {},
+      fixed: null, error: null, failure: null } });
+    event(id, requested ? "Merge requested; preparing it" : "Preparing merge");
+    const controller = new AbortController();
+    const task = { controller, promise: null, send: null, accepting: false, integrating: true };
+    tasks.set(id, task);
+    const progress = (step, fields = {}) => {
+      if (controller.signal.aborted) throw new Error("cancelled");
+      const current = dataOf(id);
+      if (current.integration?.token !== token) throw new Error("merge-preparation-replaced");
+      save(id, { ...current, integration: { ...current.integration, step, ...fields } });
+      event(id, "Merge · " + step);
+    };
+    task.promise = (async () => {
+      let ready = false;
+      try {
+        const result = await integration.prepare(id, controller.signal, progress);
+        const current = dataOf(id);
+        if (current.integration?.token !== token) return;
+        save(id, { ...current, integration: { ...current.integration, ...result, state: "ready", step: null, finished_at: at() } });
+        event(id, `Merge ready · ${plural(result.files.length, "file")}${result.ai.length ? ` · AI merged ${result.ai.length}` : ""}` +
+          `${result.carried.length ? ` · ${plural(result.carried.length, "open edit")} kept` : ""}`);
+        ready = true;
+      } catch (error) {
+        const current = dataOf(id);
+        if (current.integration?.token === token) {
+          const cancelled = controller.signal.aborted, reason = String(error.message).split(/\r?\n/u)[0].slice(0, 300);
+          save(id, { ...current, integration: { ...current.integration, state: "failed", step: null, requested: false, finished_at: at(),
+            error: cancelled ? "Cancelled" : reason, failure: error.failure ?? null } });
+          event(id, cancelled ? "Merge stopped: cancelled" : "Merge failed: " + reason + (error.failure?.detail ? "\n" + error.failure.detail : ""));
+        }
+      } finally { if (tasks.get(id) === task) tasks.delete(id); }
+      if (ready && integrationOf(dataOf(id))?.requested) await landWhenFree(id);
+    })();
+    return true;
+  }
+
+  /** The owner already pressed Merge: land now, waiting briefly while another command holds the lock. */
+  async function landWhenFree(id) {
+    for (let attempt = 0; ; attempt++) {
+      try { await locked("merge", id, () => landPrepared(id)); return; }
+      catch (error) {
+        if (String(error.message).startsWith("local-command-busy") && attempt < 20) { await new Promise(done => setTimeout(done, 3000)); continue; }
+        const current = dataOf(id), prepared = integrationOf(current);
+        if (prepared && !current.committed) save(id, { ...current, integration: { ...prepared, requested: false, error: String(error.message).slice(0, 300) } });
+        event(id, "Merge stopped: " + String(error.message).split(/\r?\n/u)[0]);
+        return;
+      }
     }
   }
 
-  async function merge(id, { byHand = false } = {}) {
+  function landed(id, outcome) {
+    const d = dataOf(id), prepared = d.integration, when = at();
+    const files = (prepared.files || []).map(file => file.path), moved = outcome.moved || [];
+    save(id, { ...d, phase: "committed", landing: null,
+      applied: { at: when, files, main_head: prepared.target, landed: prepared.commit, pm_error: null, ai: prepared.ai || [],
+        carried: prepared.carried || [], moved },
+      committed: { sha: prepared.commit, at: when, via: "merge" },
+      integration: { ...prepared, requested: false, state: "landed", carry: undefined } });
+    event(id, `Owner merged ${plural(files.length, "file")} into main · ${prepared.commit.slice(0, 12)}` + (moved.length ? ` · check ${moved.join(", ")}` : ""));
+    apps.stop(id);
+  }
+  async function disposeMerge(id) {
+    try { await integration.dispose(id, dataOf(id)); }
+    catch (error) { event(id, "Merge worktree cleanup pending: " + error.message); }
+  }
+
+  /** Inside the command lock. Lands the prepared merge, or prepares again when main or the owner's edits moved. */
+  async function landPrepared(id) {
+    const d = dataOf(id), prepared = integrationOf(d);
+    if (d.committed) return;
+    if (prepared?.state !== "ready") throw new Error("The merge is not prepared");
+    const view = await detail(id, { inspect: true });
+    if (!view.canMerge) throw new Error(mergeRefusal(view));
+    let outcome;
+    try { outcome = await integration.land(id, record => save(id, { ...dataOf(id), landing: record })); }
+    catch (error) { if (!error.stale) throw error; outcome = { stale: error.stale }; }
+    if (outcome.stale) {
+      const attempts = (prepared.attempts ?? 0) + 1;
+      if (attempts > MERGE_ATTEMPTS) throw new Error("Main keeps moving. Merge again when it is quiet.");
+      event(id, outcome.stale === "edits" ? "Merge requested; your open edits changed, preparing again"
+        : outcome.stale === "main" ? "Merge requested; main moved, preparing again" : "Merge requested; preparing again");
+      startIntegration(id, { requested: true, attempts });
+      return;
+    }
+    landed(id, outcome);
+    await disposeMerge(id);
+  }
+
+  /** The owner's Merge. */
+  async function merge(id) {
     return locked("merge", id, async () => {
-      let d = dataOf(id);
-      if (d.applied) return detail(id);
-      if (!d.merge_pending) {
-        const view = await detail(id, { inspect: true });
-        const plan = view.mergePlan;
-        if (byHand) {
-          if (!plan?.conflicts?.length) throw new Error("Nothing collides. Use Merge.");
-          if (!view.canMergeByHand) throw new Error(plan.error || "merge-needs-passed-checks-sign-off-and-review");
-        } else {
-          if (plan?.conflicts?.length) throw new Error("changed-in-your-repo: " + plan.conflicts.map(c => c.path).join(", "));
-          if (plan && plan.branch !== baseBranch) throw new Error("checkout-" + baseBranch + "-first");
-          if (!view.canMerge) throw new Error(plan?.error || "merge-needs-passed-checks-sign-off-and-review");
-        }
-        const current = selected(d.work.file, d.work.id);
-        if (current.brief !== d.work.brief || current.row !== d.work.row) throw new Error("Acceptance changed. Review the current item.");
-        const hand = byHand ? { paths: new Set(plan.conflicts.map(c => c.path)), merge: (path, ours, theirs) => mergeText(d, id, path, ours, theirs) } : null;
-        const pending = await prepareCopy(root, d, plan, id, git, hand);
-        d = { ...d, merge_pending:pending }; save(id,d);
+      const d = dataOf(id);
+      if (d.committed) return detail(id);
+      if (d.merge_pending) throw new Error("An older merge was interrupted. Review your checkout, then Discard this run.");
+      if (d.landing) {
+        const outcome = await integration.finish(id);
+        if (!outcome.retry) { landed(id, outcome); await disposeMerge(id); return detail(id); }
+        save(id, { ...dataOf(id), landing: null });
       }
-      if (await git(root, "symbolic-ref", "--short", "HEAD") !== baseBranch || await git(root,"rev-parse","HEAD") !== d.merge_pending.main_head) throw new Error("Checkout moved during Merge");
-      applyCopy(root, id, d.merge_pending);
-      const applied = {...d.merge_pending, at:at(), pm_error:null};
-      save(id,{...d,merge_pending:null,applied,phase:"merged"});
-      const marked = (applied.by_hand ?? []).filter(file => file.conflicts > 0).length;
-      event(id, "Owner merged " + applied.files.length + " file" + (applied.files.length === 1 ? "" : "s") + " into the main checkout"
-        + (applied.by_hand ? " by hand · " + marked + " to resolve" : ""));
-      apps.stop(id);
+      const view = await detail(id, { inspect: true });
+      if (view.mergeState === "preparing") {
+        const current = dataOf(id);
+        save(id, { ...current, integration: { ...current.integration, requested: true } });
+        event(id, "Merge requested");
+        return detail(id);
+      }
+      if (!view.canMerge) throw new Error(mergeRefusal(view));
+      if (selected(d.work.file, d.work.id).brief !== d.work.brief) throw new Error("Acceptance changed. Review the current item.");
+      if (view.mergeState === "ready") await landPrepared(id);
+      else startIntegration(id, { requested: true });
       return detail(id);
     });
+  }
+
+  /** DLV-193: after a sign-off, and at startup, each signed candidate starts preparing its merge. */
+  async function prepareSigned() {
+    if (!hasStore()) return [];
+    const started = [];
+    for (const row of s().listRuns()) {
+      const d = localRecord(row);
+      if (!d || row.lifecycle === "CLOSED" || d.phase !== "uat-ready" || tasks.has(row.run_id)) continue;
+      try {
+        await locked("prepare-merge", row.run_id, async () => {
+          if ((await detail(row.run_id)).canPrepareMerge && startIntegration(row.run_id)) started.push(row.run_id);
+        });
+      } catch { /* retried at the next sign-off, Merge or start */ }
+    }
+    return started;
   }
 
   const publication = createPublication({root, git, run, env, dataOf, save, event, hookMs, pushMs,
@@ -1406,7 +1551,7 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     if (!dataOf(id).cleaned_at) await cleanAfterPush(id, witness);
     return detail(id);
   });
-  async function ship() { throw new Error("Ship retired. Use Merge, Commit and Push."); }
+  async function ship() { throw new Error("Ship retired. Use Merge and Push."); }
   async function undo() { throw new Error("Undo retired. Review the run in your checkout."); }
   async function cancel(id) {
     return locked("cancel", id, async () => {
@@ -1448,8 +1593,8 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       return { ok: true };
     });
   }
-  return { readiness, startPlan, start, list, detail, comparison, refresh, review, preview, stopPreview, merge: id => merge(id),
-    mergeByHand: id => merge(id, { byHand: true }), ship, undo, cancel, answer, message,
+  return { readiness, startPlan, start, list, detail, comparison, review, preview, stopPreview, merge, prepareSigned,
+    ship, undo, cancel, answer, message,
     commit, push, pushSettings, configurePush, inspectPushDestination, requestChanges, handOver, stop: stopRun, recheckAcceptance,
     storage: options => storage.view(options), discard, cleanup,
     earlierActivity(id, before) {

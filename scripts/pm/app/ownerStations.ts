@@ -1,4 +1,4 @@
-import { localRunStages, type WorkflowRun } from "./localRunModel";
+import { localRunStages, mergeBlocked, type WorkflowRun } from "./localRunModel";
 
 export const OWNER_STATIONS = [
   { id: "test", label: "Test" },
@@ -47,7 +47,7 @@ export function ownerStationState(
       (run.publication?.action === id && run.publication.reason)
     )
       return "stopped";
-    if (id === "merge" && run.phase === "uat-ready" && !run.canMerge)
+    if (id === "merge" && run.phase === "uat-ready" && run.mergeState !== "preparing" && (!run.canMerge || mergeBlocked(run)))
       return "stopped";
   }
   return stage?.state ?? "pending";
@@ -65,9 +65,7 @@ export function activeOwnerStation(run: WorkflowRun): OwnerStation | null {
   if (
     run.merge_pending ||
     ["merging", "refresh-conflict", "refresh-failed"].includes(run.phase) ||
-    run.mergePlan?.conflicts.length ||
-    run.mergePlan?.error ||
-    (run.mergePlan && run.mergePlan.branch !== run.mergePlan.expected)
+    mergeBlocked(run)
   )
     return "merge";
   if (run.phase === "push-pending" || run.phase === "revert-push-pending")

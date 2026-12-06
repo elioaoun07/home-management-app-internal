@@ -161,6 +161,7 @@ export async function checkSessionMatrix({ page, open, selectTool, capture, core
       assert.equal(await page.title(), `${actCount > 0 ? `◆ ${actCount} · BUD-1` : `${symbol[next]} BUD-1`} · Verify cockpit fixture`);
       assert.match(await page.locator('link[rel="icon"]').last().getAttribute("href"), /^data:image\/png/u);
       await page.locator(".board-settings-trigger").click();
+      await page.getByRole("dialog", { name: "More" }).locator("summary").filter({ hasText: "Settings" }).click();
       assert.equal(await page.getByRole("button", { name: "Sound", exact: true }).getAttribute("aria-pressed"), "false");
       assert.equal(await page.evaluate(() => window.__stageAudioCreated || 0), 0, "no audio context before a sound click");
       if (!(await page.evaluate(() => "documentPictureInPicture" in window))) assert.equal(await page.getByRole("button", { name: "Pocket ERA", exact: true }).count(), 0);

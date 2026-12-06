@@ -35,6 +35,7 @@ try {
     const page = await context.newPage();
     page.on("pageerror", (error) => errors.push(error.message));
     await openBoard(page, state, assets, run, theme);
+    await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Take seat", exact: true }).click();
     const seat = page.getByRole("region", { name: "Transfer Room" });
     await seat.waitFor();
@@ -66,8 +67,10 @@ try {
     await seat.getByRole("region", { name: "Moment B" }).getByText("12 passed", { exact: true }).waitFor();
     await page.screenshot({ path: `${shot}-comparison.png` });
     await seat.getByRole("button", { name: "Close comparison" }).click();
+    await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Overview", exact: true }).click();
     await page.locator('[data-renderer="solid-board"]').waitFor();
+    await page.locator(".run-session-header").getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Take seat", exact: true }).click();
     await seat.getByText("12 passed", { exact: true }).waitFor();
     const newAt = new Date().toISOString();
