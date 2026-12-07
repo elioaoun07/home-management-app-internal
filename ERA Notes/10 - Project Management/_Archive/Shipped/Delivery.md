@@ -650,6 +650,14 @@ owner: Elio
 
 - ✅ 2026-12-06 — **DLV-193** Merge a signed-off run with the AI combining parallel changes — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-193>) (local-integration.mjs prepares the merge after sign-off (squash merge in a private worktree, run agent resolves overlaps, PM receipt, repo pre-commit hook with one fix turn, owner's open edits merged three-way) and Merge lands one commit by CAS with a journal. Lane tests on real Git repos with fixture sessions: DLV-193 block, DLV-161 push from merged runs, DLV-166; 32 targeted pass after the last edit; tests/delivery-v2 1396 passed, 8 opt-in skipped; tests/pm-ui 1124 passed; typecheck and eslint clean. Owner UAT pending (restart pnpm pm, HUB-117 sign-off then Merge).)
 
+### DLV-194
+
+- ✅ 2026-12-06 — **DLV-194** Let ERA Steward review the flagged files after Sign off, with Flag for a real problem — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-194>) (Lane flag (UAT bug report dispositioned follow-up, flagged files reviewed, sign-off kept), route action flag, Drive status action Review flagged files, playbook Mode G (real problems only), Flag button at Review. Tests: local-lane Flag case, pm-ui DLV-194 case, pm-drive-publish DLV-194 case; tests/delivery-v2 + tests/pm-ui + pm-drive-publish 2562 passed, 8 opt-in skipped; tsc and eslint clean. Owner UAT pending (restart pnpm pm).)
+
+### DLV-195
+
+- ✅ 2026-12-06 — **DLV-195** Let the owner confirm each conflicting line at Merge, with ERA's pick, and restore their own version after — [criteria](<../../Delivery/Delivery — Master Book.md#dlv-195>) (merge-conflicts.mjs (parse, read back, compose, ERA picks); conflict records in prepare/resolveCarry, decide/restore in local-integration.mjs; lane resolveConflicts, restoreEdit, conflictsPending gate; MergeConflicts.tsx; Drive mergeEvidence + Choose merge conflicts; playbook Mode G. Tests: merge-conflicts.test.ts, 4 new DLV-195 lane cases on real Git repos, updated DLV-193 cases, pm-ui and Drive cases; tests/delivery-v2 + pm-ui + drive 2568 passed, 8 skipped, 1 unrelated timing failure (windows-desktop, passes alone); tsc and eslint clean. Owner UAT pending (restart pnpm pm).)
+
 ## State log
 
 _Moved from the Master Book on 2026-11-11._

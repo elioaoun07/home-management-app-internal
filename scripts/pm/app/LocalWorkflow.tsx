@@ -7,6 +7,7 @@ import { SetupDeliveryPush } from "./SetupDeliveryPush";
 import { localRunLabel, localRunStages, type WorkflowRun } from "./localRunModel";
 import { pmKeys } from "./state";
 import { needsManualCommit, type OwnerStation } from "./ownerStations";
+import { MergeConflicts, RestoreEdits } from "./MergeConflicts";
 
 export function GitCommands({ commands, stdin }: { commands?: string[][]; stdin?: string | null }) {
   if (!commands?.length) return null;
@@ -45,6 +46,7 @@ export function mergeStatus(run: WorkflowRun): { text: string; alert: boolean } 
       if (prepared?.ai?.length) parts.push(`AI merged ${prepared.ai.length}`);
       if (prepared?.fixed) parts.push("AI fixed checks");
       if (prepared?.carried?.length) parts.push(`${prepared.carried.length} open edit${prepared.carried.length === 1 ? "" : "s"} kept`);
+      if (run.conflictsPending) parts.push(`${run.conflictsPending} to choose`);
       return { text: "Ready · " + parts.join(" · "), alert: false };
     }
     case "stale": return { text: "Main moved · Merge prepares again", alert: false };
@@ -68,6 +70,10 @@ export function LocalActions({ run, busy, act, station, reviewAvailable = false,
 }) {
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [recheckedAt, setRecheckedAt] = useState<string | null>(null);
+  // DLV-194: a real problem ERA found in a flagged file; it is fixed after Merge as a follow-up.
+  const [flagOpen, setFlagOpen] = useState(false);
+  const [flagNote, setFlagNote] = useState("");
+  const signedOff = run.handover?.acceptance.state === "accepted";
   const at = (id: OwnerStation | "session") => !station || station === id;
   const publication = run.publication;
   const needsDestination = publication?.action === "push" && (
@@ -101,6 +107,9 @@ export function LocalActions({ run, busy, act, station, reviewAvailable = false,
       {at("merge") && status && <p className={status.alert ? "merge-note merge-alert" : "merge-note"} role={status.alert ? "alert" : "status"}>{status.text}</p>}
       {at("merge") && run.mergeState === "failed" && !!run.integration?.failure?.detail && <details className="local-command-preview">
         <summary>Details</summary><pre>{run.integration.failure.detail}</pre></details>}
+      {at("merge") && run.mergeState === "ready" && !!run.integration?.conflicts?.some(file => file.hunks.length) &&
+        <MergeConflicts key={run.integration.commit ?? ""} run={run} busy={busy} act={act} />}
+      {at("merge") && <RestoreEdits run={run} busy={busy} act={act} />}
       {at("merge") && !!run.applied?.moved?.length && <p className="merge-note merge-alert" role="alert">Changed during Merge: {run.applied.moved.map(path => <code key={path}>{path}</code>)}</p>}
       {(at("merge") || at("commit")) && !!toResolve.length && <div className="merge-note" role="status"><strong>Resolve in your editor</strong><ul>
         {toResolve.map(file => <li key={file.path}><code>{file.path}</code>{file.kept ? " · kept yours" : " · " + file.conflicts + " conflict" + (file.conflicts === 1 ? "" : "s")}</li>)}</ul></div>}
@@ -121,6 +130,14 @@ export function LocalActions({ run, busy, act, station, reviewAvailable = false,
       </div>}
       {at("test") && testReady && <button className="primary" disabled={busy} onClick={() => act("test")}>Test steps</button>}
       {at("review") && (needsReview || optionalReview) && <button className="primary" disabled={busy || !run.head || (!!station && !reviewAvailable)} onClick={() => act("review", run.head ? { expected_head: run.head } : undefined)}>{station ? "Mark reviewed" : "Review diff"}</button>}
+      {at("review") && needsReview && signedOff && !!run.head && (flagOpen
+        ? <form className="local-flag" onSubmit={event => { event.preventDefault(); if (flagNote.trim() && run.head) { act("flag", { expected_head: run.head, note: flagNote.trim() }); setFlagOpen(false); setFlagNote(""); } }}>
+          <textarea aria-label="What ERA found" placeholder="What ERA found" maxLength={1000} rows={3} value={flagNote} onChange={event => setFlagNote(event.target.value)} autoFocus />
+          <button className="primary" type="submit" disabled={busy || !flagNote.trim()}>Flag</button>
+          <button className="secondary" type="button" onClick={() => setFlagOpen(false)}>Cancel</button>
+        </form>
+        : <button className="secondary" disabled={busy} onClick={() => setFlagOpen(true)}>Flag</button>)}
+      {at("review") && !!run.flags?.length && <p className="merge-note" role="status">Flagged · follow-up after Merge</p>}
       {at("merge") && showMerge && <button className="primary" disabled={busy || !run.canMerge} onClick={() => act("merge")}>{mergeLabel}</button>}
       {at("merge") && (offBranch || (run.phase === "uat-ready" && !run.canMerge && !testReady && !needsReview && !preparing)) &&
         <><button className="secondary" disabled={busy} onClick={() => { act("recheck"); setRecheckedAt(new Date().toLocaleTimeString()); }}>Recheck</button>

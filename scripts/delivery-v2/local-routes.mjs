@@ -2,6 +2,7 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { acceptLaunchRequest, updateStewardRequest } from "./steward-requests.mjs";
 import { routeLocalStorage } from "./local-storage-routes.mjs";
+import { MERGE_CHOICES } from "./merge-conflicts.mjs";
 const start = z.object({ action: z.literal("start"), id: z.string().min(1).max(64), file: z.string().min(1).max(300),
   executor: z.enum(["claude", "codex"]), model: z.string().max(128).nullish(), effort: z.string().max(16).nullish(), command_id: z.string().uuid().optional(),
   start_nonce: z.string().uuid().optional(), preview_id: z.string().max(128).optional() });
@@ -18,6 +19,12 @@ const command = z.discriminatedUnion("action", [
   start, answer, message, z.object({ action: z.literal("configure-push"), expected_url: z.string().min(1).max(2000) }).strict(),
   z.object({ action: z.enum(["commit", "push"]), run_id: runId, preview_id: z.string().min(1).max(128) }).strict(),
   z.object({ action: z.literal("review"), run_id: runId, expected_head: revision.optional() }),
+  // DLV-194: a real problem in a flagged file; the run merges and the problem becomes a follow-up item.
+  z.object({ action: z.literal("flag"), run_id: runId, expected_head: revision, note: z.string().trim().min(1).max(1000) }).strict(),
+  // DLV-195: one choice per conflict of the prepared merge (`side:path#n` → choice, as JSON), and the
+  // owner's own version of a file their edits were combined into.
+  z.object({ action: z.literal("resolve-conflicts"), run_id: runId, expected_head: revision, picks: z.string().min(2).max(200_000) }).strict(),
+  z.object({ action: z.literal("restore-edit"), run_id: runId, path: z.string().min(1).max(4096) }).strict(),
   // DLV-175: the owner's decision after a paused Acceptance Check.
   // DLV-189: criteria — the owner changed the item's criteria from UAT just before this request.
   z.object({ action: z.literal("request-changes"), run_id: runId, expected_head: revision, note: z.string().max(4000).optional(), reuse_attempt: z.literal("true").optional(),
@@ -73,6 +80,14 @@ export async function routeLocal({ method, path, query = null, body, loopbackPee
     if (input.action === "configure-push") value = { setting: await ctx.local.configurePush(input.expected_url), destination: input.expected_url };
     else if (input.action === "commit" || input.action === "push") value = await ctx.local[input.action](input.run_id, input.preview_id);
     else if (input.action === "review") value = await ctx.local.review(input.run_id, input.expected_head);
+    else if (input.action === "flag") value = await ctx.local.flag(input.run_id, input.expected_head, input.note);
+    else if (input.action === "resolve-conflicts") {
+      let raw;
+      try { raw = JSON.parse(input.picks); } catch { return { status: 400, json: { error: "invalid-local-command" } }; }
+      const picks = z.record(z.string().min(1).max(4200), z.enum(MERGE_CHOICES)).safeParse(raw);
+      if (!picks.success || !Object.keys(picks.data).length || Object.keys(picks.data).length > 500) return { status: 400, json: { error: "invalid-local-command" } };
+      value = await ctx.local.resolveConflicts(input.run_id, input.expected_head, picks.data);
+    } else if (input.action === "restore-edit") value = await ctx.local.restoreEdit(input.run_id, input.path);
     else if (input.action === "request-changes") value = await ctx.local.requestChanges(input.run_id, input.expected_head, input.note ?? "", input.reuse_attempt === "true", input.criteria === "true");
     else if (input.action === "stop") value = await ctx.local.stop(input.run_id, input.expected_head ?? null);
     else if (input.action === "hand-over") value = await ctx.local.handOver(input.run_id, input.expected_head);

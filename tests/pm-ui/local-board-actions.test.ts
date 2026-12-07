@@ -89,6 +89,40 @@ describe("R123 attention command admission", () => {
     expect(merged).not.toContain(">Merge</button>");
     expect(merged).not.toContain(">Undo</button>");
   });
+  it("DLV-195 shows each conflict with both sides, the agent's pick and one Yes each, and restores your version after Merge", () => {
+    const integration: NonNullable<LocalRunView["integration"]> = { state: "ready", step: null, requested: false, target: "main", commit: "prepared",
+      files: [{ status: "M", path: "src/a.ts" }], ai: ["src/a.ts"], carried: [], fixed: null, error: null, failure: null, started_at: "", finished_at: null,
+      conflicts: [{ side: "main", path: "src/a.ts", marked: "m1", labels: { left: "main", right: "DLV-900" }, by: "ai",
+        hunks: [{ n: 1, line: 12, left: "const a = 1;\n", base: "const a = 0;\n", right: "const a = 2;\n", merged: "const a = 2;\n" }] }] };
+    const html = renderToStaticMarkup(createElement(LocalActions, { busy: false, act: () => {}, station: "merge", run: boardRun({
+      phase: "uat-ready", head: "candidate", handover: handover(true), canMerge: false, mergeState: "ready", conflictsPending: 1, integration }) }));
+    expect(html).toContain("Ready · 1 file · AI merged 1 · 1 to choose");
+    expect(html).toContain("1 conflict");
+    expect(html).toContain("Left · main");
+    expect(html).toContain("Right · DLV-900");
+    expect(html).toContain("#1 · line 12");
+    expect(html).toMatch(/aria-checked="true"[^>]*>Combined<small> · (?:<!-- -->)?AI<\/small>/u);
+    expect(html).toContain(">Yes</button>");
+    expect(html).toContain('<button class="primary" type="button" disabled="">Apply</button>');
+    expect(html).toContain(">Paste from ERA</button>");
+    const merged = renderToStaticMarkup(createElement(LocalActions, { busy: false, act: () => {}, station: "merge", run: boardRun({
+      phase: "committed", head: "candidate", committed: { sha: "abc", at: "now", via: "merge" },
+      applied: { at: "now", files: ["src/a.ts"], main_head: "main", pm_error: null, yours: [{ path: "src/a.ts", original: "o", after: "a", ai: true, restored_at: null }] } }) }));
+    expect(merged).toContain("Your edits, combined");
+    expect(merged).toContain(">Restore yours</button>");
+  });
+  it("DLV-194 offers Flag beside Mark reviewed only after Sign off", () => {
+    const render = (changes: Partial<LocalRunView>) => renderToStaticMarkup(createElement(LocalActions, { busy: false, act: () => {}, station: "review",
+      reviewAvailable: true, run: boardRun({ phase: "uat-ready", head: "candidate", handover: handover(true), canMerge: false,
+        risk: { required: true, flagged: [{ path: "src/app/api/items/[id]/route.ts", domains: ["auth-household"] }] }, ...changes }) }));
+    const signed = render({});
+    expect(signed).toContain(">Mark reviewed</button>");
+    expect(signed).toContain('<button class="secondary">Flag</button>');
+    expect(render({ handover: handover(false) })).not.toContain(">Flag</button>");
+    const flagged = render({ reviewed_head: "candidate", canMerge: true, flags: [{ at: "now", head: "candidate", note: "Alerts reset", thread_id: "fb-1" }] });
+    expect(flagged).not.toContain(">Flag</button>");
+    expect(flagged).toContain("Flagged · follow-up after Merge");
+  });
   it("keeps local opens available while blocking a busy retry command", () => {
     const run = boardRun({
       phase: "push-pending",

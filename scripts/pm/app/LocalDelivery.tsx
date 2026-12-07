@@ -43,6 +43,8 @@ export interface LocalRunView {
   head: string | null;
   current_head: string | null;
   reviewed_head?: string | null;
+  /** DLV-194: problems flagged at Review; each became a follow-up item. */
+  flags?: { at: string; head: string; note: string; thread_id: string }[];
   canShip: boolean;
   canUndo: boolean;
   interrupted: boolean;
@@ -102,7 +104,11 @@ export interface LocalRunView {
   applied?: { at: string; files: string[]; main_head: string; pm_error: string | null; manifest?: { path: string }[];
     by_hand?: { path: string; conflicts: number; kept?: boolean }[];
     /** DLV-193: the landed commit, the files the AI merged, open edits kept and files changed during Merge. */
-    landed?: string; ai?: string[]; carried?: string[]; moved?: string[] } | null;
+    landed?: string; ai?: string[]; carried?: string[]; moved?: string[];
+    /** DLV-195: the owner's version of each file their edits were combined into. */
+    yours?: { path: string; original: string; after: string; ai: boolean; restored_at: string | null }[] } | null;
+  conflictsPending?: number;
+  merge_choices?: Record<string, { choice: string; marked: string; at?: string }>;
   committed?: { sha: string; at: string; via?: "merge" } | null;
   pushed?: { sha: string; at: string; remote: string; branch: string } | null;
   cleaned_at?: string | null;
@@ -214,6 +220,18 @@ export interface LocalIntegration {
   failure: { step?: string; stage?: string | null; detail?: string } | null;
   started_at: string;
   finished_at: string | null;
+  /** DLV-195: files where both sides changed the same lines, one entry per conflict. */
+  conflicts?: LocalConflictFile[];
+  reprepare?: boolean;
+}
+export interface LocalConflictFile {
+  side: "main" | "yours";
+  path: string;
+  marked: string;
+  labels: { left: string; right: string };
+  by: "ai" | "owner";
+  note?: string;
+  hunks: { n: number; line: number; left: string; base: string; right: string; merged: string | null }[];
 }
 export interface LocalMergePlan {
   files: { status: string; path: string }[];
@@ -224,7 +242,7 @@ export interface LocalMergePlan {
   expected: string;
   error?: string;
 }
-export type LocalAction = "review" | "merge" | "commit" | "push" | "recheck" | "test" | "cancel" | "discard"
+export type LocalAction = "review" | "flag" | "resolve-conflicts" | "restore-edit" | "merge" | "commit" | "push" | "recheck" | "test" | "cancel" | "discard"
   | "request-changes" | "stop" | "check-acceptance" | "hand-over";
 export type LocalAct = (action: LocalAction, evidence?: Record<string, string>) => void;
 export interface LocalPreviewView {

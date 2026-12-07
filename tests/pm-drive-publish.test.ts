@@ -21,7 +21,7 @@ import {
   selectDocuments,
   selectVault,
 } from "../scripts/pm/drive-publish.mjs";
-import { bindDirect, bindRun, freezeHandover, listUat, recordResult, submitFeedback } from "../scripts/delivery-v2/uat.mjs";
+import { bindDirect, bindRun, freezeHandover, listUat, recordResult, signOff, submitFeedback } from "../scripts/delivery-v2/uat.mjs";
 import { localTime, ownerBrief } from "../scripts/pm/drive-local-status.mjs";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -200,6 +200,36 @@ describe("temporary Local session review", () => {
     expect(now).toContain("  - UAT fail · Timed chore · step 1 — Only a Chores card");
     expect(readFileSync(join(drive, FOLDERS.status, "UAT", `${frozen.handover.handover_id}.md`), "utf8")).toContain("Owner at step 1: Only a Chores card");
     expect(readFileSync(target(), "utf8")).toContain("- fail · Timed chore · step 1: Type: add a chore at 6pm → expected: Added with Undo — Owner: Only a Chores card");
+    publisher.stop();
+  });
+
+  // DLV-194 (HUB-117, 2026-12-06): after Sign off, Merge waited on Mark reviewed and Steward said nothing.
+  it("asks for the flagged-file review after Sign off, then for Merge once the files are reviewed", async () => {
+    const run: Loose = { ...active(), phase: "uat-ready",
+      attention: { state: "waiting-owner", reason: "Ready for owner UAT", since: "2026-12-06T14:00:00.000Z", action: "Review candidate and UAT" } };
+    run.evidence.head = "b".repeat(40);
+    run.evidence.risk = { required: true, reviewed: false, flagged: [{ path: "src/app/api/items/[id]/route.ts", domains: ["auth-household"] }] };
+    const frozen: Loose = freezeHandover({ root: base, subject: { delivery_ref: "local:" + id, work_id: run.work_id, title: run.title },
+      binding: bindDirect({ source_revision: run.evidence.head, delivery_ref: "local:" + id }), environment: { target: "local", build: run.evidence.head },
+      source: { kind: "local-supervisor", ref: id }, ready: true, now: run.updated_at, content: { summary: "Location", scenarios: [{ id: "S1", title: "Set a location", steps: [{ action: "Type it", expected: "Saved" }] }] } });
+    run.evidence.handover_id = frozen.handover.handover_id;
+    expect(recordResult({ root: base, handover_id: frozen.handover.handover_id, revision: 1, scenario_id: "S1", result: "pass", step: 1,
+      command_id: "c-pass", actor: "owner", now: "2026-12-06T15:00:00.000Z" }).ok).toBe(true);
+    expect(signOff({ root: base, handover_id: frozen.handover.handover_id, revision: 1, command_id: "c-sign", actor: "owner", now: "2026-12-06T15:02:31.000Z" }).ok).toBe(true);
+    const views = () => listUat({ root: base, now: "2026-12-06T15:05:00.000Z" }).handovers;
+    const { publisher } = build({ delivery: observed(run), publisher: { readUat: views } });
+    const first: Loose = await publisher.publishNow();
+    expect(first.status.attention).toEqual([expect.objectContaining({ run_id: id, state: "waiting-owner", reason: "Signed off · 1 flagged file to review",
+      action: "Review flagged files", needs_you: true, next: expect.stringContaining("ask ERA Steward to review them") })]);
+    run.evidence.risk = { ...run.evidence.risk, reviewed: true };
+    // DLV-195: lines both sides changed wait for the owner's choice; Steward is alerted.
+    run.evidence.merge = { state: "ready", commit: null, ai: [], carried: [], conflicts: [], pending: 2 };
+    const choosing: Loose = await publisher.publishNow({ docs: false });
+    expect(choosing.status.attention).toEqual([expect.objectContaining({ reason: "Merge · 2 conflicts to choose", action: "Choose merge conflicts",
+      needs_you: true, next: expect.stringContaining("Ask ERA Steward which to keep") })]);
+    run.evidence.merge = { ...run.evidence.merge, pending: 0 };
+    const second: Loose = await publisher.publishNow({ docs: false });
+    expect(second.status.delivery.runs[0].ownerActions).toEqual([expect.objectContaining({ kind: "local-merge", label: "Review merge" })]);
     publisher.stop();
   });
 

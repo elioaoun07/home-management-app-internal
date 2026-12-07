@@ -72,8 +72,26 @@ export function bindLocalUat(delivery, views) {
         result: ownerText(scenario.result, 20), cleanup: ownerText(scenario.cleanup, 300) || null,
         steps: (scenario.steps || []).slice(0, 12).map(step => ({ action: ownerText(step.action, 300), expected: ownerText(step.expected, 300) })) })) };
     const evidence = { ...run.evidence, uat };
-    if (run.phase === "uat-ready" && uat.state === "accepted")
+    if (run.phase === "uat-ready" && uat.state === "accepted") {
+      // DLV-194: flagged files hold Merge until the owner marks them reviewed; ERA Steward reviews them first.
+      const risk = run.evidence.risk;
+      if (risk?.required && !risk.reviewed) {
+        const count = risk.flagged?.length || 0;
+        return { ...run, evidence,
+          attention: { state: "waiting-owner", reason: `Signed off · ${count} flagged file${count === 1 ? "" : "s"} to review`,
+            since: uat.signed_off_at || run.attention?.since || null, action: "Review flagged files" },
+          ownerActions: [{ kind: "local-review", key: "local-risk:" + run.run_id, label: "Review flagged files" }] };
+      }
+      // DLV-195: lines both sides changed wait for one confirmed choice each.
+      const pending = run.evidence.merge?.pending || 0;
+      if (pending) {
+        return { ...run, evidence,
+          attention: { state: "waiting-owner", reason: `Merge · ${pending} conflict${pending === 1 ? "" : "s"} to choose`,
+            since: uat.signed_off_at || run.attention?.since || null, action: "Choose merge conflicts" },
+          ownerActions: [{ kind: "local-merge", key: "local-conflicts:" + run.run_id, label: "Choose merge conflicts" }] };
+      }
       return { ...run, evidence, ownerActions: [{ kind: "local-merge", key: "local-merge:" + run.run_id, label: "Review merge" }] };
+    }
     if (run.phase === "uat-ready" && uat.state === "needs-changes") {
       // DLV-184: a failed owner test is its own owner decision, so a supervisor alerts on it.
       const revisions = run.evidence.revisions, used = revisions?.used ?? run.evidence.acceptance?.revisions_used ?? 0;
@@ -106,6 +124,8 @@ const NEXT_STEP = new Map([
   ["Discard", "Your test failed and no revision is left. Discard the run in PM; its patch is kept."],
   ["Start testing or Stop", "The run paused before your test under the earlier rule. Start testing hands this candidate to you; Stop ends the run."],
   ["Request changes or Stop", "The test steps could not be frozen. Request changes asks the builder to complete them; Stop ends the run."],
+  ["Review flagged files", "You signed off. Merge waits for the flagged files: ask ERA Steward to review them, then press Mark reviewed and Merge in PM."],
+  ["Choose merge conflicts", "You and the run changed the same lines. Ask ERA Steward which to keep, paste its picks at Merge in PM, confirm each with Yes, then Apply and Merge."],
   ["Review merge", "You signed off. PM combines the run with main and runs the checks; press Merge in PM and it lands when they pass."],
   ["Review commit", "The merge is in main's working tree. Review and commit it in PM."],
   ["Review push", "The commit is ready. Review the push in PM."],
@@ -166,6 +186,27 @@ export function ownerBrief(run, { timeZone, pmUrl }) {
     last_activity_local: localTime(evidence.activity?.last_at, timeZone),
     timeline,
   };
+}
+
+/** DLV-195: the prepared merge and every conflict both sides changed, for ERA Steward's picks. */
+function mergeEvidence(record, safe) {
+  const integration = record.integration?.head && record.integration.head === record.head ? record.integration : null;
+  if (!integration) return null;
+  const choices = record.merge_choices || {};
+  let pending = 0;
+  const conflicts = (integration.conflicts || []).slice(0, 20).map(file => ({
+    side: file.side === "yours" ? "yours" : "main", path: safe(file.path, 300), by: file.by === "owner" ? "owner" : "ai",
+    left: line(file.labels?.left, 60), right: line(file.labels?.right, 60), note: file.note ? line(file.note, 80) : null,
+    hunks: (file.hunks || []).slice(0, 30).map(hunk => {
+      const pick = choices[`${file.side}:${file.path}#${hunk.n}`];
+      const chosen = pick?.marked === file.marked ? line(pick.choice, 20) : null;
+      if (!chosen && integration.state === "ready") pending++;
+      return { n: hunk.n, line: hunk.line, left: safe.block(hunk.left, 2000), base: safe.block(hunk.base, 1000), right: safe.block(hunk.right, 2000),
+        merged: hunk.merged === null || hunk.merged === undefined ? null : safe.block(hunk.merged, 2000), chosen };
+    }),
+  }));
+  return { state: line(integration.state, 20), commit: revision(integration.commit), ai: (integration.ai || []).slice(0, 30).map(path => safe(path, 300)),
+    carried: (integration.carried || []).slice(0, 30).map(path => safe(path, 300)), conflicts, pending };
 }
 
 const verdicts = new Set(["met", "missed", "unclear"]);
@@ -369,6 +410,7 @@ export function localDriveStatus({ run, record, live, jobs, jobRows = [], review
     candidates: (record.candidates || []).slice(-6).map(entry => ({ n: entry.n ?? null, head: revision(entry.head), sealed_at: entry.sealed_at || null,
       source: line(entry.source, 20), revision: entry.revision ?? null, outcome: entry.outcome ? line(entry.outcome, 30) : null })),
     parked: !!record.parked,
+    merge: mergeEvidence(record, safe),
   };
   return {
     lane: "local", run_id: id, work_id: record.work?.id || run.work_id,

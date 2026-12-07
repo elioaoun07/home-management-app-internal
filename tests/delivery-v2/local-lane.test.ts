@@ -137,6 +137,17 @@ async function mergeSigned(lane: Lane, id: string): Promise<LocalRunView> {
   await settle(lane, id);
   return lane.detail(id);
 }
+/** DLV-195: prepare the signed candidate's merge, then the owner's choice for every conflict. */
+async function prepareAndChoose(lane: Lane, id: string, choose: (key: string) => string = () => "merged"): Promise<LocalRunView> {
+  await lane.prepareSigned();
+  await settle(lane, id);
+  const view: LocalRunView = await lane.detail(id);
+  const keys = (view.integration?.conflicts ?? []).flatMap(file => file.hunks.map(hunk => `${file.side}:${file.path}#${hunk.n}`));
+  if (!keys.length) return view;
+  expect(view).toMatchObject({ mergeState: "ready", conflictsPending: keys.length, canMerge: false });
+  await expect(lane.merge(id)).rejects.toThrow(`Choose for ${keys.length} conflict`);
+  return lane.resolveConflicts(id, view.head!, Object.fromEntries(keys.map(key => [key, choose(key)])));
+}
 const handoverJson = (expected: string) => JSON.stringify({ summary: "Greeting",
   scenarios: [{ id: "greeting", title: "Greeting", required: true, steps: [{ action: "Read", expected }] }] });
 const summaries = (view: LocalRunView) => view.activity.map((row: { summary: string | null }) => row.summary);
@@ -917,6 +928,23 @@ describe("Local worktree to owner merge and revert", () => {
     put(f.view.workspace, "later.txt", "later"); git(f.view.workspace, "add", "."); git(f.view.workspace, "commit", "-m", "later");
     expect((await f.lane.detail(f.id)).canMerge).toBe(false); await expect(f.lane.merge(f.id)).rejects.toThrow();
   }, 60_000);
+  // DLV-194: a real problem ERA found in a flagged file does not hold the merge; it becomes a follow-up.
+  it("records a Flag as a follow-up report, counts the flagged files as reviewed and refuses it before Sign off", async () => {
+    const f = await built(true);
+    await expect(f.lane.flag(f.id, f.view.head!, "Alerts reset")).rejects.toThrow("Sign off first");
+    accept(f.root, f.view.handover!);
+    expect((await f.lane.detail(f.id)).canMerge).toBe(false);
+    await expect(f.lane.flag(f.id, "0".repeat(40), "Alerts reset")).rejects.toThrow("Candidate changed");
+    await expect(f.lane.flag(f.id, f.view.head!, "   ")).rejects.toThrow("Say what ERA found");
+    const view = await f.lane.flag(f.id, f.view.head!, "Saving a location resets the event's alerts in change.ts");
+    expect(view.canMerge).toBe(true);
+    expect(view.flags).toEqual([expect.objectContaining({ head: f.view.head, note: "Saving a location resets the event's alerts in change.ts" })]);
+    const thread = view.handover!.feedback.find((entry: { thread_id: string }) => entry.thread_id === view.flags![0].thread_id);
+    expect(thread).toMatchObject({ state: "dispositioned", classification: "bug", disposition: { kind: "follow-up" } });
+    expect(view.handover!.acceptance.state).toBe("accepted");
+    const request = { method: "POST", path: "/api/delivery/v2/local", loopbackPeer: true };
+    expect((await routeLocal({ ...request, body: { action: "flag", run_id: f.id, expected_head: f.view.head, note: "" } }, { kind: "browser" }, { local: f.lane }))?.status).toBe(400);
+  }, 60_000);
   it("refuses relay/Steward Ship and invalid action payloads at the command boundary", async () => {
     const ctx = { local: { ship: () => { throw new Error("must not execute"); } } };
     const request = { method: "POST", path: "/api/delivery/v2/local", body: { action: "ship", run_id: "local-" + randomUUID() }, loopbackPeer: true };
@@ -1373,7 +1401,15 @@ describe("DLV-193 Merge: prepared after sign-off, landed by the owner", () => {
     git(f.root, "commit", "-am", "owner changed the last line");
     const main = git(f.root, "rev-parse", "HEAD");
     put(f.root, "greeting.txt", ten("mine", "owner"));
-    const view = await mergeSigned(f.lane, f.id);
+    const chosen = await prepareAndChoose(f.lane, f.id);
+    // DLV-195: the conflict as the owner sees it, with the agent's combination read back.
+    expect(chosen.integration!.conflicts).toEqual([expect.objectContaining({ side: "main", path: "greeting.txt", by: "ai",
+      labels: { left: "main", right: "DLV-900" }, hunks: [expect.objectContaining({ n: 1, line: 10, left: "owner\n", right: "candidate\n", merged: "owner and candidate\n" })] })]);
+    expect(chosen).toMatchObject({ conflictsPending: 0, canMerge: true });
+    expect(chosen.integration!.reprepare).toBe(false);
+    await f.lane.merge(f.id);
+    await settle(f.lane, f.id);
+    const view: LocalRunView = await f.lane.detail(f.id);
     expect(jobs).toEqual(["build", "merge"]);
     expect(briefs[0]).toContain("- greeting.txt");
     expect(briefs[0]).toContain("owner changed the last line");
@@ -1387,6 +1423,44 @@ describe("DLV-193 Merge: prepared after sign-off, landed by the owner", () => {
     expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe(ten("mine", "owner and candidate"));
     expect(git(f.root, "diff", "--cached", "--name-only")).toBe("");
     expect(git(f.root, "diff", "--name-only")).toBe("greeting.txt");
+    // DLV-195: your own version was kept before Merge wrote the file, and comes back on request.
+    expect(view.applied!.yours).toEqual([expect.objectContaining({ path: "greeting.txt", restored_at: null })]);
+    const restored = await f.lane.restoreEdit(f.id, "greeting.txt");
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe(ten("mine", "owner"));
+    expect(restored.applied!.yours![0].restored_at).toEqual(expect.any(String));
+    expect(summaries(restored)).toContain("Owner restored their version of greeting.txt");
+  }, 60_000);
+
+  it("DLV-195 combines again without the agent when you choose differently on main's side", async () => {
+    const jobs: string[] = [];
+    const f = await signed(sessionFor("candidate", { merge: workspace => put(workspace, "greeting.txt", ten("first", "owner and candidate")) }, jobs));
+    put(f.root, "greeting.txt", ten("first", "owner"));
+    git(f.root, "commit", "-am", "owner changed the last line");
+    const chosen = await prepareAndChoose(f.lane, f.id, () => "right-left");
+    expect(chosen.integration!.reprepare).toBe(true);
+    await f.lane.merge(f.id);
+    await settle(f.lane, f.id);
+    const view: LocalRunView = await f.lane.detail(f.id);
+    expect(view.phase).toBe("committed");
+    expect(jobs).toEqual(["build", "merge"]);
+    expect(git(f.root, "show", "HEAD:greeting.txt")).toBe(lines("first", "2", "3", "4", "5", "6", "7", "8", "9", "candidate", "owner").trimEnd());
+    expect(summaries(view)).toContain("Merge requested; applying your choices");
+  }, 60_000);
+
+  it("DLV-195 refuses a combined pick when the agent's version can't be read back, and a change after Merge on restore", async () => {
+    const f = await signed(sessionFor("candidate", { merge: workspace => put(workspace, "greeting.txt", lines("rewritten by the agent")) }));
+    put(f.root, "greeting.txt", ten("first", "owner"));
+    git(f.root, "commit", "-am", "owner changed the last line");
+    await f.lane.prepareSigned();
+    await settle(f.lane, f.id);
+    const view: LocalRunView = await f.lane.detail(f.id);
+    expect(view.integration!.conflicts![0].hunks[0].merged).toBeNull();
+    await expect(f.lane.resolveConflicts(f.id, view.head!, { "main:greeting.txt#1": "merged" })).rejects.toThrow("No combined version");
+    await f.lane.resolveConflicts(f.id, view.head!, { "main:greeting.txt#1": "left" });
+    await f.lane.merge(f.id);
+    await settle(f.lane, f.id);
+    expect(git(f.root, "show", "HEAD:greeting.txt")).toBe(ten("first", "owner").trimEnd());
+    await expect(f.lane.restoreEdit(f.id, "greeting.txt")).rejects.toThrow("No kept version");
   }, 60_000);
 
   it("has the agent combine your open edit when it overlaps what lands, outside your checkout", async () => {
@@ -1400,7 +1474,10 @@ describe("DLV-193 Merge: prepared after sign-off, landed by the owner", () => {
       put(workspace, "greeting.txt", ten("first", "mine and candidate"));
     } }, jobs));
     put(f.root, "greeting.txt", ten("first", "mine"));
-    const view = await mergeSigned(f.lane, f.id);
+    const chosen = await prepareAndChoose(f.lane, f.id);
+    expect(chosen.integration!.conflicts).toEqual([expect.objectContaining({ side: "yours", path: "greeting.txt",
+      labels: { left: "your edit", right: "DLV-900 merged" }, hunks: [expect.objectContaining({ left: "mine\n", right: "candidate\n", merged: "mine and candidate\n" })] })]);
+    const view: LocalRunView = await f.lane.merge(f.id);
     expect(jobs).toEqual(["build", "carry"]);
     expect(relative(f.root, folders[0]).startsWith("..")).toBe(true);
     expect(existsSync(folders[0])).toBe(false);
@@ -1408,6 +1485,21 @@ describe("DLV-193 Merge: prepared after sign-off, landed by the owner", () => {
     expect(git(f.root, "show", "HEAD:greeting.txt")).toBe(ten("first", "candidate").trimEnd());
     expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe(ten("first", "mine and candidate"));
     expect(git(f.root, "diff", "--name-only")).toBe("greeting.txt");
+  }, 60_000);
+
+  it("DLV-195 applies your choice on your open edit at once, without preparing again", async () => {
+    const jobs: string[] = [];
+    const f = await signed(sessionFor("candidate", { carry: workspace => put(workspace, "greeting.txt", ten("first", "mine and candidate")) }, jobs));
+    put(f.root, "greeting.txt", ten("first", "mine"));
+    const chosen = await prepareAndChoose(f.lane, f.id, () => "left-right");
+    expect(chosen.integration!.reprepare).toBe(false);
+    const view: LocalRunView = await f.lane.merge(f.id);
+    expect(view.phase).toBe("committed");
+    expect(jobs).toEqual(["build", "carry"]);
+    expect(git(f.root, "show", "HEAD:greeting.txt")).toBe(ten("first", "candidate").trimEnd());
+    expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe(lines("first", "2", "3", "4", "5", "6", "7", "8", "9", "mine", "candidate"));
+    put(f.root, "greeting.txt", "changed after merge\n");
+    await expect(f.lane.restoreEdit(f.id, "greeting.txt")).rejects.toThrow("changed after Merge");
   }, 60_000);
 
   it("keeps your open edits elsewhere in the files it lands", async () => {
@@ -1456,7 +1548,12 @@ describe("DLV-193 Merge: prepared after sign-off, landed by the owner", () => {
     put(f.root, "greeting.txt", ten("first", "mine"));
     expect(await f.lane.merge(f.id)).toMatchObject({ mergeState: "preparing" });
     await settle(f.lane, f.id);
-    const view = await f.lane.detail(f.id);
+    // DLV-195: the new overlap with your edit waits for your choice, then lands.
+    const waiting: LocalRunView = await f.lane.detail(f.id);
+    expect(waiting).toMatchObject({ phase: "uat-ready", mergeState: "ready", conflictsPending: 1 });
+    expect(summaries(waiting)).toContain("Merge stopped: Choose for 1 conflict first");
+    await f.lane.resolveConflicts(f.id, waiting.head!, { "yours:greeting.txt#1": "merged" });
+    const view = await f.lane.merge(f.id);
     expect(view.phase).toBe("committed");
     expect(jobs).toEqual(["build", "carry"]);
     expect(readFileSync(join(f.root, "greeting.txt"), "utf8")).toBe(ten("first", "mine and candidate"));

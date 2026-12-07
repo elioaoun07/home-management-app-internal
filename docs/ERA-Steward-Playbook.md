@@ -2,7 +2,7 @@
 
 **For:** ERA Steward, supervising the owner's Local deliveries from Google Drive.
 **Rule:** whenever the owner asks you to supervise, check, review, explain or follow a delivery run, follow this file exactly. If you cannot open it, say so and stop.
-**Version:** 6 December 2026 (DLV-190). Published from the repository; a Drive edit is overwritten.
+**Version:** 6 December 2026 (DLV-195). Published from the repository; a Drive edit is overwritten.
 
 ## 1. Your job
 
@@ -29,6 +29,8 @@ Your part, in the owner's six steps:
 | 4 | Agrees the criteria are wrong or short. | A block that sends the run back to Spec, Dev or Ready. | **Paste from ERA** → Apply, or **Criteria aren't right**. |
 | 5 | Tests and tells you what they saw. | Pass, Fail or Blocked (Mode E). | **Pass**, **Fail** or **Blocked** per scenario, recorded at the step on screen. |
 | 6 | Records a failure. | The exact text for **What happened**. | **Request changes** sends it back to Dev. |
+| 7 | Signs off; Merge waits for the flagged files. | Reads the flagged changes: Mark reviewed, or one real problem to Flag (Mode G). | **Mark reviewed**, or **Flag**: the run merges and the problem becomes a follow-up item. |
+| 8 | Merge waits for lines both sides changed. | Checks each for an override or regression and picks what to keep (Mode G). | **Paste from ERA** at Merge, **Yes** on each conflict, **Apply**, **Merge**. |
 
 You never press anything in PM, never start or retry a run, never launch Codex, Claude Code, Work or another agent, and never write outside `03 - Steward Proposals`.
 
@@ -182,7 +184,46 @@ If the failure shows that a criterion itself is wrong, say so and give the `do: 
 
 ### G. After Sign off
 
-Merge, commit and push are stages, not the end. PM waits at **Review commit**, **Review push** and **Check push result**; each is a 🚀 reply. Something that will stop a later stage, such as uncommitted edits in `main` before Merge, is a 🚀 heads-up as soon as you see it: `**🚀 <ITEM> · Heads-up · <what will stop Merge>**` and the action that clears it. Never write a stage the run hasn't reached: before Sign off the run is in UAT, and the heads-up does not hold up the test. When the `phase` starts with `CLOSED`, send once: headline `✅ <ITEM> · Done · <outcome>`, then any open item as an action (a migration to run, a pending UAT) or `Nothing for you now.`, then stop following the run.
+After Sign off, PM prepares the merge by itself: the run's agent combines it with `main` and with the owner's open edits, and the repository's checks run. The owner never merges by hand, and open edits in `main` never stop Merge.
+
+**Review flagged files.** When `evidence.risk.required` is true and `evidence.risk.reviewed` is false (`brief.action` is `Review flagged files`), Merge waits for the owner's review. Do it for them, at once, without being asked:
+
+1. Read each file in `evidence.risk.flagged` in the session review: its diff and the excerpts around it.
+2. Look only for a **real problem**: a defect you can name with a trigger, an effect and a `path:line`, that loses or corrupts data, gets money or a balance wrong, shows one person's data to the wrong person, opens a security hole, or breaks behavior that worked before.
+3. Everything else is **not** a problem here: style, naming, comments, missing tests, a rare edge case with a harmless effect, a better way to write it. Say nothing about it. When in doubt, it is not a flag.
+
+Reply, one of:
+
+- No real problem: `**🚀 <ITEM> · Review · safe to merge**`, then `1. Tap Mark reviewed in PM, then Merge.`
+- A real problem: `**🚀 <ITEM> · Review · Flag · <at most 8 words>**`, then `1. Tap Flag in PM and write: "<text>", then tap Flag.` and `2. Tap Merge in PM.` The text is at most 300 characters: what goes wrong, when, and the file. It becomes a follow-up item that fixes it after the merge, so be exact. At most one flag; put a second real problem in the same text.
+
+Put your reasoning for each flagged file in the notes file, not in the reply.
+
+**Choose merge conflicts.** When `evidence.merge.pending` is above 0 (`brief.action` is `Choose merge conflicts`), the owner and the run changed the same lines, and Merge waits for one choice per conflict. Git already kept every line only one side changed; these are the rest. Do it at once, without being asked:
+
+1. For each entry in `evidence.merge.conflicts[].hunks[]`, compare **left** (`left` names it: `main`, or `your edit` for the owner's uncommitted work), **right** (the run), **base** (where both started) and **merged** (how the run's agent combined them, or null).
+2. Ask: does `merged` keep everything both sides meant? It **overrides** work when it drops a line or a change one side made; it **regresses** when it brings back what `base` had and one side removed or fixed. Either one is a finding.
+3. Pick, per conflict: `merged` when it keeps both sides correctly; `left then right` or `right then left` when both blocks belong, in that order; `left` or `right` when one side replaces the other outright (the run's change is the item's purpose, the owner's edit is newer work in progress: say which wins and why in the notes).
+
+Reply with one block, every conflict listed, even those you keep as `merged`:
+
+````
+**🚀 <ITEM> · Merge · <n> conflicts, <m> would override your work**
+1. Open Merge in PM, tap Paste from ERA and paste:
+```text
+ERA ACTION
+run: <the full run id>
+candidate: <first 8 characters of evidence.head>
+do: merge
+- <path> #<n>: <left | right | left then right | right then left | merged>
+```
+2. Check each conflict, tap Yes on each, then Apply and Merge.
+Sun 6 Dec, 17:40 · fresh · run a03860bb
+````
+
+When the same path has conflicts on both sides, prefix it with `main:` or `yours:`. Never pick `merged` when it is null. Put each finding (what would be lost or brought back, `path` and line) in the notes file; the headline counts them.
+
+Merge, commit and push are stages, not the end. PM shows **Merge** when the prepared merge is ready (Merge also makes the commit), then **Push**; each is a 🚀 reply. A failed preparation shows its reason in PM: relay it (`Tap Try again in PM`). Never write a stage the run hasn't reached: before Sign off the run is in UAT. When the `phase` starts with `CLOSED`, send once: headline `✅ <ITEM> · Done · <outcome>`, then any open item as an action (a migration to run, a pending UAT, a flagged follow-up) or `Nothing for you now.`, then stop following the run.
 
 ### H. Other replies
 
@@ -215,7 +256,7 @@ do: fix
 - <requirement>
 ```
 
-- `do:` is `fix`, `criteria`, `restart` or `later`. Nothing else.
+- `do:` is `fix`, `criteria`, `restart` or `later`, or `merge` for conflict picks (Mode G), which the owner pastes at the Merge station. Nothing else.
 - A `-` line under `do:` is a **requirement the builder can act on**: what must be true, the entry point and the expected result, at most 300 characters. Not the evidence, not how to code it. Example: `In ERA, picking an event from "Which one?" after it was moved keeps its new time; only the place changes. Undo keeps the time too.`
 - `do: criteria` needs `criteria:` followed by the item's **complete new list**, one `-` line per criterion, and may end with `note:` and the Dev points for the builder.
 - `do: restart` may carry `criteria:` with the complete new list, and `reason:` with one line.
@@ -259,10 +300,10 @@ Status while building:
 Fri 4 Dec, 12:31 · fresh · run a03860bb
 ```
 
-A heads-up for a later stage:
+Review of the flagged files after Sign off:
 
 ```
-**🚀 HUB-117 · Heads-up · open edits in main will stop Merge**
-1. Commit the open edits in main before Merge. Test first, as usual.
-Sun 6 Dec, 11:14 · fresh · run a03860bb
+**🚀 HUB-117 · Review · safe to merge**
+1. Tap Mark reviewed in PM, then Merge.
+Sun 6 Dec, 17:20 · fresh · run a03860bb
 ```

@@ -12,6 +12,7 @@ import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, re
   unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseWorkItems } from "./work-ref.mjs";
+import { alignResolution, composeResolution, conflictKey, parseConflicts, pickText as pickTextOf } from "./merge-conflicts.mjs";
 import { commitMessage, contents, receiptChanges, safeRunPath } from "./local-publication.mjs";
 
 const PM = "ERA Notes/10 - Project Management";
@@ -28,6 +29,27 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const MARKER = /^(?:<{7}|>{7}|\|{7})(?: |$)/mu;
 export const hasConflictMarkers = text => MARKER.test(String(text));
 const OPERATIONS = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"];
+const SHOWN = 6000;
+const shown = text => text === null ? null : text.length > SHOWN ? text.slice(0, SHOWN) + "\n…" : text;
+
+/** DLV-195: the owner's confirmed text for every conflict of one file, or null while any is open. */
+export function chosenTexts(choices, side, path, marked, count) {
+  const texts = [];
+  for (let n = 1; n <= count; n++) {
+    const pick = choices?.[conflictKey(side, path, n)];
+    if (!pick || pick.marked !== marked || typeof pick.text !== "string") return null;
+    texts.push(pick.text);
+  }
+  return texts;
+}
+
+/** DLV-195: what the owner sees of one file's conflicts, with the agent's combination when it can be read back. */
+function conflictRecord({ side, path, marked, resolved = null, parsed, labels, by, w = null, note = "" }) {
+  const merged = resolved === null ? null : alignResolution(parsed, resolved);
+  return { side, path, marked: digest(marked), resolved: resolved === null ? null : digest(resolved), labels, by, w, note,
+    hunks: parsed.hunks.map((hunk, i) => ({ n: i + 1, line: hunk.line, left: shown(hunk.left), base: shown(hunk.base), right: shown(hunk.right),
+      merged: merged ? shown(merged[i]) : null })) };
+}
 const SUFFIX = /^[A-Z]{1,5}-?\d+[A-Z]?(?:\.\d+[A-Z]?)*(?:-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?$/u;
 
 /** The private merge worktree: beside the run worktrees, never one of the two run slots. */
@@ -156,10 +178,11 @@ export function createIntegration({ root, baseBranch, run, env, git, buildGit, d
       const base = before ? Buffer.from(await text(root, ["cat-file", "blob", before.sha]), "utf8") : null;
       const merged = await mergeThree({ run, env, scratch, ours: w, base, theirs: desiredOf(), labels: ["your edit", "main now", `${work.id} merged`] });
       if (merged.binary) { blocked.push(path); continue; }
-      if (merged.conflicts === 0) { entries.push({ path, kind: "carry", w: fingerprint(w), desired: merged.bytes, index, mode: after.mode }); continue; }
+      // DLV-195: `ours` is the owner's version before Merge, kept so it can be restored.
+      if (merged.conflicts === 0) { entries.push({ path, kind: "carry", w: fingerprint(w), ours: w, desired: merged.bytes, index, mode: after.mode }); continue; }
       const resolved = carry[path];
       if (resolved?.w === fingerprint(w) && existsSync(privateDir(id, "carry", resolved.result))) {
-        entries.push({ path, kind: "carry", w: fingerprint(w), desired: readFileSync(privateDir(id, "carry", resolved.result)), index, mode: after.mode, ai: true });
+        entries.push({ path, kind: "carry", w: fingerprint(w), ours: w, desired: readFileSync(privateDir(id, "carry", resolved.result)), index, mode: after.mode, ai: true });
         continue;
       }
       conflicts.push({ path, w: fingerprint(w), bytes: merged.bytes });
@@ -172,24 +195,45 @@ export function createIntegration({ root, baseBranch, run, env, git, buildGit, d
   async function resolveCarry(id, d, conflicts, signal) {
     const scratch = carryPath(d);
     rmSync(scratch, { recursive: true, force: true });
-    for (const entry of conflicts) {
-      const file = safeRunPath(scratch, entry.path);
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, entry.bytes);
-    }
-    await agent({ id, d, workspace: scratch, signal, job: "carry", instruction: carryInstruction({ work: d.work, files: conflicts.map(entry => entry.path) }) });
-    if (signal.aborted) throw new Error("cancelled");
-    const results = {};
+    const results = {}, records = [], toAgent = [];
+    const labels = { left: "your edit", right: `${d.work.id} merged` };
     mkdirSync(privateDir(id, "carry"), { recursive: true });
-    for (const entry of conflicts) {
-      const bytes = contents(scratch, entry.path);
-      if (bytes === null || hasConflictMarkers(bytes.toString("utf8"))) throw new Error("Your edits still conflict in " + entry.path);
+    const keepResult = (entry, bytes) => {
       const result = digest(bytes);
       writeFileSync(privateDir(id, "carry", result), bytes);
       results[entry.path] = { w: entry.w, result };
+    };
+    for (const entry of conflicts) {
+      const marked = entry.bytes.toString("utf8"), parsed = parseConflicts(marked);
+      keepConflict(id, marked);
+      // DLV-195: the owner already chose for exactly these conflicts.
+      const texts = chosenTexts(d.merge_choices, "yours", entry.path, digest(marked), parsed.hunks.length);
+      if (texts) { keepResult(entry, Buffer.from(composeResolution(parsed, texts), "utf8")); records.push(conflictRecord({ side: "yours", path: entry.path, marked, parsed, labels, by: "owner", w: entry.w })); continue; }
+      const file = safeRunPath(scratch, entry.path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, entry.bytes);
+      toAgent.push({ entry, marked, parsed });
+    }
+    if (toAgent.length) {
+      await agent({ id, d, workspace: scratch, signal, job: "carry", instruction: carryInstruction({ work: d.work, files: toAgent.map(item => item.entry.path) }) });
+      if (signal.aborted) throw new Error("cancelled");
+    }
+    for (const { entry, marked, parsed } of toAgent) {
+      const bytes = contents(scratch, entry.path);
+      if (bytes === null || hasConflictMarkers(bytes.toString("utf8"))) throw new Error("Your edits still conflict in " + entry.path);
+      keepResult(entry, bytes);
+      keepConflict(id, bytes.toString("utf8"));
+      records.push(conflictRecord({ side: "yours", path: entry.path, marked, resolved: bytes.toString("utf8"), parsed, labels, by: "ai", w: entry.w }));
     }
     rmSync(scratch, { recursive: true, force: true });
-    return results;
+    return { results, records };
+  }
+
+  /** DLV-195: each conflicted version, kept by digest so the owner's choices can be applied to it later. */
+  function keepConflict(id, text) {
+    mkdirSync(privateDir(id, "conflicts"), { recursive: true });
+    const file = privateDir(id, "conflicts", digest(text));
+    if (!existsSync(file)) writeFileSync(file, text);
   }
 
   /** `progress(step, fields)` records the step; it throws when this preparation was cancelled or replaced. */
@@ -217,7 +261,7 @@ export function createIntegration({ root, baseBranch, run, env, git, buildGit, d
     if (inMain) await wgit("checkout", target, "--", HANDOVER_FILE);
     else { await wgit("rm", "-q", "--cached", "--ignore-unmatch", "--", HANDOVER_FILE); rmSync(join(ws, HANDOVER_FILE), { force: true }); }
     const conflicts = unmerged.filter(path => path !== HANDOVER_FILE);
-    const ai = [];
+    const ai = [], records = [];
     if (conflicts.length) {
       const binary = conflicts.filter(path => contents(ws, path)?.includes(0));
       if (binary.length) throw new Error("Binary files changed on both sides: " + binary.join(", "));
@@ -226,24 +270,44 @@ export function createIntegration({ root, baseBranch, run, env, git, buildGit, d
         const path = line.slice(line.indexOf("\t") + 1), stage = line.slice(0, line.indexOf("\t")).split(" ")[2];
         stages.set(path, [...(stages.get(path) || []), stage]);
       }
-      const files = conflicts.map(path => {
+      const labels = { left: "main", right: d.work.id };
+      const files = [], parsedOf = new Map();
+      for (const path of conflicts) {
         const has = stages.get(path) || [];
-        return { path, note: !has.includes("2") ? "main deleted it" : !has.includes("3") ? "the item deleted it" : !has.includes("1") ? "both added it" : "" };
-      });
-      const log = await git(root, "--literal-pathspecs", "log", "--oneline", "--no-decorate", "-n", "30", d.base + ".." + target, "--", ...conflicts).catch(() => "");
-      progress(`AI merging ${plural(conflicts.length, "file")}`, { ai: conflicts });
-      await agent({ id, d, workspace: ws, signal, job: "merge", instruction: integrationInstruction({ work: d.work, branch: d.branch, files, log, extra: extra(d) }) });
-      stop();
-      // Only the overlapping files may change; anything else the agent touched goes back.
-      const touched = splitZ(await wgit("diff", "--name-only", "-z")).filter(path => !conflicts.includes(path));
-      if (touched.length) await wgit("--literal-pathspecs", "checkout", "--", ...touched);
-      for (const path of splitZ(await wgit("ls-files", "--others", "--exclude-standard", "-z")))
-        if (!conflicts.includes(path)) rmSync(safeRunPath(ws, path), { force: true });
+        const note = !has.includes("2") ? "main deleted it" : !has.includes("3") ? "the item deleted it" : !has.includes("1") ? "both added it" : "";
+        const marked = contents(ws, path)?.toString("utf8") ?? "";
+        const parsed = parseConflicts(marked);
+        keepConflict(id, marked);
+        // DLV-195: the owner already chose for exactly these conflicts: no agent for this file.
+        const texts = parsed.hunks.length ? chosenTexts(d.merge_choices, "main", path, digest(marked), parsed.hunks.length) : null;
+        if (texts) {
+          writeFileSync(safeRunPath(ws, path), composeResolution(parsed, texts));
+          await wgit("--literal-pathspecs", "add", "-A", "--", path);
+          records.push(conflictRecord({ side: "main", path, marked, parsed, labels, by: "owner", note }));
+        } else { files.push({ path, note }); parsedOf.set(path, { marked, parsed, note }); }
+      }
+      if (files.length) {
+        const paths = files.map(file => file.path);
+        const log = await git(root, "--literal-pathspecs", "log", "--oneline", "--no-decorate", "-n", "30", d.base + ".." + target, "--", ...paths).catch(() => "");
+        progress(`AI merging ${plural(paths.length, "file")}`, { ai: paths });
+        await agent({ id, d, workspace: ws, signal, job: "merge", instruction: integrationInstruction({ work: d.work, branch: d.branch, files, log, extra: extra(d) }) });
+        stop();
+        // Only the overlapping files the agent was given may change; anything else it touched goes back.
+        const touched = splitZ(await wgit("diff", "--name-only", "-z")).filter(path => !paths.includes(path));
+        if (touched.length) await wgit("--literal-pathspecs", "checkout", "--", ...touched);
+        for (const path of splitZ(await wgit("ls-files", "--others", "--exclude-standard", "-z")))
+          if (!paths.includes(path)) rmSync(safeRunPath(ws, path), { force: true });
+        for (const path of paths) {
+          const { marked, parsed, note } = parsedOf.get(path), resolved = contents(ws, path)?.toString("utf8") ?? null;
+          if (resolved !== null && !hasConflictMarkers(resolved)) keepConflict(id, resolved);
+          records.push(conflictRecord({ side: "main", path, marked, resolved, parsed, labels, by: "ai", note }));
+        }
+        ai.push(...paths);
+      }
       const left = conflicts.filter(path => hasConflictMarkers(contents(ws, path)?.toString("utf8") ?? ""));
       if (left.length) throw new Error("Conflicts left in " + left.join(", "));
       await wgit("--literal-pathspecs", "add", "-A", "--", ...conflicts);
       if (splitZ(await wgit("diff", "--name-only", "-z", "--diff-filter=U")).length) throw new Error("Conflicts left in " + conflicts.join(", "));
-      ai.push(...conflicts);
     }
     // The PM receipt, on main's own files: the owner's drafts never reach the commit.
     progress("Recording the PM receipt");
@@ -314,9 +378,11 @@ export function createIntegration({ root, baseBranch, run, env, git, buildGit, d
     let carry = {};
     if (plan.conflicts.length) {
       progress(`AI merging your edits in ${plural(plan.conflicts.length, "file")}`);
-      carry = await resolveCarry(id, dataOf(id), plan.conflicts, signal);
+      const resolved = await resolveCarry(id, dataOf(id), plan.conflicts, signal);
+      carry = resolved.results;
+      records.push(...resolved.records);
     }
-    return { target, commit, files, ai, fixed: fix, carry,
+    return { target, commit, files, ai, fixed: fix, carry, conflicts: records,
       carried: [...plan.entries.filter(entry => entry.kind !== "write").map(entry => entry.path), ...Object.keys(carry)].sort() };
   }
 
@@ -401,10 +467,14 @@ export function createIntegration({ root, baseBranch, run, env, git, buildGit, d
     const dir = privateDir(id, "landing");
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
+    // DLV-195: the owner's own version of every file their edits are combined into, before anything moves.
+    mkdirSync(privateDir(id, "yours"), { recursive: true });
     const rows = plan.entries.map(entry => {
       const after = entry.kind === "keep" ? undefined : fingerprint(entry.desired);
       if (after) writeFileSync(join(dir, after), entry.desired);
-      return { path: entry.path, kind: entry.kind, w: entry.w, after, index: entry.index, mode: entry.mode, ai: !!entry.ai };
+      let yours = null;
+      if (entry.kind === "carry" && entry.ours) { yours = digest(entry.ours); writeFileSync(privateDir(id, "yours", yours), entry.ours); }
+      return { path: entry.path, kind: entry.kind, w: entry.w, after, index: entry.index, mode: entry.mode, ai: !!entry.ai, yours };
     });
     const record = { target: prepared.target, commit: prepared.commit, rows, at: at() };
     journal(record);
@@ -430,5 +500,60 @@ export function createIntegration({ root, baseBranch, run, env, git, buildGit, d
     return { landed: true, rows: record.rows, moved: writeWorkingTree(id, record.rows) };
   }
 
-  return { prepare, land, finish, dispose, path: d => mergeWorkspacePath(root, d.workspace) };
+  /** DLV-195: the owner's choices for the conflicts of a prepared merge. Choices on the owner's
+   * edits apply at once; a choice on main's side that differs from the agent's prepares again.
+   * @param {Record<string, string>} picks `side:path#n` → choice */
+  function decide(id, picks) {
+    const d = dataOf(id), prepared = d.integration;
+    const choices = { ...(d.merge_choices || {}) };
+    let reprepare = false;
+    const carry = { ...(prepared.carry || {}) };
+    for (const file of prepared.conflicts || []) {
+      if (!file.hunks.length) continue;
+      const markedPath = privateDir(id, "conflicts", file.marked);
+      if (!existsSync(markedPath)) throw new Error("Merge evidence missing for " + file.path + ". Merge prepares again.");
+      const parsed = parseConflicts(readFileSync(markedPath, "utf8"));
+      const merged = file.resolved && existsSync(privateDir(id, "conflicts", file.resolved))
+        ? alignResolution(parsed, readFileSync(privateDir(id, "conflicts", file.resolved), "utf8")) : null;
+      for (const hunk of file.hunks) {
+        const key = conflictKey(file.side, file.path, hunk.n), choice = picks[key];
+        if (!choice) continue;
+        if (choice === "merged" && !merged) throw new Error(`No combined version for ${file.path} #${hunk.n}. Choose left or right.`);
+        const source = parsed.hunks[hunk.n - 1];
+        const text = choice === "merged" ? merged[hunk.n - 1] : pickTextOf(source, choice);
+        choices[key] = { choice, text, marked: file.marked, at: at() };
+        if (file.side === "main" && (!merged || text !== merged[hunk.n - 1])) reprepare = true;
+      }
+      if (file.side === "yours") {
+        const texts = chosenTexts(choices, "yours", file.path, file.marked, parsed.hunks.length);
+        if (texts) {
+          const bytes = Buffer.from(composeResolution(parsed, texts), "utf8"), result = digest(bytes);
+          mkdirSync(privateDir(id, "carry"), { recursive: true });
+          writeFileSync(privateDir(id, "carry", result), bytes);
+          carry[file.path] = { w: file.w, result };
+        }
+      }
+    }
+    return { choices, carry, reprepare: reprepare || !!prepared.reprepare };
+  }
+
+  /** DLV-195: put the owner's own version of a file back after Merge, if nothing changed it since. */
+  function restore(id, path) {
+    const d = dataOf(id), entry = (d.applied?.yours || []).find(item => item.path === path);
+    if (!entry) throw new Error("No kept version of " + path);
+    const original = privateDir(id, "yours", entry.original);
+    if (!existsSync(original)) throw new Error("Your kept version of " + path + " is gone");
+    const bytes = readFileSync(original);
+    if (digest(bytes) !== entry.original) throw new Error("Your kept version of " + path + " is damaged");
+    let current;
+    try { current = contents(root, path); } catch { throw new Error(path + " can't be read in your checkout"); }
+    if (fingerprint(current) === entry.original) return { restored: false };
+    if (fingerprint(current) !== entry.after) throw new Error(`${path} changed after Merge. Your version is in ${original}`);
+    const dest = safeRunPath(root, path), tmp = dest + ".delivery-" + randomUUID();
+    try { writeFileSync(tmp, bytes, { flag: "wx" }); renameSync(tmp, dest); }
+    finally { if (existsSync(tmp)) unlinkSync(tmp); }
+    return { restored: true };
+  }
+
+  return { prepare, land, finish, dispose, decide, restore, path: d => mergeWorkspacePath(root, d.workspace) };
 }

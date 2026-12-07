@@ -125,6 +125,9 @@ export function parseEraAction(text) {
     if (!item && list.length) list[list.length - 1] += " " + value;
     else list.push(value);
   }
+  // DLV-195: merge picks are confirmed one by one at the Merge station.
+  if ((keys.do || "").toLowerCase().replace(/[.!]$/u, "").trim() === "merge")
+    return { ok: false, error: "This block is for the Merge station: open Merge and use Paste from ERA there." };
   const action = {
     run: (keys.run || "").toLowerCase(),
     candidate: keys.candidate ? keys.candidate.toLowerCase() : null,

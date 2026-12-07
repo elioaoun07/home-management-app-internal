@@ -165,6 +165,33 @@ The remaining retained defects, decisions and enhancements are indexed below and
 
 ## Acceptance Criteria Index
 
+### DLV-195
+
+**Outcome:** At Merge, every place where the owner's work and the run changed the same lines waits for one confirmed choice (left, right, both in either order, or the agent's combination), shown side by side with ERA Steward's recommendation; and every file whose uncommitted edits Merge combined keeps the owner's own version, restorable from the Merge station.
+**Kind:** friction
+**Source:** owner, 2026-12-06, after DLV-193: "I don't want that file A in my cloned repo for this session was updated, and i did some updates to that same file, and my code would get overriden… 1. yes add the backup and restore option 2. let also ERA tell me if any same line was edited by both sides and the merge caused a regression or an override of the work 3. let it also decide which to keep 4. let me be able to that on the UI… ERA gives me an info of which line, and left to right or right to left, i paste that info in the UI, it displays either whatever ERA recommended and i click yes on every line that has conflict".
+**Touches:** `scripts/delivery-v2/merge-conflicts.mjs`, `scripts/delivery-v2/local-integration.mjs`, `scripts/delivery-v2/local-lane.mjs`, `scripts/delivery-v2/local-routes.mjs`, `scripts/delivery-v2/era-action.mjs`, `scripts/pm/drive-local-status.mjs`, `scripts/pm/app/MergeConflicts.tsx`, `scripts/pm/app/LocalWorkflow.tsx`, `scripts/pm/app/LocalDelivery.tsx`, `scripts/pm/app/ownerStations.ts`, `scripts/pm/app/local-run.css`, `docs/ERA-Steward-Playbook.md`, `tests/delivery-v2/merge-conflicts.test.ts`, `tests/delivery-v2/local-lane.test.ts`, `tests/pm-ui/local-board-actions.test.ts`, `tests/pm-drive-publish.test.ts`
+
+- **Acceptance:** A prepared merge records each conflict (main against the run, and the owner's uncommitted edit against what lands) with left, base, right, its line and the agent's combination when it can be read back; Merge refuses until each has the owner's choice.
+- **Acceptance:** A choice on the owner's edits applies at once; a choice on main's side that differs from the agent's prepares the merge again from those choices, with no agent, and the checks run on it; Merge then lands it.
+- **Acceptance:** Before Merge writes any file the owner had edited, the owner's version is kept; **Restore yours** puts it back unless the file changed after Merge.
+- **Acceptance:** Drive status shows each conflict and asks the owner to choose; the Steward playbook checks each for an override or a regression and replies with a `do: merge` block; the Merge station's **Paste from ERA** preselects those picks, and **Yes** on each, then **Apply**, records them.
+- **Implementation:** done (2026-12-06). `merge-conflicts.mjs` (parse, read back, compose, picks); `local-integration.mjs` `decide`, `restore`, conflict records in `prepare` and `resolveCarry`, backups in `land`; lane `resolveConflicts`, `restoreEdit`, `conflictsPending`; `MergeConflicts.tsx`.
+- **UAT:** pending. Restart PM. On a run where you and the run changed the same lines: Merge shows each conflict; paste Steward's block, Yes on each, Apply, Merge; then Restore yours on a combined file.
+
+### DLV-194
+
+**Outcome:** After Sign off, ERA Steward reads the risk-flagged changes for the owner and says either Mark reviewed or Flag. A Flag records ERA's finding, lets the run merge and becomes a follow-up item that fixes it afterwards.
+**Kind:** friction
+**Source:** owner, 2026-12-06, at HUB-117's Review station: "what does mark reviewed means? i didn't review anything myself… can it be a task for ERA Steward? add it to drive playbook… ERA reading the changes and telling me to mark reviewed or flag something… add a button to flag… let it be an action that happens afterwards to correct the flag… only for real problems… i don't want ERA Steward to be blocking simple changes… or harmless changes".
+**Touches:** `docs/ERA-Steward-Playbook.md`, `scripts/pm/drive-local-status.mjs`, `scripts/delivery-v2/local-lane.mjs`, `scripts/delivery-v2/local-routes.mjs`, `scripts/pm-server.mjs`, `scripts/pm/app/LocalWorkflow.tsx`, `scripts/pm/app/LocalDelivery.tsx`, `scripts/pm/app/local-run.css`, `tests/delivery-v2/local-lane.test.ts`, `tests/pm-ui/local-board-actions.test.ts`, `tests/pm-drive-publish.test.ts`
+
+- **Acceptance:** A signed-off run whose flagged files are not reviewed shows in Drive status as needing the owner, with the action **Review flagged files**; once reviewed it returns to **Review merge**.
+- **Acceptance:** The Steward playbook reviews the flagged files without being asked, flags only a real problem (data loss or corruption, wrong money, wrong person's data, a security hole, a regression) and otherwise says Mark reviewed; style, naming, missing tests and harmless edge cases are never flagged.
+- **Acceptance:** The Review station offers **Flag** beside **Mark reviewed** only after Sign off. Flag takes ERA's text, records it as a follow-up UAT report on the run's handover, counts the flagged files as reviewed and keeps the sign-off, so Merge proceeds; the report becomes an item in the campaign after its two-minute undo window.
+- **Implementation:** done (2026-12-06). Lane `flag`, route action `flag`, `bindLocalUat` attention, playbook Mode G.
+- **UAT:** pending. Restart PM. On the next signed-off run with flagged files: Steward replies "safe to merge" or a Flag text; Flag records it and Merge unlocks; about two minutes later a new item appears in the item's campaign.
+
 ### DLV-193
 
 **Outcome:** After the owner signs off a Local run, Merge needs no manual Git work: the run's agent combines the candidate with whatever `main` gained since the run started, the repository's commit check verifies the combined code, and one **Merge** press lands it on `main` as one commit with the PM receipt, keeping the owner's uncommitted edits, also in the same files.
@@ -2360,6 +2387,8 @@ Read-only preview: `node scripts/delivery-v2/setup-checker-deps.mjs --recipe <re
 - ✅ 2026-12-06 — **DLV-191** Test before Merge when only the owner's uncommitted edits collide → [record](<../_Archive/Shipped/Delivery.md#dlv-191>)
 - ✅ 2026-12-06 — **DLV-192** Serve each candidate's app on its own origin, without stale chunks → [record](<../_Archive/Shipped/Delivery.md#dlv-192>)
 - ✅ 2026-12-06 — **DLV-193** Merge a signed-off run with the AI combining parallel changes → [record](<../_Archive/Shipped/Delivery.md#dlv-193>)
+- ✅ 2026-12-06 — **DLV-194** Let ERA Steward review the flagged files after Sign off, with Flag for a real problem → [record](<../_Archive/Shipped/Delivery.md#dlv-194>)
+- ✅ 2026-12-06 — **DLV-195** Let the owner confirm each conflicting line at Merge, with ERA's pick, and restore their own version after → [record](<../_Archive/Shipped/Delivery.md#dlv-195>)
 
 DW-3 conversation search/highlighting shipped 2026-07-16; removed the stale DLV-71 duplicate on 2026-09-10. This is a reconciliation, not a second implementation.
 

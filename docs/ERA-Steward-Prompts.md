@@ -15,6 +15,8 @@ Each headline starts with its thread's icon: 🔨 Dev · 📋 Criteria · 🧪 U
 | 5 | UAT | `<scenario> step <n>: I saw <what>.` | **Pass**, **Fail** or **Blocked**. | Tap it on that step. |
 | 6 | UAT | — | For Fail or Blocked, the text for **What happened**. | Paste it, tap **Record**. |
 | 7 | UAT | `All steps done on <RUN>.` | **Sign off**, or **Request changes** (back to Dev). | Tap it. |
+| 8 | Merge | `Review the flagged files of <RUN>.` (it also comes by itself) | **Safe to merge**, or **Flag** with the text to write. | **Mark reviewed**, or **Flag** → paste → **Flag**. Then **Merge**. |
+| 9 | Merge | `Check the merge conflicts of <RUN>.` (it also comes by itself) | Which side to keep for each conflict, how many would override your work, and a block. | **Merge** → **Paste from ERA** → **Yes** on each → **Apply** → **Merge**. |
 
 ## The criteria aren't right
 

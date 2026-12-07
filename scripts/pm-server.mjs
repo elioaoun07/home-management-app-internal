@@ -58,7 +58,7 @@ import { createServerCodeWatch, newestServerCode } from "./pm/server-code.mjs";
 import { tabBuild } from "./pm/desktop-version.mjs";
 import { syncEraIssues } from "./pm/era-issues.mjs";
 import { syncUatFeedback } from "./pm/uat-feedback.mjs";
-import { listUat, readImportStatus } from "./delivery-v2/uat.mjs";
+import { FEEDBACK_UNDO_MS, listUat, readImportStatus } from "./delivery-v2/uat.mjs";
 import {
   createDeliveryContext,
   performPendingWritebacks,
@@ -715,6 +715,11 @@ const server = createServer(async (req, res) => {
         if (v2 && req.method === "POST" && path === "/api/delivery/v2/uat" && v2.status === 200) {
           driveSchedule("delivery");
           if (deliveryV2Ctx.hasStore()) deliveryV2Ctx.local.prepareSigned().catch(() => {});
+        }
+        // DLV-194: a flag at Review becomes a follow-up item once its undo window has passed.
+        if (v2 && req.method === "POST" && path === "/api/delivery/v2/local" && body?.action === "flag" && v2.status === 200) {
+          driveSchedule("delivery");
+          setTimeout(() => { runUatFeedbackSync().catch(() => {}); }, FEEDBACK_UNDO_MS + 5_000).unref();
         }
         if (v2) return sendJson(res, v2.status, v2.json, v2.headers || {});
         return sendJson(res, 404, { error: "unknown delivery route" });

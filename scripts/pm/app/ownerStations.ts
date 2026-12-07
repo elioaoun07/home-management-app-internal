@@ -47,7 +47,8 @@ export function ownerStationState(
       (run.publication?.action === id && run.publication.reason)
     )
       return "stopped";
-    if (id === "merge" && run.phase === "uat-ready" && run.mergeState !== "preparing" && (!run.canMerge || mergeBlocked(run)))
+    // DLV-195: conflicts waiting for the owner's choice are the step itself, not a stop.
+    if (id === "merge" && run.phase === "uat-ready" && run.mergeState !== "preparing" && !run.conflictsPending && (!run.canMerge || mergeBlocked(run)))
       return "stopped";
   }
   return stage?.state ?? "pending";

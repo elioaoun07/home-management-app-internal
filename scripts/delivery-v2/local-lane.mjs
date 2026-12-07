@@ -13,7 +13,8 @@ import { makeJobRequest } from "./adapters/adapter.mjs";
 import { parseWorkItems } from "./work-ref.mjs";
 import { acceptanceOf } from "./era-action.mjs";
 import { idSection } from "../pm/shared/work-id.mjs";
-import { bindDirect, freezeHandover, uatFindings, validateContent, viewOne } from "./uat.mjs";
+import { conflictKey } from "./merge-conflicts.mjs";
+import { bindDirect, dispositionFeedback, freezeHandover, submitFeedback, uatFindings, validateContent, viewOne } from "./uat.mjs";
 import { REGRESSION_INSTRUCTION, REVISION_LIMIT, SEAL_INSTRUCTION, UAT_CRITERION, acceptanceCriteria, acceptanceInstruction, decideAcceptance,
   findingsOf, isBugItem, noteCriteria, parseVerdict, regressionDeclarations, regressionVerdict, revisionPreamble, revisionSpent, revisionsUsed,
   runRegressions, sealRepairPrompt, uatCriteria } from "./local-acceptance.mjs";
@@ -557,6 +558,11 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     }
     const mergeGate = d.phase === "uat-ready" && current && signed && passed && !!mergePlan && !mergePlan.error
       && mergePlan.branch === baseBranch && mergePlan.files.length > 0;
+    // DLV-195: lines both sides changed wait for the owner's choice before Merge lands them.
+    const conflictsPending = mergeState === "ready" ? (prepared?.conflicts || []).reduce((n, file) => n + file.hunks.filter(hunk => {
+      const pick = d.merge_choices?.[conflictKey(file.side, file.path, hunk.n)];
+      return !pick || pick.marked !== file.marked;
+    }).length, 0) : 0;
     const publicationPlan = await publication.plan({...d,run_id:id});
     const cancelCleanupCommands = ["preparing", "building", "checking"].includes(d.phase)
       ? await storage.cleanupCommands(d.workspace, d.branch).catch(() => []) : [];
@@ -579,9 +585,9 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       handover, questions: chat.questions, messages: chat.messages, parked, preview: apps.view(id), activeCommand: activeCommand(id), cancelCleanupCommands,
       canMessage: running && (!!task?.accepting || parked),
       canShip: false,
-      mergePlan, mergeState, integration: prepared ? { ...prepared, carry: undefined } : null,
+      mergePlan, mergeState, integration: prepared ? { ...prepared, carry: undefined } : null, conflictsPending,
       // DLV-193: Merge lands the prepared merge, or prepares it and lands it when ready.
-      canMerge: !!d.landing || (mergeGate && reviewed && mergeState !== "preparing"),
+      canMerge: !!d.landing || (mergeGate && reviewed && mergeState !== "preparing" && !conflictsPending),
       canPrepareMerge: mergeGate && !task && (mergeState === "waiting" || mergeState === "interrupted"),
       // A file-copy merge (DLV-167) has no merge commit to revert.
       canUndo: false, interrupted: WORKING_PHASES.includes(d.phase) && !task && !parked };
@@ -1365,6 +1371,33 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     });
   }
 
+  /** DLV-194: a real problem in a flagged file, found at Review. The run still merges; the
+   * finding becomes a follow-up item in the item's campaign (UAT feedback import), and the
+   * flagged files count as reviewed. */
+  async function flag(id, expectedHead, note) {
+    return locked("review", id, async () => {
+      const d = dataOf(id), text = String(note || "").replace(/\s+/gu, " ").trim();
+      if (!text) throw new Error("Say what ERA found");
+      if (d.head !== expectedHead) throw new Error("Candidate changed. Reopen the comparison.");
+      if (d.phase !== "uat-ready" || d.merge_pending || d.committed || s().getRun(id)?.lifecycle === "CLOSED") throw new Error("Flag needs a signed-off candidate before Merge");
+      const view = await detail(id, { inspect: true });
+      if (!view.clean || view.current_head !== view.head) throw new Error("candidate-changed");
+      if (!view.handover?.signoff) throw new Error("Sign off first. A problem found while testing is a Fail.");
+      const now = at(), handover_id = view.handover.handover_id, revision = view.handover.revision;
+      const submitted = submitFeedback({ root, handover_id, revision, classification: "bug", urgency: "next", observation: text.slice(0, 1000),
+        details: `Flagged at Review before Merge · candidate ${d.head.slice(0, 8)} · run ${id}`, command_id: randomUUID(), actor: "owner", now });
+      if (!submitted.ok) throw new Error("Could not record the flag: " + (submitted.refusals?.[0]?.code || submitted.error || "refused"));
+      const thread_id = submitted.feedback.thread_id;
+      const settled = dispositionFeedback({ root, thread_id, kind: "follow-up", reason: "Flagged at Review; merged now, fixed as a follow-up",
+        command_id: randomUUID(), actor: "owner", now });
+      if (!settled.ok) throw new Error("Could not record the flag: " + (settled.refusals?.[0]?.code || settled.error || "refused"));
+      save(id, { ...dataOf(id), reviewed_head: view.current_head, reviewed_risk: sha(JSON.stringify(view.risk)),
+        flags: [...(d.flags || []), { at: now, head: d.head, note: text.slice(0, 1000), thread_id }] });
+      event(id, "Owner flagged a problem · follow-up item after Merge");
+      return detail(id);
+    });
+  }
+
   /** DLV-166: serve the candidate for owner UAT from its own worktree. Not
    * locked: it never touches Git or the main checkout, and Ship may take minutes. */
   async function preview(id) {
@@ -1398,7 +1431,8 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     try { process.kill(owner.pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
   }
   const mergeRefusal = view => view.mergePlan?.error || (view.mergePlan && view.mergePlan.branch !== baseBranch ? "checkout-" + baseBranch + "-first"
-    : view.mergePlan && !view.mergePlan.files.length ? "No changes to merge" : "merge-needs-passed-checks-sign-off-and-review");
+    : view.mergePlan && !view.mergePlan.files.length ? "No changes to merge"
+      : view.conflictsPending ? `Choose for ${plural(view.conflictsPending, "conflict")} first` : "merge-needs-passed-checks-sign-off-and-review");
 
   /** Prepares the merge in the background. `requested`: the owner pressed Merge; land when ready. */
   function startIntegration(id, { requested = false, attempts = 0 } = {}) {
@@ -1461,7 +1495,9 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
     const files = (prepared.files || []).map(file => file.path), moved = outcome.moved || [];
     save(id, { ...d, phase: "committed", landing: null,
       applied: { at: when, files, main_head: prepared.target, landed: prepared.commit, pm_error: null, ai: prepared.ai || [],
-        carried: prepared.carried || [], moved },
+        carried: prepared.carried || [], moved,
+        // DLV-195: the owner's version of each file their edits were combined into, restorable.
+        yours: (outcome.rows || []).filter(row => row.yours).map(row => ({ path: row.path, original: row.yours, after: row.after, ai: !!row.ai, restored_at: null })) },
       committed: { sha: prepared.commit, at: when, via: "merge" },
       integration: { ...prepared, requested: false, state: "landed", carry: undefined } });
     event(id, `Owner merged ${plural(files.length, "file")} into main · ${prepared.commit.slice(0, 12)}` + (moved.length ? ` · check ${moved.join(", ")}` : ""));
@@ -1514,8 +1550,41 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       }
       if (!view.canMerge) throw new Error(mergeRefusal(view));
       if (selected(d.work.file, d.work.id).brief !== d.work.brief) throw new Error("Acceptance changed. Review the current item.");
-      if (view.mergeState === "ready") await landPrepared(id);
+      // DLV-195: the owner chose differently from the agent on main's side: combine again with those choices.
+      if (view.mergeState === "ready" && integrationOf(d)?.reprepare) {
+        event(id, "Merge requested; applying your choices");
+        startIntegration(id, { requested: true });
+      } else if (view.mergeState === "ready") await landPrepared(id);
       else startIntegration(id, { requested: true });
+      return detail(id);
+    });
+  }
+
+  /** DLV-195: the owner's choice for each conflict of the prepared merge.
+   * @param {string} id @param {string} head @param {Record<string, string>} picks */
+  async function resolveConflicts(id, head, picks) {
+    return locked("merge", id, async () => {
+      const d = dataOf(id), prepared = integrationOf(d);
+      if (d.head !== head) throw new Error("Candidate changed. Reload the run.");
+      if (d.committed || d.landing) throw new Error("Already merged");
+      if (prepared?.state !== "ready") throw new Error("The merge is not prepared");
+      const { choices, carry, reprepare } = integration.decide(id, picks);
+      save(id, { ...dataOf(id), merge_choices: choices, integration: { ...prepared, carry, reprepare } });
+      event(id, `Owner chose for ${plural(Object.keys(picks).length, "conflict")}`);
+      return detail(id);
+    });
+  }
+
+  /** DLV-195: the owner's own version of a file their edits were combined into, back after Merge. */
+  async function restoreEdit(id, path) {
+    return locked("restore", id, async () => {
+      const d = dataOf(id);
+      if (!d.committed) throw new Error("Nothing merged yet");
+      const outcome = integration.restore(id, path);
+      if (outcome.restored) {
+        save(id, { ...d, applied: { ...d.applied, yours: d.applied.yours.map(item => item.path === path ? { ...item, restored_at: at() } : item) } });
+        event(id, "Owner restored their version of " + path);
+      }
       return detail(id);
     });
   }
@@ -1593,7 +1662,7 @@ export function createLocalLane({ root, store, run = runProcess, session = nativ
       return { ok: true };
     });
   }
-  return { readiness, startPlan, start, list, detail, comparison, review, preview, stopPreview, merge, prepareSigned,
+  return { readiness, startPlan, start, list, detail, comparison, review, flag, resolveConflicts, restoreEdit, preview, stopPreview, merge, prepareSigned,
     ship, undo, cancel, answer, message,
     commit, push, pushSettings, configurePush, inspectPushDestination, requestChanges, handOver, stop: stopRun, recheckAcceptance,
     storage: options => storage.view(options), discard, cleanup,
