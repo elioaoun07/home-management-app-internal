@@ -2,6 +2,7 @@ import { getAccessibleAccount } from "@/lib/accountAccess";
 import { getErrorCode } from "@/lib/errors";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
+import { summarizeWalletCash, type WalletDraftRow } from "@/lib/walletCash";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -55,33 +56,30 @@ export async function GET(
   const updatedAt = balanceRow?.updated_at || null;
   const createdAt = balanceRow?.created_at || null;
 
-  // Get pending draft transactions (always count all drafts)
-  // Separate regular drafts from future payments (drafts with scheduled_date)
+  // Pending drafts on this account: regular drafts and future payments
+  // (drafts with scheduled_date).
   const { data: draftTransactions } = await admin
     .from("transactions")
-    .select("amount, scheduled_date")
+    .select(
+      "id, amount, date, description, scheduled_date, is_debt_return, inserted_at",
+    )
     .eq("account_id", accountId)
     .eq("is_draft", true)
-    .is("deleted_at", null);
+    .is("deleted_at", null)
+    .order("inserted_at", { ascending: false });
 
-  // Split into regular drafts and future payments
-  const regularDrafts =
-    draftTransactions?.filter((t) => !t.scheduled_date) || [];
-  const futurePayments =
-    draftTransactions?.filter((t) => t.scheduled_date) || [];
-
-  const totalDrafts = regularDrafts.reduce(
-    (sum, t) => sum + Number(t.amount),
-    0,
+  const cash = summarizeWalletCash(
+    storedBalance,
+    account.type,
+    (draftTransactions ?? []) as WalletDraftRow[],
   );
-  const totalFuturePayments = futurePayments.reduce(
-    (sum, t) => sum + Number(t.amount),
-    0,
-  );
+  const regularDraftCount = cash.paidDraftCount + cash.reviewDraftCount;
+  const totalDrafts = cash.paidDraftTotal + cash.reviewDraftTotal;
 
-  // Current balance = stored balance - all pending drafts (regular + future)
-  const allDraftsTotal = totalDrafts + totalFuturePayments;
-  const currentBalance = storedBalance - allDraftsTotal;
+  // `balance` keeps its original meaning for existing readers (recurring
+  // page, expense form): stored − every draft − every future payment. Wallet
+  // cash checks use the explicit fields below instead (BUD-97).
+  const currentBalance = cash.legacyBalance;
 
   // Also fetch open debt count for display
   const { data: openDebts } = await admin
@@ -101,9 +99,18 @@ export async function GET(
     account_id: accountId,
     balance: currentBalance,
     pending_drafts: totalDrafts,
-    draft_count: regularDrafts.length,
-    future_payment_total: totalFuturePayments,
-    future_payment_count: futurePayments.length,
+    draft_count: regularDraftCount,
+    future_payment_total: cash.scheduledTotal,
+    future_payment_count: cash.scheduledCount,
+    // BUD-97 Wallet cash
+    initialized: !!balanceRow,
+    posted_balance: cash.posted,
+    expected_cash: cash.expected,
+    paid_draft_total: cash.paidDraftTotal,
+    paid_draft_count: cash.paidDraftCount,
+    review_draft_total: cash.reviewDraftTotal,
+    review_draft_count: cash.reviewDraftCount,
+    drafts: cash.drafts.slice(0, 20),
     debt_count: debtCount,
     outstanding_debt: totalOutstandingDebt,
     balance_set_at: balanceSetAt,
@@ -113,10 +120,10 @@ export async function GET(
       user_id: user.id,
       account_owner_id: accountOwnerId,
       stored_balance: storedBalance,
-      drafts_count: regularDrafts.length,
+      drafts_count: regularDraftCount,
       drafts_total: totalDrafts,
-      future_count: futurePayments.length,
-      future_total: totalFuturePayments,
+      future_count: cash.scheduledCount,
+      future_total: cash.scheduledTotal,
     },
   });
 }

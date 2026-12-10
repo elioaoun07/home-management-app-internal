@@ -1,6 +1,6 @@
 ---
 created: 2026-11-11
-updated: 2026-11-22
+updated: 2026-12-07
 type: archive
 status: superseded
 owner: Elio
@@ -239,5 +239,13 @@ owner: Elio
 - **Acceptance:** The response carries `Cache-Control: private, no-store` and `Vary: Cookie`; a route test asserts neither `public` nor `s-maxage` appears. `grep -rn "s-maxage" src/app/api` returns nothing.
 - **Tier:** CLAUDE_LOW; owner review (money read path). Routing: [Fable 2 model tiers](<../../Fable 2/Model Tiers/_Routing.md>).
 - **Reading guide:** Line 34 today sends `public, s-maxage=60, stale-while-revalidate=300`. Model: `src/app/api/activity-log/route.ts:11` and its test.
+
+### BUD-96
+
+- ✅ 2026-12-07 — **BUD-96** Find a Wallet transfer and follow both sides of its receipt — [criteria](<../../Budget/Budget — Master Book.md#bud-96>) (History from domain records: walletEvents (12) + balance/events route (6) tests, typecheck clean, read-only 390px browser pass; owner device UAT pending)
+
+### BUD-97
+
+- ✅ 2026-12-07 — **BUD-97** Check or correct cash from the Wallet without counting drafts twice — [criteria](<../../Budget/Budget — Master Book.md#bud-97>) (Expected cash + version-checked idempotent check/Undo route: check route (8), walletCash (9), balance GET (1), useWalletCheck (4), WalletCheck (4) tests, typecheck clean, read-only browser pass; owner device UAT pending; atomic write waits on BUD-63)
 
 ## State log

@@ -40,7 +40,7 @@ Two non-obvious rules that exist because of real bugs:
 
 ## Invariant 3 — `balance_set_at` is the reconciliation checkpoint
 
-`balance_set_at` means "when the user last verified the balance against reality." Only the manual `POST /api/accounts/[id]/balance` moves it. `adjustAccountBalance()` updates `balance` + `updated_at` but must **never** touch `balance_set_at` — if your change moves it as a side effect, the checkpoint UI ("Checked X ago") and the baseline-date delta math both break.
+`balance_set_at` means "when the user last verified the balance against reality." Only two manual routes move it: `POST|DELETE /api/accounts/[id]/balance/check` (the Balance card's pencil and its Undo, BUD-97 — version-checked, idempotent by `check_id`) and the legacy absolute-set `POST /api/accounts/[id]/balance` (no UI caller since 2026-12-07). `adjustAccountBalance()` updates `balance` + `updated_at` but must **never** touch `balance_set_at` — if your change moves it as a side effect, the checkpoint UI ("Checked X ago") and the baseline-date delta math both break.
 
 ## Invariant 4 — Transfers are not income or expense
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-11-29
+updated: 2026-12-07
 type: checklist
 status: active
 owner: Elio
@@ -65,6 +65,11 @@ Reports filed from the ERA chat arrive under **ERA reports** in Now automaticall
 - [ ] **HUB-124** Repeating and negated sentences: Typed "add a chore: mop the hallway tomorrow at 6pm" → ERA showed only a "Ch… — [criteria](<Hub & ERA — Master Book.md#hub-124>) _(friction - M)_
 
 ## Later
+
+**Budget chat capture**
+
+- [ ] **HUB-127** Log a private Budget chat expense to my Wallet on Send — [criteria](<Hub & ERA — Master Book.md#hub-127>) _(friction - M)_
+- [ ] **HUB-128** Tag who paid in shared Budget chat and log the expense once — [criteria](<Hub & ERA — Master Book.md#hub-128>) _(friction - M)_
 
 **Guest Portal**
 

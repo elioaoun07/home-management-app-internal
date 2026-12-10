@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-11-29
+updated: 2026-12-10
 type: master-book
 status: active
 owner: Elio
@@ -72,6 +72,12 @@ Refactored 2026-09-10 against repository HEAD `8d952332b0d7917369ce074730cfe830a
 Unresolved policy choices live in the [decision register](<../_Decisions.md>); original exploratory ideas live in [Research options](<../Research/Options.md>). A Later item is retained work, not automatic permission to start.
 
 ## Pain Inventory
+
+🔴 **Wallet capture review, 2026-12-10 — Private content crosses money and messaging boundaries in source.** Manual conversion omits the private flag, the send hook publishes full message data on the household channel, and an account-level balance response returns draft descriptions. The existing Wallet classifier also proposes posting a negated purchase and a quoted price in local probes. HUB-127 has no posting integration. These findings add privacy and intent cases to verify before enabling it. Actual exposure on either phone is unverified. [Evidence and affected paths](<../Plans/Wallet, transfers and Budget chat.md#why-the-earlier-fixes-were-insufficient>) · [Proposed capture behavior](<../Plans/Wallet, transfers and Budget chat.md#what-chat-is-allowed-to-do>)
+
+🟠 **HUB-127 — A private Budget chat expense needs a second trip through conversion before it affects Wallet.** Owner report, 2026-12-07. Ordinary Send saves a message. The single and bulk conversion paths require an additional action. [Criteria](<#hub-127>)
+
+🟠 **HUB-128 — The author of a shared Budget message can be recording a partner's payment.** Owner report, 2026-12-07. Existing message colors are visual tags. A draft created through the generic endpoint belongs to the authenticated creator. Neither identifies the actual payer. [Criteria](<#hub-128>)
 
 🟠 **HUB-87** 2026-11-29. The preview parsed “Add Mop Chores today” as an all-day chore. Eight requests to the item route took 9–59 s against an 8 s client timeout. Their traces contain no receipt for the reported chore. Main skips Calendar setup for tasks without a linked event and distinguishes offline refusal before dispatch. In development, ERA now gives a single item create 75 s to return its receipt. A 59 s simulated response completes with one POST. Candidate `a4c3d099` still needs the shared fixes and owner acceptance. [Acceptance](<../_Archive/Shipped/Hub & ERA.md#hub-87>).
 
@@ -170,6 +176,74 @@ The remaining retained defects, decisions and enhancements are indexed below and
 🟡 **HUB-100** Ask AI says "I don't have a shopping list feature". Its catalog (`src/features/era/capabilities/registry.ts`) has no `shopping.add`, so the model can't propose one. See [acceptance](#hub-100).
 
 ## Acceptance Criteria Index
+
+### HUB-127
+
+**Outcome:** In my chosen private Budget chat, sending a paid expense once leaves a visible receipt and the right amount in my Wallet.
+
+**Kind:** feature
+**Depends on:** [BUD-97](<../Budget/Budget — Master Book.md#bud-97>), [BUD-64](<../Budget/Budget — Master Book.md#bud-64>), [HUB-120](<#hub-120>), [HUB-67](<#hub-67>)
+
+- **Acceptance:** A complete deterministic $12 expense sent to my configured $100 Wallet produces one private posted expense and $88 cash. A clear paid expense missing its category gives one draft, $100 posted and $88 expected. A question, a card payment or an unsupported currency generates zero Wallet effect. Offline replay, manual conversion and Multi-add converge on the same receipt. Undo reverses only the effect owned by that capture.
+- **Reading guide:** `src/components/hub/HubPage.tsx:2365` sends the message. `src/features/hub/hooks.ts:1063` handles queued sends. `src/lib/nlp/messageTransactionParser.ts:48` accepts bare numbers. The write and source link are separate today. Retain explicit date overrides and use the local source date per [HUB-59](<#hub-59>). [One-send flow](<../Plans/Wallet, transfers and Budget chat.md#3-make-private-chat-a-one-send-expense-entry>)
+- **Readiness:** Begin with the preview and source-identity fixtures. Enable automatic posting only after the dependencies prove one authorized debit across retries and draft confirmation. A backdated expense possibly covered by a later cash count needs review before a money effect.
+- **Progress (2026-12-07):** Preview built, posting not enabled. `src/lib/nlp/walletCapture.ts` classifies one message as **post** (one marked amount in the Wallet's currency + a whole-word category), **draft** (clear paid amount missing a category or a currency marker; bare number + category), **review** (card, other currency, two amounts, refund/transfer, unmarked `500k` into a non-LBP Wallet, dated before the last cash check, no Wallet bound) or **message** (question, future/intent words, no amount). It reuses `amount.ts` and the Hub category parser, reads dates toward the past ("friday" = last Friday), and has no I/O or money effect. Fixtures: `walletCapture.test.ts` (40). No UI, route or schema change.
+- **Gate status (2026-12-07):** closed. BUD-64 and HUB-67 wait on BUD-63's owner-run migration; HUB-120 is open; BUD-97 is code-only with UAT pending. Automatic posting stays off until those prove one authorized debit across retries and draft confirmation.
+- **Source identity — schema finding (2026-12-07):** nothing in `migrations/schema.sql` can hold it yet. `hub_chat_threads` has `purpose` and `is_private` but no Wallet binding; `hub_message_actions` (`action_type` transaction/reminder/forward/pin, nullable `transaction_id`) has no unique `(message_id, action_type)`, so two retries could each claim a message. Smallest proposal for the owner: `hub_chat_threads.wallet_account_id uuid` (FK `accounts`, validated on use: owner, expense type, visible, currency) and a unique partial index on `hub_message_actions (message_id) WHERE action_type = 'transaction'`, plus a client-generated message id reused on every retry. Not written as a migration: it needs owner review of this plan first, then a migration file the owner runs.
+- **Verify:** Add isolated send-to-receipt tests for paid, incomplete and ambiguous entries, explicit private visibility, old messages, relaunch and lost responses. Deliver a mobile scenario from a private thread to Wallet, Drafts and History. Include the partner's denied read and an authorized aggregate view.
+
+**Execution plan — 2026-12-07**
+
+```delivery-plan-v1
+{
+  "outcome": "One deliberate send produces one Wallet expense or one paid draft with a traceable source.",
+  "acceptance": ["The composer shows the amount and Wallet before posting.", "The ordinary message path stays available.", "Private text, notes and links stay with the owner."],
+  "scope": ["src/components/hub/HubPage.tsx", "src/features/hub/hooks.ts", "src/features/hub/messageActions.ts", "src/components/hub/AddTransactionFromMessageModal.tsx", "src/components/hub/BulkConvertReviewSheet.tsx", "src/app/api/hub/", "src/features/drafts/"],
+  "steps": ["Bind the owner's chosen Wallet by account ID and currency and validate it on use.", "Connect a deterministic preview and durable send ID to the existing draft and transaction contracts.", "Make automatic, manual and bulk conversion share one source claim and keep its receipt visible.", "Test reconnect, Undo and privacy before enabling any thread."],
+  "invariants": ["AI suggestions require human confirmation.", "Retry preserves the source and transaction identity.", "Historical messages never post on adoption."],
+  "exclusions": ["Other thread purposes", "Shared-payer assignment"],
+  "checks": [],
+  "risks": ["Posting an incidental number", "Replaying a send with a new message ID", "Leaking the private memo through a derived transaction"],
+  "unknowns": ["Confirm the smallest place to persist the Wallet binding and durable source claim against current schema."],
+  "dependencies": ["BUD-97", "BUD-64", "HUB-120", "HUB-67"],
+  "risk": "high",
+  "ownerReviewed": false,
+  "provenance": "Owner workflow and source review at fe34867f on 2026-12-07. Proposed opt-in behavior."
+}
+```
+
+### HUB-128
+
+**Outcome:** Either person can record who paid in the shared Budget chat. The payer can post or link the expense without retyping it.
+
+**Kind:** feature
+**Depends on:** [HUB-127](<#hub-127>), [BUD-91](<../Budget/Budget — Master Book.md#bud-91>)
+
+- **Acceptance:** From $100 mine and $70 hers, my message about her $20 payment leaves mine at $100. Her tag yields $50 expected, $70 posted. Her confirmation yields $50 for both. Linking an existing debit adds zero spend. Unassign or retag a draft and only one reservation survives. A shared bubble shows payer and status on both phones in the same person's color.
+- **Reading guide:** `src/components/hub/HubPage.tsx:1657` reserves the screen edge for Back. Existing palette tags are independent. `src/app/api/drafts/route.ts:89` uses the authenticated creator. Changing only the destination account cannot establish payer ownership. `src/lib/accountAccess.ts:29` documents the transfer-only exception. [Shared payer flow](<../Plans/Wallet, transfers and Budget chat.md#4-in-shared-chat-record-who-paid>)
+- **Readiness:** Use each payer's own shared-draft opt-in. A possible existing purchase stays out of the cash count until the payer links it or marks it separate. If the $20 was already posted, tagging, counting cash, linking and undoing the link must preserve that original $50 balance.
+- **Gate status (2026-12-07):** blocked, nothing built. Needs HUB-127 (preview only so far; posting gated) and BUD-91. `hub_messages` has no payer column (`assigned_to` is the shopping-list assignee; don't reuse it); the payer, shared-draft opt-in and version-checked assignment all need an owner-run migration after HUB-127's source claim lands.
+- **Verify:** Test both viewers and both swipe directions, visible button and keyboard alternatives, duplicate assignment, confirmation racing retag, an already-logged debit and an inactive link. Candidate handover includes the two-phone sequence, a rejected private-Wallet read and the count on all unaffected accounts.
+
+**Execution plan — 2026-12-07**
+
+```delivery-plan-v1
+{
+  "outcome": "A shared message identifies a payer and resolves to at most one expense on that payer's Wallet.",
+  "acceptance": ["An unassigned entry affects neither Wallet.", "A tag affects only the payer's expected cash.", "Posting, dismissal or an explicit link clears the reservation once."],
+  "scope": ["src/components/hub/HubPage.tsx", "src/features/hub/messageActions.ts", "src/app/api/hub/", "src/features/drafts/", "src/app/api/drafts/"],
+  "steps": ["Resolve the linked pair and the payer separately from the author. Keep Wallet reads with the authorized owner.", "Attach swipe and Who paid controls to one version-checked assignment, preserving palette and edge gestures.", "Offer the payer Post, Already logged or dismissal and route corrections of posted expenses through the authorized inverse.", "Verify permissions, race outcomes and person colors on two clients."],
+  "invariants": ["Server enforces payer ownership.", "Shared chat exposes only the shared receipt.", "Linking never debits an already posted expense."],
+  "exclusions": ["Split bills", "Transfers between partners", "Reading a private partner balance"],
+  "checks": [],
+  "risks": ["Crediting authorship as payment", "Stale retag moves a posted expense", "Disclosing a private match in chat"],
+  "unknowns": ["The payer-only final posting rule is a proposed product default."],
+  "dependencies": ["HUB-127", "BUD-91"],
+  "risk": "high",
+  "ownerReviewed": false,
+  "provenance": "Owner example and source review at fe34867f on 2026-12-07. Two-phone acceptance remains future work."
+}
+```
 
 ### HUB-124
 

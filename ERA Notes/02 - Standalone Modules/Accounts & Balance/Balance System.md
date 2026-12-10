@@ -42,7 +42,7 @@ Example: Balance set Nov 21 @ 7PM ($40)
 
 ### Key API endpoint
 
-`GET /api/accounts/[id]/balance` — fetches the stored account balance, subtracts pending drafts, and returns the display balance. It must be read-only.
+`GET /api/accounts/[id]/balance` — read-only. `balance` keeps its legacy meaning (stored − every draft − every scheduled payment; the recurring page and expense form read it). Since BUD-97 it also returns `initialized`, `posted_balance`, `expected_cash`, paid/review draft totals and counts, and the first 20 unscheduled drafts with a `status`. See **Wallet cash** below.
 
 `POST /api/accounts/[id]/balance` — sets new baseline, stamps `balance_set_at = now()`. Also accepts `balanceSetAt` (override the stamped timestamp) and `restoreHistoryId` (undo path — see Reconciliation Checkpoint below) for the Undo flow on the reconciliation toast.
 
@@ -70,35 +70,62 @@ The `account_balance_history` table logs every non-transaction balance event.
 ### What does NOT get logged
 Individual transactions are **not** logged here (too noisy). Instead, they appear in the **Daily Tab** as summarized entries.
 
-### Three-tier history view (BalanceHistoryDrawer)
+### Wallet History (BalanceHistoryDrawer) *(BUD-96, 2026-12-07)*
+
+`GET /api/accounts/[id]/balance/events?filter=all|expenses|transfers|checks&direction=in|out&end=YYYY-MM-DD&days=31` builds rows from **domain records**, one per transaction id or transfer id (`src/lib/walletEvents.ts`). `account_balance_history` supplies only checks (`initial_set`, `manual_set`, `manual_adjustment`) and other non-mirror rows; its per-transaction and per-transfer mirrors never appear. Filters run per account **before** any limit, and `next_end` (the newest earlier date with a match) pages back, so an old refill behind 150 household transfers stays reachable.
 
 | Tab | Content |
 |---|---|
-| **Activity** | Transfers, manual sets, reconciliations — critical audit events |
-| **Daily** | Summarized daily net (income − expenses) with category breakdown |
-| **Archives** | Monthly snapshots: opening/closing balance, net change, transfer totals |
+| **All** | Expenses + transfers + checks for this account |
+| **Expenses** | Posted, non-deleted transactions (no debt returns) |
+| **Transfers** | Transfers touching this account only |
+
+*Simplified 2026-12-07 after owner feedback:* no balance box, check panel, refresh, Checks/Monthly tabs, In/Out chips or date picker. Each day is one card (date, total when it has 2+ rows); a row is icon + title + one subtitle + amount: expenses show a category-colour dot, transfers "To/From <account>", checks "Balance matched $X" / "Balance corrected". Content is capped at `max-w-lg` so desktop doesn't stretch. **Older** pages back. The API still accepts `filter=checks` and `direction`.
+
+- A transfer row shows this account's leg (`getTransferDeltas`): fee and returned amount in the source currency, `to_amount` on the destination. Day totals appear only when the day has one currency.
+- A partner's private account in a transfer is masked as "Private account" unless the viewer is a party, owns it, or it is public. Private expenses are excluded for non-owners.
+- Tapping a row opens `TransferDetailModal` or `TransactionDetailModal` straight from the row (each expense event carries the detail fields, so there is no second read); closing it reopens History on the same tab and refreshes it.
+- Rows: `walletEvents.ts`; reads: `balance/events/route.ts`; hook: `src/features/balance/walletEvents.ts` (first page cached 24 h in localStorage for offline).
 
 The `account_daily_summaries` table stores pre-computed daily summaries. The `account_balance_archives` table stores monthly snapshots.
 
 ## Reconciliation Checkpoint *(added 2026-06-16)*
 
-`balance_set_at` doubles as **"last time the user manually checked/verified the balance against their real wallet."** This works because `adjustAccountBalance()` (`src/lib/balance.ts`) — the function every transaction/transfer/split/auto-reconciliation goes through — updates `balance` and `updated_at` but **never** `balance_set_at`. Only the manual `POST /api/accounts/[id]/balance` (Edit-balance pencil, or the reconcile flow below) moves it.
+`balance_set_at` doubles as **"last time the user manually checked/verified the balance against their real wallet."** This works because `adjustAccountBalance()` (`src/lib/balance.ts`) — the function every transaction/transfer/split/auto-reconciliation goes through — updates `balance` and `updated_at` but **never** `balance_set_at`. Only two manual routes move it: `POST /api/accounts/[id]/balance` (Edit-balance pencil) and `POST|DELETE /api/accounts/[id]/balance/check` (Matches / Correct / Undo, below). The card shows it as "Checked _X ago_", red and pulsing after `RECONCILE_STALE_DAYS` (7).
 
-### UI
+## Wallet cash and checks *(BUD-97, 2026-12-07)*
 
-- **`AccountBalance.tsx`** shows the checkpoint as "Checked _X ago_" (relative time via `date-fns formatDistanceToNow`). If more than `RECONCILE_STALE_DAYS` (7) days have passed, the label turns red and pulses via the `.glow-pulse-danger` CSS class (`src/app/globals.css`) — a theme-independent alert glow, since staleness is not a person-identity color (Hard Rule #14 doesn't apply).
-- Clicking the checkpoint date or the balance opens **`BalanceHistoryDrawer`**, which has a "Reconciliation checkpoint" panel right under the Current Balance header with two actions:
-  - **"Balance matches ✓"** — one-tap confirm. POSTs the *same* balance value with `is_reconciliation: true`, which just re-stamps `balance_set_at` to now (no actual balance change, `change_amount = 0`).
-  - **"Doesn't match — correct it"** — reveals an amount + optional note input. POSTs the real wallet amount as the new balance with `discrepancy_explanation`, so the discrepancy is visible later in the Activity tab (`account_balance_history.discrepancy_amount`/`discrepancy_explanation`, columns that already existed for this purpose).
+`src/lib/walletCash.ts` classifies every unscheduled draft on the account:
 
-### Undo
+- **paid** — expense account, amount > 0, not a debt return: the cash already left. **Expected cash = posted − paid drafts.**
+- **review** — anything else unscheduled (income account, debt return, ≤ 0). Not subtracted; still in the drafts list.
+- **scheduled** — a draft with `scheduled_date` (future payment). Never in the card's figure.
 
-Both reconcile actions show a `toast.success("Balance checked", { action: { label: "Undo", ... } })` (Hard Rule #1). Undo calls the same POST endpoint with:
-- `balance` = the response's `previous_balance`
-- `balanceSetAt` = the response's `previous_balance_set_at` (restores the prior checkpoint date instead of stamping "now")
-- `restoreHistoryId` = the response's `history_id` (the route deletes that history row instead of inserting a new one, and skips the normal history insert)
+The card's number is this figure, labelled just "<Account> Balance". Worked example (one $12 paid draft, one $8 future payment): open $100 posted / $88 shown → save 88 (a check) $100/$88 → save 86 $98/$86 → post the $12 draft $86/$86 → Undo the $2 correction $88/$88.
 
-This fully reverses a reconciliation: the stored balance, the checkpoint date, and the audit trail all return to their pre-reconcile state. (Edge case: undoing a reconciliation on an account that has *never* had a balance set has no `previous_balance_set_at` to restore — the undo falls back to stamping "now" instead. Not a practical concern since reconciliation targets already-tracked accounts.)
+### Card *(simplified 2026-12-07)*
+
+Two actions. **Matches** (pill beside "Checked X ago") logs a check, no money moves. The **pencil** is for when it doesn't match: it opens prefilled with the shown figure and posts only the difference (shown under the field, e.g. −$6.00); saving it unchanged is also a check. Both go through the check route below with an Undo toast. No reason field, no breakdown. Offline the pencil is hidden. The placeholder reads the last full figures (`wallet-cash-<id>`) so the number never flashes the legacy value.
+
+### Check route
+
+`POST /api/accounts/[id]/balance/check` — body `{check_id, mode: match|correct, counted?, seen_posted, seen_expected, note?, local_date}`.
+
+1. Same `check_id` already in history → replay the stored result (retries are idempotent).
+2. Posted or expected changed since the card was read → **409 `changed`** with the new figures; the UI shows them before accepting the count.
+3. Delta = counted − expected (0 for a match), applied once in one CAS row update (`balance` + `balance_set_at`, guarded by `.eq("balance", seen)`). No row yet → insert with `initial_set` (an unset opening balance is not a genuine zero).
+4. History row `id = check_id`, `is_reconciliation`, `expected_balance`, `discrepancy_amount = delta`. If that insert fails, the balance write is reverted (CAS) and the failure goes to `error_logs`.
+5. `balance_set_at` stamps are strictly increasing, so "latest check" is unambiguous.
+
+`DELETE` (Undo) `{check_id, previous_balance_set_at}` — only while this check is still the latest (`balance_set_at` = its `created_at`; otherwise **409 `superseded`**). Applies the inverse delta to the *current* balance, so a spend posted after the check survives, restores the previous checkpoint, then deletes the history row. Missing row → `{undone: true, replay: true}`.
+
+Client: `useWalletCheck` sends with `safeFetch` (`timeoutMs` 15 s) and retries timeouts/5xx with the **identical body**. Refreshing, opening History or a chat message never marks the Wallet checked.
+
+**Known limit:** a check is still two writes (balance row, then history row) with a compensating revert, not one transaction. BUD-63's atomic RPC would remove that window.
+
+### Legacy reconcile POST
+
+`POST /api/accounts/[id]/balance` (absolute set, `is_reconciliation`, `balanceSetAt`, `restoreHistoryId`) still exists for older clients. No current UI calls it: the card's pencil uses the check route.
 
 ## Database
 
@@ -118,17 +145,23 @@ CHECK (change_type IN ('initial_set','manual_set','manual_adjustment',
 
 ## Key Files
 
-- `src/app/api/accounts/[id]/balance/route.ts` — balance GET/POST with dynamic calculation
-- `src/app/api/accounts/[id]/balance/history/route.ts` — history API
-- `src/components/expense/AccountBalance.tsx` — balance display with offline support
-- `src/components/expense/BalanceHistoryDrawer.tsx` — 3-tab history UI
-- `src/features/balance/` — React Query hooks
+- `src/app/api/accounts/[id]/balance/route.ts` — GET (legacy `balance` + Wallet cash fields) / POST (legacy absolute set, no UI caller)
+- `src/app/api/accounts/[id]/balance/check/route.ts` — cash check POST / Undo DELETE
+- `src/app/api/accounts/[id]/balance/events/route.ts` — Wallet History reads
+- `src/app/api/accounts/[id]/balance/history/route.ts` — legacy history API
+- `src/lib/walletCash.ts`, `src/lib/walletEvents.ts` — pure money and row logic (tested)
+- `src/components/expense/AccountBalance.tsx` — Wallet card with offline cache
+- `src/components/expense/BalanceHistoryDrawer.tsx` — History views
+- `src/features/balance/` — React Query hooks (`walletEvents.ts`, `useWalletCheck.ts`)
 
 ## Gotchas
 
 - Balance GET is read-only. Do not write `account_balances` or `account_balance_history` from a refresh path.
 - The former auto-reconciliation path is disabled because hidden write-back on app load/refresh can compound bad balances.
 - Deleting or editing a transaction automatically updates the balance (via query invalidation)
-- When offline, `AccountBalance` reads from localStorage cache and shows a grey gradient + "Cached" label
+- When offline, `AccountBalance` reads the full figures from localStorage (`wallet-cash-<id>`) and shows "Cached · <age>"; the pencil is hidden
 - Setting balance creates a clean baseline — all transactions before `balance_set_at::date` are ignored
 - `account_balance_history` filters out individual transaction entries by default; pass `?exclude_transactions=false` to include them (debug mode)
+- Never build History from `account_balance_history` mirrors: the old Transfers tab did, and 76 of its 100 rows were expenses (BUD-96)
+- Only the check route moves `balance_set_at` from the UI (the legacy POST can too, but nothing calls it). `adjustAccountBalance()` never does
+- The legacy GET `balance` (also minus scheduled payments and review drafts) still feeds the recurring page's "after commitments" figure and the watch views. The card and ERA read `expected_cash`

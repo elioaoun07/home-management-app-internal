@@ -15,12 +15,11 @@ import {
   type Transfer,
 } from "@/features/transfers/hooks";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
-import { ToastIcons } from "@/lib/toastIcons";
+import { getCurrencySymbol } from "@/lib/currency";
 import { isToday, isYesterday, yyyyMmDd } from "@/lib/utils/date";
 import { ArrowRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { toast } from "sonner";
 
 type EditField = "date" | "description" | null;
 
@@ -42,6 +41,10 @@ export default function TransferDetailModal({
 
   const isOwner = transfer.is_owner;
   const isHousehold = transfer.transfer_type === "household";
+  // Each leg in its own units: the source sends `amount`, a conversion
+  // lands as `to_amount` in the destination's currency (BUD-96 receipt).
+  const fromSymbol = getCurrencySymbol(transfer.from_account_currency);
+  const isConversion = transfer.to_amount != null;
 
   const updateMutation = useUpdateTransfer();
   const deleteMutation = useDeleteTransfer();
@@ -56,9 +59,15 @@ export default function TransferDetailModal({
 
   const humanDate = (dateStr: string) => {
     const d = new Date(dateStr + "T00:00:00");
-    if (isToday(d)) return "Today";
-    if (isYesterday(d)) return "Yesterday";
-    return d.toLocaleDateString("en-US", { day: "numeric", month: "short" });
+    const exact = d.toLocaleDateString("en-US", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    if (isToday(d)) return `Today · ${exact}`;
+    if (isYesterday(d)) return `Yesterday · ${exact}`;
+    return exact;
   };
 
   const handleClose = useCallback(() => {
@@ -79,15 +88,6 @@ export default function TransferDetailModal({
           fee_amount: parseFloat(formData.fee_amount) || 0,
           returned_amount: parseFloat(formData.returned_amount) || 0,
         },
-        {
-          onSuccess: () => {
-            toast.success("Transfer updated", {
-              icon: ToastIcons.update,
-              duration: 4000,
-              action: { label: "Undo", onClick: () => {} },
-            });
-          },
-        },
       );
     }, 200);
   };
@@ -97,15 +97,8 @@ export default function TransferDetailModal({
     setIsClosing(true);
     setTimeout(() => {
       onClose();
-      deleteMutation.mutate(transfer.id, {
-        onSuccess: () => {
-          toast.success("Transfer deleted", {
-            icon: ToastIcons.delete,
-            duration: 4000,
-            action: { label: "Undo", onClick: () => {} },
-          });
-        },
-      });
+      // useDeleteTransfer toasts the outcome with a working Undo.
+      deleteMutation.mutate(transfer.id);
     }, 200);
   };
 
@@ -181,7 +174,7 @@ export default function TransferDetailModal({
             {isOwner ? (
               <div className="relative inline-flex items-center">
                 <span className="absolute left-2 text-3xl font-bold text-cyan-400/70">
-                  $
+                  {fromSymbol}
                 </span>
                 <Input
                   type="text"
@@ -197,7 +190,10 @@ export default function TransferDetailModal({
               </div>
             ) : (
               <p className="text-4xl font-bold text-cyan-400">
-                <BlurredAmount>${transfer.amount.toFixed(2)}</BlurredAmount>
+                <BlurredAmount>
+                  {fromSymbol}
+                  {transfer.amount.toFixed(2)}
+                </BlurredAmount>
               </p>
             )}
           </div>
@@ -278,6 +274,26 @@ export default function TransferDetailModal({
               )}
             </div>
 
+            {/* Conversion: both legs in their own currency */}
+            {isConversion && (
+              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/5">
+                <span className={`text-sm ${themeClasses.textMuted}`}>
+                  Received
+                </span>
+                <BlurredAmount blurIntensity="sm">
+                  <span className={`text-sm font-medium ${themeClasses.text}`}>
+                    {getCurrencySymbol(transfer.to_account_currency)}
+                    {Number(transfer.to_amount).toFixed(2)}
+                    {transfer.exchange_rate != null && (
+                      <span className={`ml-2 text-xs ${themeClasses.textMuted}`}>
+                        @ {Number(transfer.exchange_rate).toFixed(4)}
+                      </span>
+                    )}
+                  </span>
+                </BlurredAmount>
+              </div>
+            )}
+
             {/* Description */}
             {isOwner ? (
               <div className="px-4 py-3 rounded-xl bg-white/5">
@@ -327,7 +343,8 @@ export default function TransferDetailModal({
                       <span
                         className={`text-sm font-medium ${themeClasses.text}`}
                       >
-                        ${transfer.fee_amount.toFixed(2)}
+                        {fromSymbol}
+                        {transfer.fee_amount.toFixed(2)}
                       </span>
                     </BlurredAmount>
                   )}
@@ -358,7 +375,8 @@ export default function TransferDetailModal({
                       <span
                         className={`text-sm font-medium ${themeClasses.text}`}
                       >
-                        ${transfer.returned_amount.toFixed(2)}
+                        {fromSymbol}
+                        {transfer.returned_amount.toFixed(2)}
                       </span>
                     </BlurredAmount>
                   )}

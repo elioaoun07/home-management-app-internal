@@ -149,8 +149,12 @@ Implemented 2026-06-26: accounts can be private or public.
 
 Transfers can be viewed via:
 
-- The API: `GET /api/transfers`
-- Future: A dedicated transfers history view
+- **Activity** (`TransferListView.tsx`) — day totals only on single-currency days.
+- **Balance card → History → Transfers** (BUD-96, 2026-12-07) — every transfer touching one account, one row per transfer id, paged back with **Older** (`GET /api/accounts/[id]/balance/events?filter=transfers`).
+- **Receipt** (`TransferDetailModal.tsx`) — exact date, both currencies with their own symbols, **Received** and the rate for a conversion, fee and returned in the source currency. Edit/Delete toasts carry the hooks' real Undo.
+- The API: `GET /api/transfers` (caps at 100 rows before its visibility filter — don't use it to page one account's history).
+
+Worked example: Wallet $100, Savings $50, move $25 → $75 / $75, one receipt, zero spend in Expenses; Undo → $100 / $50. The Balance card's arrow opens `TransferDialog` with that account as source; the arrow inside the dialog swaps a self transfer.
 
 ## API Endpoints
 

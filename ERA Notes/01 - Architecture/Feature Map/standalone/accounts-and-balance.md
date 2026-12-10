@@ -6,7 +6,7 @@
 
 ## What it does
 
-Accounts are financial buckets: `expense`, `income`, `saving`. Each carries a current balance (`account_balances`) and a history (`account_balance_history`). The Balance card on the expense form shows the current account total; the history drawer shows changes over time. A new-account drawer creates accounts in-place from the expense form.
+Accounts are financial buckets: `expense`, `income`, `saving`. Each carries a current balance (`account_balances`) and a history (`account_balance_history`). The Balance card on the expense form shows cash after drafts already paid (BUD-97); its pencil saves a counted balance (same number = check, different = only the difference posts, with Undo). Tapping the number opens **History** (BUD-96): All / Expenses / Transfers, one row per real record, each opening its detail. A new-account drawer creates accounts in-place from the expense form.
 
 ## Files at a glance
 
@@ -14,14 +14,20 @@ Accounts are financial buckets: `expense`, `income`, `saving`. Each carries a cu
   - `src/components/expense/AccountBalance.tsx`
   - `src/components/expense/AccountSelect.tsx`
   - `src/components/expense/NewAccountDrawer.tsx`
-  - `src/components/expense/BalanceHistoryDrawer.tsx`
+  - `src/components/expense/BalanceHistoryDrawer.tsx` (Wallet History: filters, day groups, receipts)
 - **Hooks**:
   - `src/features/accounts/hooks.ts`
   - `src/features/balance/hooks.ts`
   - `src/features/balance/archiveHooks.ts`
+  - `src/features/balance/walletEvents.ts` (`useWalletEvents`, paged by `next_end`)
+  - `src/features/balance/useWalletCheck.ts` (check / Undo with same-ID retries)
+- **Pure money logic**: `src/lib/walletEvents.ts` (record → History row, transfer legs, privacy mask) · `src/lib/walletCash.ts` (paid / review / scheduled drafts, expected cash, check delta)
 - **API routes**:
   - `src/app/api/accounts/route.ts` (list / create; household-linking pattern lives here — see Hard Rule #13)
   - `src/app/api/accounts/[id]/route.ts`
+  - `src/app/api/accounts/[id]/balance/route.ts` (GET: legacy `balance` unchanged + `posted_balance`, `expected_cash`, draft counts)
+  - `src/app/api/accounts/[id]/balance/events/route.ts` (GET History from domain records)
+  - `src/app/api/accounts/[id]/balance/check/route.ts` (POST check, DELETE Undo)
 - **DB tables**: `accounts`, `account_balances`, `account_balance_history`
 - **Balance math**: `src/lib/balance-utils.ts` (account type → balance direction)
 - **Cache config**: `BALANCE = 5 min` staleTime in `src/lib/queryConfig.ts`
@@ -31,13 +37,16 @@ Accounts are financial buckets: `expense`, `income`, `saving`. Each carries a cu
 - **"Change how an account is created"** → `src/components/expense/NewAccountDrawer.tsx` + `src/app/api/accounts/route.ts` (zod schema).
 - **"Edit balance card UI"** → `src/components/expense/AccountBalance.tsx`.
 - **"Change account type behavior"** → `src/lib/balance-utils.ts` decides whether a transaction adds or subtracts. CHECK constraints in `migrations/schema.sql` enforce the enum.
-- **"History drawer rendering"** → `src/components/expense/BalanceHistoryDrawer.tsx` + `src/features/balance/archiveHooks.ts`.
+- **"History drawer rendering"** → `src/components/expense/BalanceHistoryDrawer.tsx` + `src/lib/walletEvents.ts` (rows) + `src/app/api/accounts/[id]/balance/events/route.ts` (reads). Monthly view: `src/features/balance/archiveHooks.ts`.
+- **"Edit / check the balance"** → the pencil in `src/components/expense/AccountBalance.tsx` + `src/features/balance/useWalletCheck.ts` + `src/app/api/accounts/[id]/balance/check/route.ts`; the math is `src/lib/walletCash.ts`.
 
 ## Gotchas
 
 - The household-linking pattern (Hard Rule #13) was first written in `src/app/api/accounts/route.ts` — use it as the canonical reference.
 - Balance must update via the hook's optimistic mutation; don't read from `transactions` directly.
 - Account type (`expense`/`income`/`saving`) affects sign — read `balance-utils.ts` before changing math.
+- History never reads `account_balance_history` mirrors of transactions/transfers: one row per transaction id or transfer id; the audit table supplies only checks and manual edits.
+- The legacy GET `balance` (stored − all drafts − all scheduled) still feeds the recurring page and expense form. The card's big number is `expected_cash` (posted − paid drafts only). Don't swap one for the other.
 
 ## Connected modules
 

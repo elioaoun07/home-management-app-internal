@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-11-11
+updated: 2026-12-07
 type: checklist
 status: active
 owner: Elio
@@ -54,6 +54,8 @@ owner: Elio
 
 - [ ] **BUD-1** Apply merchant mappings to voice transaction drafts — [criteria](<Budget — Master Book.md#bud-1>) _(annoyance - M)_
 - [ ] **BUD-2** Apply merchant mappings to Hub transaction conversion — [criteria](<Budget — Master Book.md#bud-2>) _(annoyance - M)_
+
+**Wallet and transfers**
 
 ## Later
 

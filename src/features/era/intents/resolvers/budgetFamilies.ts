@@ -100,8 +100,9 @@ export async function resolveBalance(accountHint: string | undefined): Promise<R
   try {
     const res = await safeFetch(`/api/accounts/${target.id}/balance`, { timeoutMs: 8_000 });
     if (!res.ok) return { text: "Couldn't read your balance.", ok: false };
-    const data = (await res.json()) as { balance?: number; current_balance?: number; displayBalance?: number };
-    const value = data.displayBalance ?? data.current_balance ?? data.balance;
+    const data = (await res.json()) as { balance?: number; current_balance?: number; displayBalance?: number; expected_cash?: number };
+    // The same figure the Balance card shows (posted − drafts already paid).
+    const value = data.expected_cash ?? data.displayBalance ?? data.current_balance ?? data.balance;
     if (typeof value !== "number") return { text: "Couldn't read your balance.", ok: false };
     return {
       text: `${target.name} · ${moneyIn(value, target.currency)}`,

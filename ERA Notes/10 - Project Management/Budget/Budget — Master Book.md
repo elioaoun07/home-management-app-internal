@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-11-10
+updated: 2026-12-10
 type: master-book
 status: active
 owner: Elio
@@ -38,6 +38,14 @@ Refactored 2026-09-10 against repository HEAD `8d952332b0d7917369ce074730cfe830a
 Unresolved policy choices live in the [decision register](<../_Decisions.md>); original exploratory ideas live in [Research options](<../Research/Options.md>). A Later item is retained work, not automatic permission to start.
 
 ## Pain Inventory
+
+🟠 **Wallet review, 2026-12-10 — Expected cash can move without an explanatory History row.** Paid drafts affect the card before they appear in History. An ordinary backdated purchase debits the current Wallet even when a later cash count already covered it. In two local check-route probes, retry then Undo lost the prior count time, and Undo of a first count left an initialized balance. The proposed follow-up preserves the count and lets the owner explain its difference. [Evidence and affected paths](<../Plans/Wallet, transfers and Budget chat.md#why-the-earlier-fixes-were-insufficient>) · [Worked example](<../Plans/Wallet, transfers and Budget chat.md#the-forgotten-purchase>)
+
+🟠 **Partner cash review, 2026-12-10 — Returned change is described as a fee.** For $50 handed over and $10 returned the form labels the $40 remainder as a fee, while both account legs book a $40 transfer. This leaves a real purchase and money retained by the partner indistinguishable on that receipt. [Current behavior and proposed resolution](<../Plans/Wallet, transfers and Budget chat.md#money-between-partners>)
+
+🟠 **BUD-96 — Expenses appear under Wallet → Transfers.** Owner report, 2026-12-07. The tab renders the general account audit. Its filter admits the ordinary `transaction` and `draft_confirmed` types. [Criteria](<#bud-96>)
+
+🔴 **BUD-97 — Checking Wallet cash can deduct a draft twice.** The owner reports a cumbersome check/edit flow. The source also shows that checking the displayed amount can write projected cash back as the posted balance. $100 posted, $12 in drafts and $8 scheduled can become $60 displayed after checking $80. Source traced 2026-12-07. [Criteria](<#bud-97>)
 
 🔴 **BUD-89** Restore the original transaction on Undo. Filed 2026-11-10 from [Major Bug Sweep M1](<../Research/Major Bug Sweep.md#m1>) (2026-11-04: evidence, fix, test and UAT). See [acceptance](<#bud-89>).
 
@@ -82,6 +90,85 @@ Unresolved policy choices live in the [decision register](<../_Decisions.md>); o
 The remaining retained defects, decisions and enhancements are indexed below and ordered once in the checklist. Historical study claims are not new production incidents.
 
 ## Acceptance Criteria Index
+
+### BUD-96
+
+**Outcome:** From the Wallet, open Transfers in one tap and identify where a movement came from, where it went and how much arrived.
+
+**Kind:** feature
+**Implementation:** done
+**UAT:** pending
+**Touches:** `src/app/api/accounts/[id]/balance/events/route.ts`, `src/lib/walletEvents.ts`, `src/features/balance/walletEvents.ts`, `src/components/expense/BalanceHistoryDrawer.tsx`, `src/components/expense/AccountBalance.tsx`, `src/components/expense/TransferDialog.tsx`, `src/components/activity/TransferDetailModal.tsx`, `src/components/activity/TransferListView.tsx`, `src/app/api/transactions/[id]/route.ts`, `src/components/web/WebDashboard.tsx`, `src/lib/joinHints.test.ts`
+
+- **Evidence (2026-12-07):** Root cause confirmed with a read-only GET on the owner's Wallet: the old Transfers tab was the audit table filtered by exclusion, and 76 of its 100 rows were `transaction`, 10 `manual_set`, 1 `split_bill`, 13 transfer legs. History now reads domain records (`GET /api/accounts/[id]/balance/events`, one row per transaction or transfer id; audit mirrors excluded; filters per account before any limit; `next_end` pages back). Views All / Expenses / Transfers (In/Out, From date) / Checks / Monthly. A row opens the transaction or transfer receipt and closing it returns to the same view. The Wallet card has a **Transfers** shortcut and **Move money** pre-fills the Wallet as source. The receipt shows exact date, per-currency symbols, Received + rate. Activity day totals show only on single-currency days. Tests: `src/lib/walletEvents.test.ts` (12: one Transfers row in a mixed history, both legs → same receipt, $25 leg −25/+25 with zero spend, household 50 sent / 10 returned → −40, FX −100 USD / +85 EUR with no mixed day total, private counterparty masked) and `balance/events/route.test.ts` (6: refill behind 150 household transfers reachable, deleted transfer excluded, direction, partner can't see private expenses, 404, 400). Transfer route and hook suites still pass; the transfer money path is unchanged. Read-only browser pass at 366/390 px with fixture figures (no writes sent): shortcut → Transfers, receipt, back to Transfers.
+- **Revised (2026-12-07, owner feedback "too complex; expenses don't open"):** History is now three tabs (All / Expenses / Transfers), date-grouped rows with title, one subtitle and amount, and **Older**. Removed: balance box, check panel, refresh, Checks and Monthly tabs, In/Out chips, date picker, day totals, row icons, the card's Transfers link. **Root cause of expenses not opening:** `GET /api/transactions/[id]` joined categories through constraint names that don't exist (`transactions_category_id_fkey`; the real one is `transactions_category_fk`), so every read answered 404 — the same broken read behind Hub's "view transaction" and the web dashboard's `openId` deep link. Fixed the hints, made the dashboard read the route's `{ transaction }` shape, and History rows now carry the detail fields so an expense opens with no second read. Guard: `src/lib/joinHints.test.ts` fails on any `!…_fkey/_fk` hint missing from `schema.sql`. Tests: `walletEvents.test.ts` 14 (detail payload, partner read-only), ERA + balance suites 783 pass, typecheck clean. Browser (read-only guard): History → expense opens its detail, close returns to History, Transfers → receipt opens; the fixed GET answers 200.
+- **Revised again (2026-12-07, owner: "history view is horrible"):** rebuilt as one card per day with icon rows (category dot, transfer arrow, check mark), plain titles ("Pharmacy · To Wallet · Household", "Balance matched $160.00"), white amounts with incoming in green, capped width on desktop. Checked in the browser on desktop; phone width not rendered (the app refuses iframes and the window would not resize).
+- **Owner UAT:** On the phone, tap the Balance number → History. Open one expense and one transfer from All; check each shows its detail. Switch to Transfers and use **Older** to reach a refill from last month.
+
+- **Acceptance:** A mixed history containing an expense, confirmed draft, split, manual check and transfer shows exactly one row under Transfers. All retains authorized events. Both legs open the same receipt. An older matching transfer remains reachable. Returned cash, fees and FX preserve their actual units and the principal contributes zero spend.
+- **Reading guide:** `src/components/expense/BalanceHistoryDrawer.tsx:659` labels the audit tab. `src/app/api/accounts/[id]/balance/history/route.ts:75` filters by exclusion. `src/services/transaction.service.ts:551` writes a type the filter admits. Activity's transfer read already uses the domain records. [Design and fixture](<../Plans/Wallet, transfers and Budget chat.md#1-give-transfers-its-own-history>)
+- **Readiness:** Start with the read-only classification fixture. Reuse the existing transfer dialog for Move money with the selected Wallet, then verify its receipt from either side.
+- **Verify:** Extend the transfer read and Wallet-history rendering fixtures with mixed events, more than 100 unrelated rows, both directions, a deleted transfer, fees and FX. Run the existing transfer route and hook suites. On the candidate, find the transfer on phone and desktop from Wallet and Activity, then verify the same detail.
+
+**Execution plan — 2026-12-07**
+
+```delivery-plan-v1
+{
+  "outcome": "One authorized transfer receipt per movement in Wallet History and Activity.",
+  "acceptance": ["One tap opens Wallet Transfers.", "Expenses and checks remain reachable in their own filters.", "A transfer receipt agrees with both accounts."],
+  "scope": ["src/components/expense/AccountBalance.tsx", "src/components/expense/BalanceHistoryDrawer.tsx", "src/components/expense/TransferDialog.tsx", "src/components/activity/TransferListView.tsx", "src/features/transfers/hooks.ts", "src/app/api/transfers/route.ts"],
+  "steps": ["Reproduce the mixed list with local fixtures.", "Select real transfers by account endpoint before pagination and reuse the receipt in both entry points.", "Preserve dated All, Expenses, Checks and Monthly access. Verify receipts against the existing leg rules and preserve navigation and Undo."],
+  "invariants": ["A read has no money effect.", "Dedupe by transfer ID.", "Each currency retains its units."],
+  "exclusions": ["Transfer posting changes", "Historical data cleanup"],
+  "checks": [],
+  "risks": ["Missing older rows after filtering a truncated household list", "Showing a private counterparty detail"],
+  "unknowns": ["The exact row seen on the owner's phone is unverified."],
+  "dependencies": [],
+  "risk": "medium",
+  "ownerReviewed": false,
+  "provenance": "Owner report and source review at fe34867f on 2026-12-07. Existing transfer and balance suites verified locally."
+}
+```
+
+### BUD-97
+
+**Outcome:** See expected cash, check it with one tap or enter the counted amount once and save a discrepancy.
+
+**Kind:** bug
+**Implementation:** done
+**UAT:** pending
+**Touches:** `src/app/api/accounts/[id]/balance/route.ts`, `src/app/api/accounts/[id]/balance/check/route.ts`, `src/lib/walletCash.ts`, `src/features/balance/useWalletCheck.ts`, `src/components/expense/AccountBalance.tsx`, `src/features/era/intents/resolvers/budgetFamilies.ts`
+
+- **Evidence (2026-12-07):** The card's number is now expected cash = posted − paid drafts (unscheduled, expense account, amount > 0, not a debt return); other drafts show as **Review n**, scheduled payments only in the breakdown. GET `balance` keeps its legacy meaning for the recurring page and expense form. New `POST /api/accounts/[id]/balance/check` is version-checked against the posted and expected figures the card showed (409 `changed` returns the new ones), applies counted − expected once in one CAS row update with the checkpoint, writes the audit row with `id = check_id` (a retry replays), and reverts the balance if the audit insert fails. `DELETE` (Undo) applies the inverse delta to the current balance and restores the previous checkpoint only while that check is still the latest. Checkpoint stamps are strictly increasing. Client retries timeouts/5xx with the identical body. Offline hides Matches and holds a count for review. The pencil pre-fills posted, so drafts are no longer subtracted twice. Tests: `balance/check/route.test.ts` (8: the whole table 100/88 → Matches → 98/86 → post draft 86/86 → Undo 88/88, repeated Save and double Undo, intervening spend → 409, new paid draft → 409, Undo keeps a later spend, Undo refused after a later check, failed audit write reverted, genuine zero vs never initialized), `walletCash.test.ts` (9), `balance/route.test.ts` (GET stays read-only, legacy 80), `useWalletCheck.test.ts` (4: same-body retry, no retry on 409, superseded final, unconfirmed after 3×500), `WalletCheck.test.ts` (4). Read-only browser pass with fixture figures: card $88 expected, breakdown 100 / −12 / −8, Correct 86 → −$2.00, toast "Corrected −$2.00" with Undo → DELETE with the same `check_id` (POST/DELETE answered in-page, nothing reached the server).
+- **Remaining:** a check is two writes (balance row, then audit row) with a compensating revert, not one transaction; [BUD-63](<#bud-63>)'s atomic RPC closes that window. Nothing here needs a migration.
+- **Revised (2026-12-07, owner feedback "too many buttons and information"):** the card is back to the label, the number, the pencil and the transfer arrow, plus "Checked X ago". Matches / Correct pills, the breakdown chevron, the Transfers link, the "· Expected" label, the required reason and the offline held count are gone. The pencil is the one flow: it opens prefilled with the shown number; Save unchanged = check, a different number posts only the difference (shown under the field) through the same check route, with Undo. The placeholder reads the last full figures so the number no longer flashes the legacy value; ERA's "balance" answer reads the same `expected_cash`. Browser (read-only guard): pencil → 150 against 156 shows −$6.00; Save sent `{mode:"correct", counted:150, seen_posted:156, seen_expected:156}`, retries reused one `check_id`; nothing reached the server.
+- **Revised again (2026-12-07, owner: "no way to log that it matches"):** a **Matches** pill sits beside "Checked X ago" (sends `{mode:"match"}`, verified with writes blocked). The pencil stays for "doesn't match".
+- **Owner UAT:** On the phone Balance card with a paid draft: tap **Matches** (toast "Checked", Undo). Then enter $2 less and Save: posted drops by $2 only; Undo restores it. Repeat on an account with no drafts.
+
+- **Acceptance:** With $100 posted, $12 already paid in drafts and $8 scheduled, check $88 with zero delta. Count $86 and only −$2 is applied. Post the $12 draft and expected cash remains $86. Undo the correction after posting and the Wallet reads $88. Neither stale nor duplicate submissions can overwrite another spend or move a checkpoint twice.
+- **Reading guide:** `src/app/api/accounts/[id]/balance/route.ts:82` subtracts both draft groups. `src/components/expense/AccountBalance.tsx:297` feeds the result into an absolute set. Preserve the existing recurring consumer and the audit anchor used by balance reconstruction. Coordinate atomic writes with [BUD-63](<#bud-63>). [Cash-count table](<../Plans/Wallet, transfers and Budget chat.md#2-check-the-cash-you-can-actually-count>)
+- **Readiness:** Reproduce the projection write first. Verify the cash-count basis and audit write together before exposing the faster control.
+- **Verify:** Add read, checkpoint, correction and Undo tests around the actual Wallet API and component. Exercise the cash-count table, zero versus never initialized, legacy drafts, write failure, an offline count, concurrent changes and refresh. Candidate handover includes a count from the mobile Wallet card with and without drafts.
+
+**Execution plan — 2026-12-07**
+
+```delivery-plan-v1
+{
+  "outcome": "Wallet cash checks agree with paid drafts and preserve intervening activity.",
+  "acceptance": ["A match records only the checkpoint and its audit entry.", "A correction applies the counted discrepancy once.", "Posting a paid draft preserves expected cash."],
+  "scope": ["src/components/expense/AccountBalance.tsx", "src/components/expense/BalanceHistoryDrawer.tsx", "src/app/api/accounts/[id]/balance/route.ts", "src/features/balance/"],
+  "steps": ["Pin the projected-as-posted regression with a fixture.", "Return explicit posted, paid-draft and scheduled values alongside the legacy response. Keep unknown drafts reviewable.", "Implement a version-checked match and delta correction with an atomic receipt and a scoped inverse.", "Expose Matches and Correct on the card and verify all readers after refresh."],
+  "invariants": ["Only a deliberate check stamps the checkpoint.", "History and balance succeed together.", "Undo preserves later money movements and later checks."],
+  "exclusions": ["Income-draft policy under BUD-75", "Repair of existing balances"],
+  "checks": [],
+  "risks": ["Stale draft or balance snapshot", "Restoring an absolute old balance on Undo"],
+  "unknowns": ["Verify how safely to identify already-paid legacy drafts before including them in expected cash."],
+  "dependencies": [],
+  "risk": "high",
+  "ownerReviewed": false,
+  "provenance": "Owner report and source review at fe34867f on 2026-12-07. The proposed checkpoint behavior has not been implemented."
+}
+```
 
 ### BUD-89
 
@@ -2298,6 +2385,8 @@ All open items include [item execution plans](<../_Conventions.md#9-item-executi
 - ✅ 2026-11-03 — **BUD-88** Accept every written change type in balance history — [criteria](<Budget — Master Book.md#bud-88>)
 - ✅ 2026-11-21 — **BUD-89** Restore the original transaction on Undo → [record](<../_Archive/Shipped/Budget.md#bud-89>)
 - ✅ 2026-11-22 — **BUD-95** Send a private cache header on the transactions read → [record](<../_Archive/Shipped/Budget.md#bud-95>)
+- ✅ 2026-12-07 — **BUD-96** Find a Wallet transfer and follow both sides of its receipt → [record](<../_Archive/Shipped/Budget.md#bud-96>)
+- ✅ 2026-12-07 — **BUD-97** Check or correct cash from the Wallet without counting drafts twice → [record](<../_Archive/Shipped/Budget.md#bud-97>)
 
 ## Delivery session log
 

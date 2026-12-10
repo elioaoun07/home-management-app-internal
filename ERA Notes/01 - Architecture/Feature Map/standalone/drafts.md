@@ -15,7 +15,7 @@ A partial expense (e.g. amount only, no category) is saved as a draft instead of
   - `src/components/expense/DraftTransactionsBadge.tsx`
 - **Hooks**: `src/features/drafts/useDrafts.ts`
 - **API routes**: `src/app/api/drafts/`
-- **DB tables**: `transaction_drafts` (or similar — confirm in `schema.sql`)
+- **DB tables**: `transactions` rows with `is_draft = true` (a `scheduled_date` makes it a future payment). There is no `transaction_drafts` table.
 
 ## Common edit scenarios
 
@@ -25,3 +25,4 @@ A partial expense (e.g. amount only, no category) is saved as a draft instead of
 ## Connected modules
 
 - **Transactions** — a promoted draft becomes a transaction.
+- **Accounts & Balance** — an unscheduled draft on an expense account counts as already-paid cash: Wallet expected cash = posted − paid drafts (`src/lib/walletCash.ts`, BUD-97). Confirming it (`PATCH /api/drafts/[id]`) moves posted down to expected; it never moves expected twice.

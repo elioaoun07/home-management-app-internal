@@ -67,12 +67,15 @@ interface TransferDialogProps {
   trigger?: React.ReactNode;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** "Move money" from a Wallet card opens with that Wallet selected. */
+  defaultFromAccountId?: string;
 }
 
 export default function TransferDialog({
   trigger,
   open: controlledOpen,
   onOpenChange,
+  defaultFromAccountId,
 }: TransferDialogProps) {
   const themeClasses = useThemeClasses();
   const { data: allAccounts = [] } = useAccounts();
@@ -82,7 +85,7 @@ export default function TransferDialog({
 
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
-  const setOpen = onOpenChange ?? setInternalOpen;
+  const setOpenRaw = onOpenChange ?? setInternalOpen;
 
   const [transferType, setTransferType] = useState<"self" | "household">(
     "self",
@@ -157,6 +160,23 @@ export default function TransferDialog({
   const parsedToAmount = parseFloat(effectiveToAmountStr) || 0;
   const effectiveRate =
     parsedAmount > 0 && parsedToAmount > 0 ? parsedToAmount / parsedAmount : 0;
+
+  const setOpen = (next: boolean) => {
+    if (next && !fromAccountId && defaultFromAccountId) {
+      setFromAccountId(defaultFromAccountId);
+    }
+    setOpenRaw(next);
+  };
+
+  // Self transfers only: flip the arrow so the selected Wallet can receive.
+  const canSwap =
+    transferType === "self" && !!fromAccountId && !!toAccountId;
+  const swapDirection = () => {
+    if (!canSwap) return;
+    setFromAccountId(toAccountId);
+    setToAccountId(fromAccountId);
+    setToAmountOverride("");
+  };
 
   const resetForm = () => {
     setTransferType("self");
@@ -314,9 +334,19 @@ export default function TransferDialog({
             </Select>
           </div>
 
-          {/* Visual Arrow */}
+          {/* Direction arrow — tap to swap From and To (self transfers) */}
           <div className="flex justify-center">
-            <div className={cn("p-2 rounded-full", themeClasses.surfaceBg)}>
+            <button
+              type="button"
+              onClick={swapDirection}
+              disabled={!canSwap}
+              aria-label="Swap direction"
+              className={cn(
+                "p-2 rounded-full transition-transform",
+                themeClasses.surfaceBg,
+                canSwap && "active:scale-90",
+              )}
+            >
               <ArrowRightIcon
                 className={cn(
                   "h-5 w-5 rotate-90",
@@ -325,7 +355,7 @@ export default function TransferDialog({
                     : themeClasses.text,
                 )}
               />
-            </div>
+            </button>
           </div>
 
           {/* To Account */}

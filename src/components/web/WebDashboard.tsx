@@ -459,20 +459,22 @@ const WebDashboard = memo(function WebDashboard({
     fetch(`/api/transactions/${openId}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (cancelled || !data || openIdConsumedRef.current === openId) return;
+        // GET /api/transactions/[id] answers { transaction: {...} }.
+        const t = data?.transaction;
+        if (cancelled || !t || openIdConsumedRef.current === openId) return;
         openIdConsumedRef.current = openId;
         setSelectedTransaction({
-          id: data.id,
-          date: data.date,
-          category: data.category?.name ?? null,
-          subcategory: data.subcategory?.name ?? null,
-          amount: data.amount,
-          description: data.description,
-          account_id: data.account_id,
-          inserted_at: data.inserted_at,
-          category_color: data.category?.color ?? undefined,
-          subcategory_color: data.subcategory?.color ?? undefined,
-          exchange_rate: data.exchange_rate ?? null,
+          id: t.id,
+          date: t.date,
+          category: t.category ?? null,
+          subcategory: t.subcategory ?? null,
+          amount: t.amount,
+          description: t.description,
+          account_id: t.account_id,
+          inserted_at: t.inserted_at,
+          category_color: t.category_color ?? undefined,
+          subcategory_color: t.subcategory_color ?? undefined,
+          exchange_rate: t.exchange_rate ?? null,
         });
       })
       .catch(() => {});

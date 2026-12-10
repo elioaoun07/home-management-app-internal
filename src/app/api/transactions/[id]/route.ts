@@ -158,8 +158,8 @@ export async function GET(
       .select(
         `
         *,
-        category:user_categories!transactions_category_id_fkey(id, name, color),
-        subcategory:user_categories!transactions_subcategory_id_fkey(id, name, color),
+        category:user_categories!transactions_category_fk(id, name, color),
+        subcategory:user_categories!transactions_subcategory_fk(id, name, color),
         account:accounts!transactions_account_id_fkey(id, name, user_id, is_public)
       `,
       )
@@ -201,8 +201,12 @@ export async function GET(
         account_name: transaction.account?.name || null,
         category: transaction.category?.name || null,
         category_id: transaction.category_id,
+        category_color: transaction.category?.color ?? null,
         subcategory: transaction.subcategory?.name || null,
         subcategory_id: transaction.subcategory_id,
+        subcategory_color: transaction.subcategory?.color ?? null,
+        exchange_rate: transaction.exchange_rate ?? null,
+        receipt_url: transaction.receipt_url ?? null,
         inserted_at: transaction.inserted_at,
         user_id: transaction.user_id,
         is_private: transaction.is_private,

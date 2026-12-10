@@ -21,15 +21,15 @@ tags:
 
 ## Hooks
 
-- See files in `src/features/balance/` (typically `hooks.ts` or sub-files)
+- `hooks.ts` (balance + legacy history), `archiveHooks.ts` (monthly archives; no UI since 2026-12-07), `walletEvents.ts` (`useWalletEvents`, History paging), `useWalletCheck.ts` (pencil save / Undo)
 
 ## API routes
 
-- TODO (list `/api/balance/...` routes used by this feature)
+- `/api/accounts/[id]/balance` · `/api/accounts/[id]/balance/events` · `/api/accounts/[id]/balance/check` · `/api/accounts/[id]/balance/history` · `/api/accounts/[id]/balance/daily`
 
 ## DB tables
 
-- TODO
+- `account_balances`, `account_balance_history`, `account_balance_archives`, `account_daily_summaries`; History also reads `transactions` and `transfers`
 
 ## How to get here
 
@@ -37,11 +37,11 @@ tags:
 
 ## What it links to
 
-- TODO (which pages render this feature's UI)
+- `/expense` Wallet card (`AccountBalance.tsx`) and its History drawer (`BalanceHistoryDrawer.tsx`)
 
 ## Related vault doc
 
-- `ERA Notes/02 - Standalone Modules/Balance/` _(verify path)_
+- `ERA Notes/02 - Standalone Modules/Accounts & Balance/Balance System.md`
 
 ## Screenshots
 
@@ -49,4 +49,4 @@ tags:
 
 ## Notes
 
-- TODO
+- BUD-96 (History from domain records) and BUD-97 (expected cash, cash checks) shipped as code 2026-12-07; owner device UAT pending.

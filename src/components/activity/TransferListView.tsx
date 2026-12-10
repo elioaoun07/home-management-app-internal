@@ -7,6 +7,7 @@ import {
 import BlurredAmount from "@/components/ui/BlurredAmount";
 import { useDeleteTransfer, useTransfers } from "@/features/transfers/hooks";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
+import { getCurrencySymbol } from "@/lib/currency";
 import { ToastIcons } from "@/lib/toastIcons";
 import { cn } from "@/lib/utils";
 import { format, isToday, isTomorrow, isYesterday, parseISO } from "date-fns";
@@ -257,6 +258,13 @@ export default function TransferListView({
               else if (isYesterday(dayDate)) dayLabel = "Yesterday";
               else if (isTomorrow(dayDate)) dayLabel = "Tomorrow";
               else dayLabel = format(dayDate, "EEE, MMM d");
+              // One total per day only when every row is in one currency;
+              // mixed-currency days show none (BUD-96).
+              const dayCurrencies = new Set(
+                dayTransfers.map((t) => t.from_account_currency ?? "USD"),
+              );
+              const dayCurrency =
+                dayCurrencies.size === 1 ? [...dayCurrencies][0] : null;
               const dayTotal = dayTransfers.reduce((s, t) => s + t.amount, 0);
               const isDayCollapsed = collapsed.has(dayKey);
               return (
@@ -283,11 +291,14 @@ export default function TransferListView({
                     <div
                       className={`flex-1 h-px ${themeClasses.textMuted} opacity-10 bg-current`}
                     />
-                    <BlurredAmount blurIntensity="sm">
-                      <span className="text-[10px] font-medium text-cyan-400/70">
-                        ${dayTotal.toFixed(2)}
-                      </span>
-                    </BlurredAmount>
+                    {dayCurrency && (
+                      <BlurredAmount blurIntensity="sm">
+                        <span className="text-[10px] font-medium text-cyan-400/70">
+                          {getCurrencySymbol(dayCurrency)}
+                          {dayTotal.toFixed(2)}
+                        </span>
+                      </BlurredAmount>
+                    )}
                     {isDayCollapsed ? (
                       <ChevronDownIcon
                         className={`w-3 h-3 ${themeClasses.textMuted} opacity-50`}

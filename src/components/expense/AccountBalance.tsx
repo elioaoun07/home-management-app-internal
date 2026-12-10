@@ -20,14 +20,14 @@ import {
   getCachedBalance,
   setCachedBalance,
 } from "@/lib/queryConfig";
-import { invalidateAccountData } from "@/lib/queryInvalidation";
 import { useOfflinePendingStore } from "@/lib/stores/offlinePendingStore";
-import { ToastIcons } from "@/lib/toastIcons";
 import { getCurrencySymbol } from "@/lib/currency";
 import { cn } from "@/lib/utils";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { differenceInDays, formatDistanceToNow, parseISO } from "date-fns";
-import { WifiOff } from "lucide-react";
+import { useWalletCheck } from "@/features/balance/useWalletCheck";
+import { sameMoney } from "@/lib/walletCash";
+import { Check, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import BalanceHistoryDrawer from "./BalanceHistoryDrawer";
@@ -54,14 +54,51 @@ interface Balance {
   future_payment_count?: number;
   debt_count?: number;
   outstanding_debt?: number;
+  // BUD-97 Wallet cash (absent on pre-BUD-97 cached entries)
+  initialized?: boolean;
+  posted_balance?: number;
+  expected_cash?: number;
+  paid_draft_total?: number;
+  paid_draft_count?: number;
+  _fromCache?: boolean;
+  _cachedAt?: string;
 }
 
-interface ReconcileResponse {
-  balance: number;
-  balance_set_at: string;
-  previous_balance: number;
-  previous_balance_set_at: string | null;
-  history_id: string | null;
+// Last full Wallet figures, so offline shows the last known cash and its age.
+const WALLET_CASH_CACHE = "wallet-cash-";
+
+function readWalletCash(accountId: string): Balance | null {
+  try {
+    const raw = localStorage.getItem(WALLET_CASH_CACHE + accountId);
+    return raw ? (JSON.parse(raw) as Balance) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeWalletCash(accountId: string, data: Balance) {
+  try {
+    localStorage.setItem(
+      WALLET_CASH_CACHE + accountId,
+      JSON.stringify({ ...data, _cachedAt: new Date().toISOString() }),
+    );
+  } catch {
+    /* quota — ignore */
+  }
+}
+
+function fromCache(accountId: string): Balance | null {
+  const full = readWalletCash(accountId);
+  if (full) return { ...full, _fromCache: true };
+  const offline = getCachedBalance(accountId);
+  if (!offline) return null;
+  return {
+    account_id: accountId,
+    balance: offline.balance,
+    updated_at: offline.updatedAt,
+    _fromCache: true,
+    _cachedAt: offline.updatedAt,
+  };
 }
 
 // Beyond this many days since the last manual checkpoint, the date glows red.
@@ -74,7 +111,6 @@ export default function AccountBalance({
 }: AccountBalanceProps) {
   const themeClasses = useThemeClasses();
   const currencySymbol = getCurrencySymbol(currency);
-  const queryClient = useQueryClient();
   const sync = useSyncSafe();
   const isOffline = sync ? !sync.isOnline : false;
   // Primary source: Zustand store (synchronous, instant updates)
@@ -84,8 +120,8 @@ export default function AccountBalance({
   const offlinePendingCount = Math.max(zustandCount, contextCount);
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
-  const [editReason, setEditReason] = useState("");
   const [showHistory, setShowHistory] = useState(false);
+  const openHistory = () => setShowHistory(true);
   const [showDebts, setShowDebts] = useState(false);
   const [showDrafts, setShowDrafts] = useState(false);
   const [showFuturePayments, setShowFuturePayments] = useState(false);
@@ -120,15 +156,8 @@ export default function AccountBalance({
       // Use real connectivity check to detect silent WiFi drops
       const actuallyOffline = !isReallyOnline();
       if (actuallyOffline) {
-        const offline = getCachedBalance(accountId);
-        if (offline) {
-          return {
-            account_id: accountId,
-            balance: offline.balance,
-            updated_at: offline.updatedAt,
-            _fromCache: true,
-          } as Balance & { _fromCache?: boolean };
-        }
+        const offline = fromCache(accountId);
+        if (offline) return offline;
         throw new Error("Offline – no cached balance");
       }
       try {
@@ -142,6 +171,7 @@ export default function AccountBalance({
         const data = await res.json();
         // Cache to localStorage for instant next load
         setCachedBalance(accountId, data.balance);
+        writeWalletCash(accountId, data);
         return data;
       } catch (err) {
         // Network failure (connected → lost internet): fall back to cached balance
@@ -150,15 +180,8 @@ export default function AccountBalance({
           (err instanceof Error &&
             /network|failed to fetch|load failed/i.test(err.message))
         ) {
-          const offline = getCachedBalance(accountId);
-          if (offline) {
-            return {
-              account_id: accountId,
-              balance: offline.balance,
-              updated_at: offline.updatedAt,
-              _fromCache: true,
-            } as Balance & { _fromCache?: boolean };
-          }
+          const offline = fromCache(accountId);
+          if (offline) return offline;
         }
         throw err;
       }
@@ -174,14 +197,20 @@ export default function AccountBalance({
     // Only force-refetch on mount when online; offline uses restored cache
     refetchOnMount: isOffline ? false : "always",
     refetchOnWindowFocus: !isOffline, // Don't try to sync when offline
-    // Use cached balance as placeholder for instant UI
-    placeholderData: cachedBalance
-      ? {
-          account_id: accountId!,
-          balance: cachedBalance.balance,
-          updated_at: cachedBalance.updatedAt,
-        }
-      : undefined,
+    // Last full figures first, so the card never flashes a different number
+    // (the shared legacy cache holds `balance`, which also subtracts scheduled
+    // payments and every draft).
+    placeholderData: () => {
+      const full = accountId ? readWalletCash(accountId) : null;
+      if (full) return full;
+      return cachedBalance
+        ? {
+            account_id: accountId!,
+            balance: cachedBalance.balance,
+            updated_at: cachedBalance.updatedAt,
+          }
+        : undefined;
+    },
   });
 
   // Handle errors with useEffect (new React Query pattern)
@@ -196,177 +225,9 @@ export default function AccountBalance({
     }
   }, [error, isOffline]);
 
-  // Update balance mutation
-  // NOTE: uses fetch() instead of safeFetch() because:
-  // (a) this component has its own offline guard via isOffline (SyncContext),
-  // (b) balance updates are NOT queued for offline sync — if offline the user
-  //     gets a clear error from the fetch itself,
-  // (c) safeFetch's 3s pre-flight timeout causes false-offline rejections on
-  //     slow connections, blocking the mutation before it even attempts a request.
-  const updateBalanceMutation = useMutation({
-    mutationFn: async ({
-      newBalance,
-      reason,
-    }: {
-      newBalance: number;
-      reason: string;
-    }) => {
-      if (isOffline) throw new Error("You're offline — balance not updated.");
-      if (!accountId) throw new Error("No account selected");
-      const res = await fetch(`/api/accounts/${accountId}/balance`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ balance: newBalance, reason }),
-      });
-      if (!res.ok) throw new Error("Failed to update balance");
-      return res.json();
-    },
-    onSuccess: () => {
-      invalidateAccountData(queryClient, accountId);
-      queryClient.invalidateQueries({
-        queryKey: ["daily-summaries"],
-        refetchType: "none",
-      });
-      toast.success("Balance updated successfully");
-      setIsEditing(false);
-      setEditReason("");
-    },
-    onError: (error) => {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to update balance",
-      );
-    },
-  });
-
-  // Restores the balance + checkpoint date from before a reconciliation, and
-  // removes the history row that reconciliation created. See the comment on
-  // updateBalanceMutation above for why this uses fetch() instead of safeFetch().
-  const undoReconcileMutation = useMutation({
-    mutationFn: async (undo: {
-      balance: number;
-      balanceSetAt: string | null;
-      restoreHistoryId: string | null;
-    }) => {
-      if (!accountId) throw new Error("No account selected");
-      const res = await fetch(`/api/accounts/${accountId}/balance`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          balance: undo.balance,
-          balanceSetAt: undo.balanceSetAt || undefined,
-          restoreHistoryId: undo.restoreHistoryId || undefined,
-        }),
-      });
-      if (!res.ok) throw new Error("Failed to undo reconciliation");
-      return res.json();
-    },
-    onSuccess: () => {
-      invalidateAccountData(queryClient, accountId);
-      queryClient.invalidateQueries({
-        queryKey: ["daily-summaries"],
-        refetchType: "none",
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["balance-history", accountId],
-        refetchType: "none",
-      });
-      toast.success("Reconciliation undone");
-    },
-    onError: (error) => {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Failed to undo reconciliation",
-      );
-    },
-  });
-
-  // Reconciliation checkpoint: confirms the balance matches the real wallet
-  // ("Balance matches") or corrects it to the real amount ("Doesn't match"),
-  // either way stamping balance_set_at as the new "last checked" date.
-  const reconcileMutation = useMutation({
-    mutationFn: async ({
-      actualBalance,
-      note,
-    }: {
-      actualBalance?: number;
-      note?: string;
-    }): Promise<ReconcileResponse> => {
-      if (isOffline) throw new Error("You're offline — balance not updated.");
-      if (!accountId) throw new Error("No account selected");
-      const targetBalance = actualBalance ?? balance?.balance ?? 0;
-      const res = await fetch(`/api/accounts/${accountId}/balance`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          balance: targetBalance,
-          reason:
-            actualBalance !== undefined
-              ? "Reconciliation correction"
-              : "Reconciliation confirmed",
-          is_reconciliation: true,
-          discrepancy_explanation: note || undefined,
-        }),
-      });
-      if (!res.ok) throw new Error("Failed to confirm balance");
-      return res.json();
-    },
-    onSuccess: (data) => {
-      invalidateAccountData(queryClient, accountId);
-      queryClient.invalidateQueries({
-        queryKey: ["daily-summaries"],
-        refetchType: "none",
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["balance-history", accountId],
-        refetchType: "none",
-      });
-      toast.success("Balance checked", {
-        icon: ToastIcons.update,
-        duration: 4000,
-        action: {
-          label: "Undo",
-          onClick: () =>
-            undoReconcileMutation.mutate({
-              balance: data.previous_balance,
-              balanceSetAt: data.previous_balance_set_at,
-              restoreHistoryId: data.history_id,
-            }),
-        },
-      });
-    },
-    onError: (error) => {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to confirm balance",
-      );
-    },
-  });
-
-  const handleEdit = () => {
-    setEditValue(String(balance?.balance || 0));
-    setEditReason("");
-    setIsEditing(true);
-  };
-
-  const handleSave = () => {
-    const newBalance = parseFloat(editValue);
-    if (isNaN(newBalance)) {
-      toast.error("Please enter a valid number");
-      return;
-    }
-    const reason = editReason.trim();
-    if (!reason) {
-      toast.error("Please add a short reason for the manual edit");
-      return;
-    }
-    updateBalanceMutation.mutate({ newBalance, reason });
-  };
-
-  const handleCancel = () => {
-    setIsEditing(false);
-    setEditValue("");
-    setEditReason("");
-  };
+  // Edit = count: the number you type is what the account really holds. Equal
+  // to the shown figure records a check; otherwise only the difference posts.
+  const walletCheck = useWalletCheck(accountId, currency);
 
   if (!accountId) {
     return null;
@@ -407,8 +268,51 @@ export default function AccountBalance({
   }
 
   const currentBalance = balance?.balance || 0;
+  // The card shows cash after drafts already paid; old cached figures fall back.
+  const hasCash = balance?.expected_cash !== undefined;
+  const expectedCash = balance?.expected_cash ?? currentBalance;
+  const postedBalance = balance?.posted_balance ?? currentBalance;
+  const cachedAt = balance?._fromCache ? balance._cachedAt : undefined;
+  const counted = parseFloat(editValue);
+  const difference =
+    isEditing && !isNaN(counted) ? Math.round((counted - expectedCash) * 100) / 100 : 0;
+
+  const handleEdit = () => {
+    setEditValue(expectedCash.toFixed(2));
+    setIsEditing(true);
+  };
+
+  const handleCancel = () => {
+    setIsEditing(false);
+    setEditValue("");
+  };
+
+  // The balance is right: log a check, nothing moves (Undo in the toast).
+  const handleMatch = () =>
+    walletCheck.check.mutate({
+      mode: "match",
+      seen: { posted: postedBalance, expected: expectedCash },
+    });
+
+  const handleSave = () => {
+    if (isNaN(counted)) {
+      toast.error("Enter a number");
+      return;
+    }
+    const match = sameMoney(counted, expectedCash);
+    walletCheck.check.mutate(
+      {
+        mode: match ? "match" : "correct",
+        counted: match ? undefined : counted,
+        seen: { posted: postedBalance, expected: expectedCash },
+      },
+      { onSuccess: handleCancel },
+    );
+  };
+
   // When offline, hide actions that require network (edit balance, transfer)
   const showActions = !isOffline;
+  const saving = walletCheck.check.isPending;
   const isReconciliationOverdue = balance?.balance_set_at
     ? differenceInDays(new Date(), parseISO(balance.balance_set_at)) >
       RECONCILE_STALE_DAYS
@@ -424,11 +328,15 @@ export default function AccountBalance({
           : themeClasses.border,
       )}
     >
-      {/* Offline hint badge */}
+      {/* Offline hint badge — last known figure and its age */}
       {isOffline && (
         <div className="absolute top-1.5 right-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/5">
           <WifiOff className="w-3 h-3 text-white/25" />
-          <span className="text-[9px] text-white/25 font-medium">Cached</span>
+          <span className="text-[9px] text-white/25 font-medium">
+            Cached
+            {cachedAt &&
+              ` · ${formatDistanceToNow(parseISO(cachedAt), { addSuffix: true })}`}
+          </span>
         </div>
       )}
       <div className="flex items-center justify-between">
@@ -459,6 +367,7 @@ export default function AccountBalance({
                   )}
                   autoFocus
                   onKeyDown={(e) => {
+                    if (e.key === "Enter") handleSave();
                     if (e.key === "Escape") handleCancel();
                   }}
                 />
@@ -467,7 +376,7 @@ export default function AccountBalance({
                   variant="ghost"
                   className="h-8 w-8 bg-[#14b8a6]/20 hover:bg-[#14b8a6]/30 border border-[#14b8a6]/30"
                   onClick={handleSave}
-                  disabled={updateBalanceMutation.isPending}
+                  disabled={saving}
                 >
                   <SaveIcon className="h-4 w-4 text-[#14b8a6] drop-shadow-[0_0_6px_rgba(20,184,166,0.5)]" />
                 </Button>
@@ -476,35 +385,24 @@ export default function AccountBalance({
                   variant="ghost"
                   className="h-8 w-8 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30"
                   onClick={handleCancel}
-                  disabled={updateBalanceMutation.isPending}
+                  disabled={saving}
                 >
                   <XIcon className="h-4 w-4 text-red-400 drop-shadow-[0_0_6px_rgba(248,113,113,0.5)]" />
                 </Button>
               </div>
-              <Input
-                type="text"
-                value={editReason}
-                onChange={(e) => setEditReason(e.target.value)}
-                placeholder="Reason for manual edit (required)"
-                maxLength={200}
-                className={cn(
-                  "h-8 text-xs text-white focus:ring-2",
-                  themeClasses.inputBg,
-                  themeClasses.border,
-                  themeClasses.focusBorder,
-                  themeClasses.focusRing,
-                )}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSave();
-                  if (e.key === "Escape") handleCancel();
-                }}
-              />
+              {difference !== 0 && (
+                <span className="text-xs tabular-nums text-white/50">
+                  {difference > 0 ? "+" : "−"}
+                  {currencySymbol}
+                  {Math.abs(difference).toFixed(2)}
+                </span>
+              )}
             </div>
           ) : (
             <div className="flex flex-col gap-0.5 mt-1">
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setShowHistory(true)}
+                  onClick={() => openHistory()}
                   className={cn(
                     "text-2xl font-bold tabular-nums bg-gradient-to-r bg-clip-text text-transparent cursor-pointer hover:opacity-80 transition-opacity",
                     isOffline
@@ -513,10 +411,10 @@ export default function AccountBalance({
                     !isOffline && themeClasses.glow,
                     isFetching && "opacity-70",
                   )}
-                  title="View balance history"
+                  title="History"
                 >
                   {currencySymbol}
-                  {currentBalance.toFixed(2)}
+                  {expectedCash.toFixed(2)}
                 </button>
                 {/* Subtle loading indicator while syncing */}
                 {isFetching && (
@@ -526,7 +424,7 @@ export default function AccountBalance({
                     <RefreshIcon className="h-3.5 w-3.5" />
                   </div>
                 )}
-                {showActions && (
+                {showActions && hasCash && (
                   <Button
                     size="icon"
                     variant="ghost"
@@ -537,6 +435,7 @@ export default function AccountBalance({
                       themeClasses.inputBorder,
                     )}
                     onClick={handleEdit}
+                    title="Edit balance"
                   >
                     <Edit2Icon
                       className={cn(
@@ -549,6 +448,7 @@ export default function AccountBalance({
                 )}
                 {showActions && (
                   <TransferDialog
+                    defaultFromAccountId={accountId}
                     trigger={
                       <Button
                         size="icon"
@@ -559,7 +459,7 @@ export default function AccountBalance({
                           themeClasses.bgHover,
                           themeClasses.inputBorder,
                         )}
-                        title="Transfer between accounts"
+                        title="Move money"
                       >
                         <ArrowRightIcon
                           className={cn(
@@ -573,23 +473,36 @@ export default function AccountBalance({
                   />
                 )}
               </div>
-              {balance?.balance_set_at && (
-                <button
-                  onClick={() => setShowHistory(true)}
-                  className={cn(
-                    "text-[9px] leading-none mt-0.5 text-left transition-colors",
-                    isReconciliationOverdue
-                      ? "text-red-400 glow-pulse-danger"
-                      : "text-white/25 hover:text-white/40",
-                  )}
-                  title="Tap to reconcile"
-                >
-                  Checked{" "}
-                  {formatDistanceToNow(parseISO(balance.balance_set_at), {
-                    addSuffix: true,
-                  })}
-                </button>
-              )}
+              <div className="flex items-center gap-2 mt-0.5">
+                {showActions && hasCash && (
+                  <button
+                    type="button"
+                    onClick={handleMatch}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-[11px] font-medium text-emerald-300 active:scale-95 transition-transform disabled:opacity-50"
+                  >
+                    <Check className="w-3 h-3" />
+                    Matches
+                  </button>
+                )}
+                {balance?.balance_set_at && (
+                  <button
+                    onClick={() => openHistory()}
+                    className={cn(
+                      "text-[10px] leading-none text-left transition-colors",
+                      isReconciliationOverdue
+                        ? "text-red-400 glow-pulse-danger"
+                        : "text-white/25 hover:text-white/40",
+                    )}
+                    title="History"
+                  >
+                    Checked{" "}
+                    {formatDistanceToNow(parseISO(balance.balance_set_at), {
+                      addSuffix: true,
+                    })}
+                  </button>
+                )}
+              </div>
               {/* Offline pending transactions — always visible like drafts */}
               {isOffline && (
                 <button
@@ -690,12 +603,6 @@ export default function AccountBalance({
           currency={currency}
           open={showHistory}
           onOpenChange={setShowHistory}
-          currentBalance={balance?.balance}
-          lastCheckedAt={balance?.balance_set_at ?? null}
-          onReconcile={(actualBalance, note) =>
-            reconcileMutation.mutate({ actualBalance, note })
-          }
-          isReconciling={reconcileMutation.isPending}
         />
       )}
 

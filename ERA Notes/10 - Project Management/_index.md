@@ -13,26 +13,22 @@ One backlog, eleven campaigns. This page shows what is in play this week, what w
 [Inbox](<0 - Inbox.md>) · [Owner decisions](<_Decisions.md>) · [Conventions](<_Conventions.md>) · [Templates](<_Templates/README.md>) · [Archive](<_Archive/_index.md>)
 
 <!-- pm:generated:start -->
-_Generated 2026-12-06 by `pnpm pm:ship` / `pnpm pm:index`. Edit the checklists, not this block._
+_Generated 2026-12-07 by `pnpm pm:ship` / `pnpm pm:index`. Edit the checklists, not this block._
 
 ### This week
 
-**Week of Nov 23** · 2026-11-30 → 2026-12-06 · draft · Money authorization, restores and dates
+**Week of Nov 30** · 2026-12-07 → 2026-12-13 · draft · Replay-safe creates, validated payloads, supervised local delivery
 
 | Item | Outcome | Size | Lane |
 |---|---|---|---|
-| [BUD-91](<Budget/Budget — Master Book.md#bud-91>) | Write balances only to accounts the caller may change | M | Next |
-| [BUD-92](<Budget/Budget — Master Book.md#bud-92>) | Re-apply both legs when a split is restored | M | Next |
-| [BUD-93](<Budget/Budget — Master Book.md#bud-93>) | Stop deriving money dates from server UTC | M | Next |
+| [HUB-120](<Hub & ERA/Hub & ERA — Master Book.md#hub-120>) | Make transaction creates safe to replay | M | Next |
+| [KIT-10](<Kitchen/Kitchen — Master Book.md#kit-10>) | Validate ingredient payloads at every writer | M | Next |
+| [DLV-156](<Delivery/Delivery — Master Book.md#dlv-156>) | Drive a local delivery through one supervisor command contract | M | Next |
 
 Also in Now:
 
 - [TRIP-33](<Trips/Trips — Master Book.md#trip-33>) Attach a saved document snapshot to a trip _(friction - M)_
 - [R144](<PM Tooling/PM Tooling — Master Book.md#r144>) Read live PM files and start Delivery from a paired phone over Tailscale _(friction - M)_
-
-### Coming up
-
-- **Week of Nov 30** — Replay-safe creates, validated payloads, supervised local delivery: [HUB-120](<Hub & ERA/Hub & ERA — Master Book.md#hub-120>), [KIT-10](<Kitchen/Kitchen — Master Book.md#kit-10>), [DLV-156](<Delivery/Delivery — Master Book.md#dlv-156>)
 
 ### Needs you
 
@@ -88,7 +84,7 @@ Only you can close these: a migration to run, a device check, an account or a de
 Built and logged as shipped; the item's section still reads `UAT: pending`. Record a result in the Command Center (Delivery → Review & sign off) or in the section.
 
 - **Hub & ERA** (18): [HUB-118](<Hub & ERA/Hub & ERA — Master Book.md#hub-118>), [HUB-123](<Hub & ERA/Hub & ERA — Master Book.md#hub-123>), [HUB-115](<Hub & ERA/Hub & ERA — Master Book.md#hub-115>), [HUB-113](<Hub & ERA/Hub & ERA — Master Book.md#hub-113>), [HUB-112](<Hub & ERA/Hub & ERA — Master Book.md#hub-112>), [HUB-94](<Hub & ERA/Hub & ERA — Master Book.md#hub-94>), [HUB-93](<Hub & ERA/Hub & ERA — Master Book.md#hub-93>), [HUB-97](<Hub & ERA/Hub & ERA — Master Book.md#hub-97>), [HUB-98](<Hub & ERA/Hub & ERA — Master Book.md#hub-98>), [HUB-100](<Hub & ERA/Hub & ERA — Master Book.md#hub-100>), [HUB-103](<Hub & ERA/Hub & ERA — Master Book.md#hub-103>), [HUB-104](<Hub & ERA/Hub & ERA — Master Book.md#hub-104>), [HUB-105](<Hub & ERA/Hub & ERA — Master Book.md#hub-105>), [HUB-106](<Hub & ERA/Hub & ERA — Master Book.md#hub-106>), [HUB-107](<Hub & ERA/Hub & ERA — Master Book.md#hub-107>), [HUB-108](<Hub & ERA/Hub & ERA — Master Book.md#hub-108>), [HUB-109](<Hub & ERA/Hub & ERA — Master Book.md#hub-109>), [HUB-72](<Hub & ERA/Hub & ERA — Master Book.md#hub-72>)
-- **Budget** (4): [BUD-89](<Budget/Budget — Master Book.md#bud-89>), [BUD-87](<Budget/Budget — Master Book.md#bud-87>), [BUD-88](<Budget/Budget — Master Book.md#bud-88>), [BUD-83](<Budget/Budget — Master Book.md#bud-83>)
+- **Budget** (6): [BUD-96](<Budget/Budget — Master Book.md#bud-96>), [BUD-97](<Budget/Budget — Master Book.md#bud-97>), [BUD-89](<Budget/Budget — Master Book.md#bud-89>), [BUD-87](<Budget/Budget — Master Book.md#bud-87>), [BUD-88](<Budget/Budget — Master Book.md#bud-88>), [BUD-83](<Budget/Budget — Master Book.md#bud-83>)
 - **Schedule** (9): [SCH-20](<Schedule/Schedule — Master Book.md#sch-20>), [SCH-22](<Schedule/Schedule — Master Book.md#sch-22-1>), [SCH-23](<Schedule/Schedule — Master Book.md#sch-23-1>), [SCH-24](<Schedule/Schedule — Master Book.md#sch-24>), [SCH-25](<Schedule/Schedule — Master Book.md#sch-25>), [SCH-26](<Schedule/Schedule — Master Book.md#sch-26>), [SCH-27](<Schedule/Schedule — Master Book.md#sch-27>), [SCH-29](<Schedule/Schedule — Master Book.md#sch-29>), [SCH-30](<Schedule/Schedule — Master Book.md#sch-30>)
 - **Notifications & Alerts** (1): [NOTIF-22](<Notifications & Alerts/Notifications & Alerts — Master Book.md#notif-22>)
 - **Delivery** (57): [DLV-195](<Delivery/Delivery — Master Book.md#dlv-195>), [DLV-194](<Delivery/Delivery — Master Book.md#dlv-194>), [DLV-193](<Delivery/Delivery — Master Book.md#dlv-193>), [DLV-192](<Delivery/Delivery — Master Book.md#dlv-192>), [DLV-191](<Delivery/Delivery — Master Book.md#dlv-191>), [DLV-190](<Delivery/Delivery — Master Book.md#dlv-190>), [DLV-189](<Delivery/Delivery — Master Book.md#dlv-189>), [DLV-188](<Delivery/Delivery — Master Book.md#dlv-188>), [DLV-187](<Delivery/Delivery — Master Book.md#dlv-187>), [DLV-186](<Delivery/Delivery — Master Book.md#dlv-186>), [DLV-159](<Delivery/Delivery — Master Book.md#dlv-159>), [DLV-160](<Delivery/Delivery — Master Book.md#dlv-160>), [DLV-161](<Delivery/Delivery — Master Book.md#dlv-161>), [DLV-164](<Delivery/Delivery — Master Book.md#dlv-164>), [DLV-165](<Delivery/Delivery — Master Book.md#dlv-165>), [DLV-168](<Delivery/Delivery — Master Book.md#dlv-168>), [DLV-171](<Delivery/Delivery — Master Book.md#dlv-171>), [DLV-170](<Delivery/Delivery — Master Book.md#dlv-170>), [DLV-172](<Delivery/Delivery — Master Book.md#dlv-172>), [DLV-173](<Delivery/Delivery — Master Book.md#dlv-173>), [DLV-185](<Delivery/Delivery — Master Book.md#dlv-185>), [DLV-184](<Delivery/Delivery — Master Book.md#dlv-184>), [DLV-183](<Delivery/Delivery — Master Book.md#dlv-183>), [DLV-182](<Delivery/Delivery — Master Book.md#dlv-182>), [DLV-181](<Delivery/Delivery — Master Book.md#dlv-181>), [DLV-180](<Delivery/Delivery — Master Book.md#dlv-180>), [DLV-179](<Delivery/Delivery — Master Book.md#dlv-179>), [DLV-178](<Delivery/Delivery — Master Book.md#dlv-178>), [DLV-177](<Delivery/Delivery — Master Book.md#dlv-177>), [DLV-176](<Delivery/Delivery — Master Book.md#dlv-176>), [DLV-175](<Delivery/Delivery — Master Book.md#dlv-175>), [DLV-174](<Delivery/Delivery — Master Book.md#dlv-174>), [DLV-167](<Delivery/Delivery — Master Book.md#dlv-167>), [DLV-166](<Delivery/Delivery — Master Book.md#dlv-166>), [DLV-158](<Delivery/Delivery — Master Book.md#dlv-158>), [DLV-157](<Delivery/Delivery — Master Book.md#dlv-157>), [DLV-150](<Delivery/Delivery — Master Book.md#dlv-150>), [DLV-151](<Delivery/Delivery — Master Book.md#dlv-151>), [DLV-152](<Delivery/Delivery — Master Book.md#dlv-152>), [DLV-153](<Delivery/Delivery — Master Book.md#dlv-153>), [DLV-145](<Delivery/Delivery — Master Book.md#dlv-145>), [DLV-144](<Delivery/Delivery — Master Book.md#dlv-144>), [DLV-143](<Delivery/Delivery — Master Book.md#dlv-143>), [DLV-141](<Delivery/Delivery — Master Book.md#dlv-141>), [DLV-140](<Delivery/Delivery — Master Book.md#dlv-140>), [DLV-139](<Delivery/Delivery — Master Book.md#dlv-139>), [DLV-119](<Delivery/Delivery — Master Book.md#dlv-119>), [DLV-115](<Delivery/Delivery — Master Book.md#dlv-115>), [DLV-116](<Delivery/Delivery — Master Book.md#dlv-116>), [DLV-112](<Delivery/Delivery — Master Book.md#dlv-112>), [DLV-97](<Delivery/Delivery — Master Book.md#dlv-97>), [DLV-77](<Delivery/Delivery — Master Book.md#dlv-77>), [DLV-100](<Delivery/Delivery — Master Book.md#dlv-100>), [DLV-101](<Delivery/Delivery — Master Book.md#dlv-101>), [DLV-104](<Delivery/Delivery — Master Book.md#dlv-104>), [DLV-105](<Delivery/Delivery — Master Book.md#dlv-105>), [DLV-106](<Delivery/Delivery — Master Book.md#dlv-106>)
@@ -98,8 +94,8 @@ Built and logged as shipped; the item's section still reads `UAT: pending`. Reco
 
 | Campaign | Now | Next | Later | Shipped | Open |
 |---|---:|---:|---:|---:|---|
-| **Hub & ERA** | 0 | 26 | 30 | 77 | [Checklist](<Hub & ERA/4 - Checklist.md>) · [Master Book](<Hub & ERA/Hub & ERA — Master Book.md>) |
-| **Budget** | 0 | 21 | 17 | 76 | [Checklist](<Budget/4 - Checklist.md>) · [Master Book](<Budget/Budget — Master Book.md>) |
+| **Hub & ERA** | 0 | 26 | 32 | 77 | [Checklist](<Hub & ERA/4 - Checklist.md>) · [Master Book](<Hub & ERA/Hub & ERA — Master Book.md>) |
+| **Budget** | 0 | 21 | 17 | 78 | [Checklist](<Budget/4 - Checklist.md>) · [Master Book](<Budget/Budget — Master Book.md>) |
 | **Schedule** | 0 | 12 | 21 | 32 | [Checklist](<Schedule/4 - Checklist.md>) · [Master Book](<Schedule/Schedule — Master Book.md>) |
 | **Kitchen** | 0 | 12 | 10 | 4 | [Checklist](<Kitchen/4 - Checklist.md>) · [Master Book](<Kitchen/Kitchen — Master Book.md>) |
 | **Trips** | 1 | 9 | 10 | 22 | [Checklist](<Trips/4 - Checklist.md>) · [Master Book](<Trips/Trips — Master Book.md>) |
@@ -109,7 +105,7 @@ Built and logged as shipped; the item's section still reads `UAT: pending`. Reco
 | **Native App** | 0 | 2 | 6 | 1 | [Checklist](<Native App/4 - Checklist.md>) · [Master Book](<Native App/Native App — Master Book.md>) |
 | **Delivery** | 0 | 7 | 12 | 152 | [Checklist](<Delivery/4 - Checklist.md>) · [Master Book](<Delivery/Delivery — Master Book.md>) |
 | **PM Tooling** | 1 | 11 | 12 | 108 | [Checklist](<PM Tooling/4 - Checklist.md>) · [Master Book](<PM Tooling/PM Tooling — Master Book.md>) |
-| **Total** | 2 | 121 | 140 | 503 | |
+| **Total** | 2 | 121 | 142 | 505 | |
 
 <!-- pm:generated:end -->
 
