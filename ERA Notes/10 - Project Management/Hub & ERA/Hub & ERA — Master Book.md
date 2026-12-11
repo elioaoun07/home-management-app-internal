@@ -179,6 +179,8 @@ The remaining retained defects, decisions and enhancements are indexed below and
 
 ### HUB-127
 
+**2026-12-10 local verification.** The private Budget composer now shows a named Wallet submit and plain Send. A bound, visible Wallet, a deterministic paid amount and an exact category produce one private expense. Incomplete paid entries retain one draft. Manual Budget conversion and Multi-add use the same locked source as the composer. The client persists the actor and operation before sending. Rereading a receipt or recovering a lost response cannot spend again. Public chat broadcasts content-free invalidations and private sends skip them. See `tests/wallet/capture.sql` for PostgreSQL checks of posting, retry, Undo and denied reads. Private source purchases are owner-only from the database row through the original source link. PostgreSQL role checks cover raw thread, message and purchase reads. A thread containing private Wallet receipts keeps its original audience. The expense-to-source round trip, Back and a second visit passed in local Chromium at 390 ? 844. Automatic capture stays behind `WALLET_CHAT_POSTING` until owner-applied migrations, dependency acceptance and phone verification.
+
 **Outcome:** In my chosen private Budget chat, sending a paid expense once leaves a visible receipt and the right amount in my Wallet.
 
 **Kind:** feature
@@ -213,6 +215,8 @@ The remaining retained defects, decisions and enhancements are indexed below and
 ```
 
 ### HUB-128
+
+**2026-12-10 local verification.** A shared Budget message supports payer selection, a single opted-in cash reservation, posting, linking an existing purchase, dismissal and Undo. A plausible prior purchase holds the reservation out of expected cash. The sender receives status and the payer sees their eligible matches. PostgreSQL fixtures check stale assignment, denied sender posting, matching, Undo and unrelated-user denial. The real receipt component was exercised in network-intercepted Chromium at 390 × 844 with both viewer themes. The same payer was pink on both phones and only that payer could choose Already logged. Owner verification on both devices remains pending. Shared payer actions also require the independent `WALLET_SHARED_PAYER_POSTING` switch after HUB-127, BUD-91 and both devices pass acceptance.
 
 **Outcome:** Either person can record who paid in the shared Budget chat. The payer can post or link the expense without retyping it.
 

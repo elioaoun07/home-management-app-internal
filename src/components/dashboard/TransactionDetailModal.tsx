@@ -1,4 +1,9 @@
 "use client";
+import { WalletSourceLink } from "@/components/hub/WalletSourceLink";
+import {
+  WalletExpenseLinks,
+  type RelatedWalletReceipt,
+} from "@/components/expense/WalletExpenseLinks";
 
 import {
   BillIcon,
@@ -8,7 +13,7 @@ import {
   XIcon,
 } from "@/components/icons/FuturisticIcons";
 import BlurredAmount from "@/components/ui/BlurredAmount";
-import { Button } from "@/components/ui/button";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
 import { useMyAccounts } from "@/features/accounts/hooks";
@@ -27,9 +32,26 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-const ReceiptSheet = dynamic(() => import("@/components/expense/ReceiptSheet"), { ssr: false });
+const ReceiptSheet = dynamic(
+  () => import("@/components/expense/ReceiptSheet"),
+  { ssr: false },
+);
+const WalletCountReceipt = dynamic(
+  () => import("@/components/expense/WalletCountReceipt"),
+  { ssr: false },
+);
+const TransferDetailModal = dynamic(
+  () => import("@/components/activity/TransferDetailModal"),
+  { ssr: false },
+);
 
-type EditField = "date" | "account" | "category" | "subcategory" | "trip" | null;
+type EditField =
+  | "date"
+  | "account"
+  | "category"
+  | "subcategory"
+  | "trip"
+  | null;
 
 type Transaction = {
   id: string;
@@ -70,17 +92,50 @@ export default function TransactionDetailModal({
 }: Props) {
   const themeClasses = useThemeClasses();
   const [isClosing, setIsClosing] = useState(false);
+  const [related, setRelated] = useState<RelatedWalletReceipt | null>(null);
   const [editingField, setEditingField] = useState<EditField>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const row = cn(
+    "flex min-h-11 w-full min-w-0 items-center justify-between gap-3 rounded-xl px-3 py-2 text-left",
+    themeClasses.surfaceBg,
+    themeClasses.text,
+    themeClasses.hoverBgSubtle,
+  );
+  const options = cn(
+    "mt-2 grid min-w-0 grid-cols-1 gap-2 rounded-xl border p-2 sm:grid-cols-2",
+    themeClasses.border,
+    themeClasses.bgPage,
+  );
+  const option = (selected: boolean) =>
+    cn(
+      "min-h-11 min-w-0 break-words rounded-lg border px-3 py-2 text-left text-sm font-medium",
+      selected
+        ? [
+            themeClasses.borderActive,
+            themeClasses.bgSurface,
+            themeClasses.textHighlight,
+          ]
+        : [
+            themeClasses.border,
+            themeClasses.surfaceBg,
+            themeClasses.text,
+            themeClasses.hoverBgSubtle,
+          ],
+    );
   const [showReceiptSheet, setShowReceiptSheet] = useState(false);
-  const [receiptPath, setReceiptPath] = useState<string | null>(transaction.receipt_url ?? null);
+  const [receiptPath, setReceiptPath] = useState<string | null>(
+    transaction.receipt_url ?? null,
+  );
   const [receiptThumbUrl, setReceiptThumbUrl] = useState<string | null>(null);
 
   // Generate a signed URL for thumbnail preview via server route (bypasses Storage RLS)
   useEffect(() => {
-    if (!receiptPath) { setReceiptThumbUrl(null); return; }
+    if (!receiptPath) {
+      setReceiptThumbUrl(null);
+      return;
+    }
     fetch(`/api/receipts/signed-url?path=${encodeURIComponent(receiptPath)}`)
-      .then((r) => r.ok ? r.json() : null)
+      .then((r) => (r.ok ? r.json() : null))
       .then((json) => setReceiptThumbUrl(json?.signedUrl ?? null));
   }, [receiptPath]);
 
@@ -257,97 +312,142 @@ export default function TransactionDetailModal({
     }
   }, [categories, transaction]);
 
-  // Lock body scroll when modal is open
-  useEffect(() => {
-    const originalStyle = window.getComputedStyle(document.body).overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = originalStyle;
-    };
-  }, []);
-
   // Use portal to render modal at document.body level, escaping any scroll containers
   if (typeof document === "undefined") return null;
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[9999] flex items-end md:items-center justify-center overflow-hidden"
-      onClick={handleClose}
-      style={{
-        animation: isClosing
-          ? "modalBackdropFadeOut 0.25s ease-in forwards"
-          : "modalBackdropFadeIn 0.2s ease-out forwards",
-      }}
-    >
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        style={{
-          animation: isClosing
-            ? "modalBackdropFadeOut 0.25s ease-in forwards"
-            : "modalBackdropFadeIn 0.2s ease-out forwards",
+  if (related && "count" in related)
+    return (
+      <WalletCountReceipt
+        open
+        canExplain
+        accountId={related.count.account_id}
+        checkId={related.count.id}
+        currency={related.count.currency}
+        onOpenChange={(open) => {
+          if (!open) setRelated(null);
         }}
       />
+    );
+  if (related && "transfer" in related)
+    return (
+      <TransferDetailModal
+        transfer={related.transfer}
+        currentUserId={currentUserId}
+        onClose={() => setRelated(null)}
+      />
+    );
 
-      {/* Modal Panel */}
-      <div
-        className={`relative w-full max-w-md md:max-w-lg ${themeClasses.modalBg} rounded-t-3xl md:rounded-2xl shadow-2xl flex flex-col neo-glow`}
-        style={{
-          maxHeight: "calc(100vh - 120px)",
-          animation: isClosing
-            ? "modalSlideDown 0.25s cubic-bezier(0.4, 0, 1, 1) forwards"
-            : "modalSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards",
+  if (showReceiptSheet)
+    return (
+      <ReceiptSheet
+        open
+        onClose={() => setShowReceiptSheet(false)}
+        transactionId={isOwner ? transaction.id : undefined}
+        currentReceiptPath={receiptPath}
+        onUploaded={(path) => {
+          setReceiptPath(path);
+          setShowReceiptSheet(false);
         }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Drag Handle Indicator */}
-        <div className="flex justify-center pt-3 pb-1">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
-        </div>
+        onRemoved={() => {
+          setReceiptPath(null);
+          setReceiptThumbUrl(null);
+          setShowReceiptSheet(false);
+        }}
+      />
+    );
 
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 pb-3">
-          <h2 className="text-lg font-semibold text-white">
-            {isOwner ? "Transaction Details" : "View Transaction"}
-          </h2>
-          <button
-            onClick={handleClose}
-            className={`p-2 rounded-lg ${themeClasses.hoverBgSubtle} transition-colors`}
+  return createPortal(
+    <DialogPrimitive.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) handleClose();
+      }}
+    >
+      <DialogPrimitive.Overlay className="fixed inset-0 z-[9999] bg-black/50" />
+      <DialogPrimitive.Content
+        aria-describedby={undefined}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          closeRef.current?.focus({ preventScroll: true });
+        }}
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-[10000] mx-auto flex max-h-[92dvh] w-full min-w-0 flex-col overflow-hidden rounded-t-3xl border-t shadow-lg sm:max-w-lg",
+          themeClasses.bgPage,
+          themeClasses.border,
+          themeClasses.text,
+        )}
+        style={{
+          animation: isClosing
+            ? "modalSlideDown 0.25s ease-in forwards"
+            : "modalSlideUp 0.25s ease-out forwards",
+        }}
+      >
+        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pt-2 pb-2">
+          <DialogPrimitive.Title
+            className={cn("text-xl font-semibold", themeClasses.text)}
           >
-            <XIcon
-              className={`w-5 h-5 ${themeClasses.headerText} ${themeClasses.iconGlow}`}
-            />
+            {isOwner ? "Transaction Details" : "View Transaction"}
+          </DialogPrimitive.Title>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={handleClose}
+            aria-label="Close expense receipt"
+            className={cn(
+              "grid size-11 shrink-0 place-items-center rounded-xl focus-visible:outline-none",
+              themeClasses.surfaceBg,
+              themeClasses.textMuted,
+              themeClasses.hoverBgSubtle,
+              themeClasses.buttonFocus,
+            )}
+          >
+            <XIcon className="size-5" aria-hidden />
           </button>
-        </div>
+        </header>
 
         {/* Content */}
-        <div
-          ref={contentRef}
-          className="px-4 pb-4 space-y-3 flex-1 overflow-y-auto overscroll-contain"
-        >
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {/* Amount - Big & Central */}
           <div className="text-center py-3">
             {isOwner ? (
-              <div className="relative inline-flex items-center">
-                <span className="absolute left-2 text-3xl font-bold text-emerald-400/70">
+              <div
+                className={cn(
+                  "inline-flex max-w-full items-center gap-2 rounded-2xl border px-4",
+                  themeClasses.formControlBg,
+                )}
+              >
+                <span
+                  className={cn(
+                    "shrink-0 text-2xl font-semibold",
+                    themeClasses.textHighlight,
+                  )}
+                >
                   $
                 </span>
                 <Input
                   type="text"
                   inputMode="decimal"
-                  step="0.01"
+                  aria-label="Expense amount"
                   value={formData.amount}
                   onChange={(e) =>
                     setFormData({ ...formData, amount: e.target.value })
                   }
-                  className="text-center text-4xl font-bold bg-transparent border-none focus:ring-0 text-emerald-400 w-44 pl-8 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className={cn(
+                    "h-14 w-36 max-w-full border-0 bg-transparent p-0 text-center text-3xl font-semibold tabular-nums shadow-none md:text-3xl",
+                    themeClasses.text,
+                  )}
                 />
               </div>
             ) : (
-              <p className="text-4xl font-bold text-emerald-400">
+              <p
+                className={cn(
+                  "text-4xl font-semibold tabular-nums",
+                  themeClasses.textHighlight,
+                )}
+              >
                 {isMasked ? (
                   <span
                     className="blur-[10px] select-none"
+                    aria-hidden="true"
                     title="Private — hidden"
                   >
                     ${transaction.amount.toFixed(2)}
@@ -360,7 +460,12 @@ export default function TransactionDetailModal({
               </p>
             )}
             {isMasked && (
-              <p className="mx-auto mt-1 max-w-xs text-center text-xs text-slate-400">
+              <p
+                className={cn(
+                  "mx-auto mt-1 max-w-xs text-center text-sm",
+                  themeClasses.textMuted,
+                )}
+              >
                 Your partner marked this private. The amount is included in your
                 shared totals, but the details are hidden.
               </p>
@@ -368,7 +473,7 @@ export default function TransactionDetailModal({
           </div>
 
           {/* Compact Fields */}
-          <div className="space-y-1">
+          <div className="space-y-2">
             {/* Date Row - Tap to expand inline calendar */}
             <div>
               <button
@@ -377,18 +482,19 @@ export default function TransactionDetailModal({
                   setEditingField(editingField === "date" ? null : "date")
                 }
                 disabled={!isOwner}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/5 transition-colors ${isOwner ? "hover:bg-white/8 active:scale-[0.99]" : ""}`}
+                aria-expanded={isOwner ? editingField === "date" : undefined}
+                className={row}
               >
                 <span className={`text-sm ${themeClasses.textMuted}`}>
                   Date
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2 break-words text-right">
                   <span className={`text-sm font-medium ${themeClasses.text}`}>
                     {humanDate(formData.date)}
                   </span>
                   {isOwner && (
                     <span
-                      className={`text-white/30 transition-transform ${editingField === "date" ? "rotate-90" : ""}`}
+                      className={`${themeClasses.textMuted} transition-transform ${editingField === "date" ? "rotate-90" : ""}`}
                     >
                       ›
                     </span>
@@ -396,7 +502,12 @@ export default function TransactionDetailModal({
                 </div>
               </button>
               {editingField === "date" && (
-                <div className="mt-2 p-3 rounded-xl bg-slate-800/95 border border-white/10 animate-in fade-in slide-in-from-top-1 duration-150">
+                <div
+                  className={cn(
+                    "mt-2 rounded-xl border p-1",
+                    themeClasses.formControlBg,
+                  )}
+                >
                   <Calendar
                     mode="single"
                     selected={new Date(formData.date + "T00:00:00")}
@@ -406,13 +517,15 @@ export default function TransactionDetailModal({
                         setEditingField(null);
                       }
                     }}
-                    className="rounded-md"
+                    className={cn(
+                      "mx-auto max-w-full rounded-lg p-0 [--cell-size:clamp(2rem,calc((100vw-2.75rem)/7),2.75rem)]",
+                      themeClasses.bgPage,
+                    )}
                   />
                   <div className="mt-3 flex gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="flex-1"
+                    <button
+                      type="button"
+                      className={cn(option(false), "flex-1 text-center")}
                       onClick={() => {
                         setFormData({
                           ...formData,
@@ -422,11 +535,10 @@ export default function TransactionDetailModal({
                       }}
                     >
                       Today
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="flex-1"
+                    </button>
+                    <button
+                      type="button"
+                      className={cn(option(false), "flex-1 text-center")}
                       onClick={() => {
                         const y = new Date();
                         y.setDate(y.getDate() - 1);
@@ -435,7 +547,7 @@ export default function TransactionDetailModal({
                       }}
                     >
                       Yesterday
-                    </Button>
+                    </button>
                   </div>
                 </div>
               )}
@@ -449,19 +561,20 @@ export default function TransactionDetailModal({
                   setEditingField(editingField === "account" ? null : "account")
                 }
                 disabled={!isOwner}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/5 transition-colors ${isOwner ? "hover:bg-white/8 active:scale-[0.99]" : ""}`}
+                aria-expanded={isOwner ? editingField === "account" : undefined}
+                className={row}
               >
                 <span className={`text-sm ${themeClasses.textMuted}`}>
                   Account
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2 break-words text-right">
                   <span className={`text-sm font-medium ${themeClasses.text}`}>
                     {accounts?.find((a: any) => a.id === formData.account_id)
                       ?.name || "—"}
                   </span>
                   {isOwner && (
                     <span
-                      className={`text-white/30 transition-transform ${editingField === "account" ? "rotate-90" : ""}`}
+                      className={`${themeClasses.textMuted} transition-transform ${editingField === "account" ? "rotate-90" : ""}`}
                     >
                       ›
                     </span>
@@ -469,7 +582,7 @@ export default function TransactionDetailModal({
                 </div>
               </button>
               {editingField === "account" && (
-                <div className="mt-2 p-3 rounded-xl bg-white/5 grid grid-cols-2 gap-2 animate-in fade-in slide-in-from-top-1 duration-150">
+                <div className={options}>
                   {(accounts || []).map((a: any) => (
                     <button
                       key={a.id}
@@ -483,11 +596,7 @@ export default function TransactionDetailModal({
                         setSelectedAccount(a.id);
                         setEditingField(null);
                       }}
-                      className={`px-3 py-2.5 rounded-xl text-sm font-medium transition-all active:scale-95 text-left ${
-                        formData.account_id === a.id
-                          ? "bg-cyan-500/20 text-cyan-400 ring-1 ring-cyan-500/50"
-                          : `bg-white/5 ${themeClasses.text} hover:bg-white/10`
-                      }`}
+                      className={option(formData.account_id === a.id)}
                     >
                       {a.name}
                     </button>
@@ -505,16 +614,22 @@ export default function TransactionDetailModal({
                     setEditingField(editingField === "trip" ? null : "trip")
                   }
                   disabled={!isOwner}
-                  className={`w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/5 transition-colors ${isOwner ? "hover:bg-white/8 active:scale-[0.99]" : ""}`}
+                  aria-expanded={isOwner ? editingField === "trip" : undefined}
+                  className={row}
                 >
-                  <span className={`text-sm ${themeClasses.textMuted}`}>Trip</span>
-                  <div className="flex items-center gap-2">
-                    <span className={`text-sm font-medium ${themeClasses.text}`}>
-                      {taggableTrips.find((t) => t.id === formData.trip_id)?.name || "—"}
+                  <span className={`text-sm ${themeClasses.textMuted}`}>
+                    Trip
+                  </span>
+                  <div className="flex min-w-0 items-center gap-2 break-words text-right">
+                    <span
+                      className={`text-sm font-medium ${themeClasses.text}`}
+                    >
+                      {taggableTrips.find((t) => t.id === formData.trip_id)
+                        ?.name || "—"}
                     </span>
                     {isOwner && (
                       <span
-                        className={`text-white/30 transition-transform ${editingField === "trip" ? "rotate-90" : ""}`}
+                        className={`${themeClasses.textMuted} transition-transform ${editingField === "trip" ? "rotate-90" : ""}`}
                       >
                         ›
                       </span>
@@ -522,7 +637,7 @@ export default function TransactionDetailModal({
                   </div>
                 </button>
                 {editingField === "trip" && (
-                  <div className="mt-2 p-3 rounded-xl bg-white/5 grid grid-cols-2 gap-2 animate-in fade-in slide-in-from-top-1 duration-150">
+                  <div className={options}>
                     {taggableTrips.map((t) => (
                       <button
                         key={t.id}
@@ -530,11 +645,7 @@ export default function TransactionDetailModal({
                           setFormData((prev) => ({ ...prev, trip_id: t.id }));
                           setEditingField(null);
                         }}
-                        className={`px-3 py-2.5 rounded-xl text-sm font-medium transition-all active:scale-95 text-left ${
-                          formData.trip_id === t.id
-                            ? "bg-cyan-500/20 text-cyan-400 ring-1 ring-cyan-500/50"
-                            : `bg-white/5 ${themeClasses.text} hover:bg-white/10`
-                        }`}
+                        className={option(formData.trip_id === t.id)}
                       >
                         {t.name}
                       </button>
@@ -545,7 +656,7 @@ export default function TransactionDetailModal({
                           setFormData((prev) => ({ ...prev, trip_id: "" }));
                           setEditingField(null);
                         }}
-                        className="px-3 py-2.5 rounded-xl text-sm font-medium transition-all active:scale-95 text-left bg-white/5 text-white/50 hover:bg-white/10"
+                        className={option(false)}
                       >
                         None
                       </button>
@@ -565,12 +676,15 @@ export default function TransactionDetailModal({
                   )
                 }
                 disabled={!isOwner}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/5 transition-colors ${isOwner ? "hover:bg-white/8 active:scale-[0.99]" : ""}`}
+                aria-expanded={
+                  isOwner ? editingField === "category" : undefined
+                }
+                className={row}
               >
                 <span className={`text-sm ${themeClasses.textMuted}`}>
                   Category
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2 break-words text-right">
                   <span className={`text-sm font-medium ${themeClasses.text}`}>
                     {topCategories.find((c) => c.id === formData.category_id)
                       ?.name ||
@@ -579,7 +693,7 @@ export default function TransactionDetailModal({
                   </span>
                   {isOwner && (
                     <span
-                      className={`text-white/30 transition-transform ${editingField === "category" ? "rotate-90" : ""}`}
+                      className={`${themeClasses.textMuted} transition-transform ${editingField === "category" ? "rotate-90" : ""}`}
                     >
                       ›
                     </span>
@@ -587,7 +701,7 @@ export default function TransactionDetailModal({
                 </div>
               </button>
               {editingField === "category" && (
-                <div className="mt-2 p-3 rounded-xl bg-white/5 grid grid-cols-2 gap-2 animate-in fade-in slide-in-from-top-1 duration-150">
+                <div className={options}>
                   {topCategories.map((c) => (
                     <button
                       key={c.id}
@@ -599,11 +713,7 @@ export default function TransactionDetailModal({
                         }));
                         setEditingField(c.sub?.length ? "subcategory" : null);
                       }}
-                      className={`px-3 py-2.5 rounded-xl text-sm font-medium transition-all active:scale-95 text-left ${
-                        formData.category_id === c.id
-                          ? "bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-500/50"
-                          : `bg-white/5 ${themeClasses.text} hover:bg-white/10`
-                      }`}
+                      className={option(formData.category_id === c.id)}
                     >
                       {c.name}
                     </button>
@@ -628,12 +738,15 @@ export default function TransactionDetailModal({
                       )
                     }
                     disabled={!isOwner}
-                    className={`w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/5 transition-colors ${isOwner ? "hover:bg-white/8 active:scale-[0.99]" : ""}`}
+                    aria-expanded={
+                      isOwner ? editingField === "subcategory" : undefined
+                    }
+                    className={row}
                   >
                     <span className={`text-sm ${themeClasses.textMuted}`}>
                       Subcategory
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2 break-words text-right">
                       <span
                         className={`text-sm font-medium ${themeClasses.text}`}
                       >
@@ -644,7 +757,7 @@ export default function TransactionDetailModal({
                       </span>
                       {isOwner && (
                         <span
-                          className={`text-white/30 transition-transform ${editingField === "subcategory" ? "rotate-90" : ""}`}
+                          className={`${themeClasses.textMuted} transition-transform ${editingField === "subcategory" ? "rotate-90" : ""}`}
                         >
                           ›
                         </span>
@@ -652,7 +765,7 @@ export default function TransactionDetailModal({
                     </div>
                   </button>
                   {editingField === "subcategory" && (
-                    <div className="mt-2 p-3 rounded-xl bg-white/5 grid grid-cols-2 gap-2 animate-in fade-in slide-in-from-top-1 duration-150">
+                    <div className={options}>
                       {sel.sub.map((s) => (
                         <button
                           key={s.id}
@@ -663,11 +776,7 @@ export default function TransactionDetailModal({
                             }));
                             setEditingField(null);
                           }}
-                          className={`px-3 py-2.5 rounded-xl text-sm font-medium transition-all active:scale-95 text-left ${
-                            formData.subcategory_id === s.id
-                              ? "bg-purple-500/20 text-purple-400 ring-1 ring-purple-500/50"
-                              : `bg-white/5 ${themeClasses.text} hover:bg-white/10`
-                          }`}
+                          className={option(formData.subcategory_id === s.id)}
                         >
                           {s.name}
                         </button>
@@ -680,19 +789,24 @@ export default function TransactionDetailModal({
 
             {/* Note Row - Inline editable */}
             {isOwner ? (
-              <div className="px-4 py-3 rounded-xl bg-white/5">
+              <div className={cn("rounded-xl", themeClasses.surfaceBg)}>
                 <input
                   type="text"
                   value={formData.description}
                   onChange={(e) =>
                     setFormData({ ...formData, description: e.target.value })
                   }
-                  placeholder="Add note..."
-                  className={`w-full bg-transparent text-sm ${themeClasses.text} focus:outline-none placeholder:text-white/30`}
+                  aria-label="Expense note"
+                  placeholder="Add note"
+                  className={cn(
+                    "min-h-11 w-full rounded-xl bg-transparent px-3 text-base",
+                    themeClasses.text,
+                    themeClasses.placeholder,
+                  )}
                 />
               </div>
             ) : transaction.description ? (
-              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/5">
+              <div className={row}>
                 <span className={`text-sm ${themeClasses.textMuted}`}>
                   Note
                 </span>
@@ -704,59 +818,93 @@ export default function TransactionDetailModal({
 
             {/* Owners can also request a split on an existing transaction. */}
             {!isMasked && (isOwner || transaction.split_requested) && (
-              <label className="flex min-h-11 items-center justify-between px-4 py-3 rounded-xl bg-white/5">
-                <span className={`text-sm ${themeClasses.textMuted}`}>Split</span>
+              <label className={row}>
+                <span className={`text-sm ${themeClasses.textMuted}`}>
+                  Split
+                </span>
                 <input
                   type="checkbox"
                   checked={transaction.split_requested === true}
-                  disabled={!isOwner || !!transaction.split_completed_at || splitMutation.isPending ||
-                    (transaction.split_requested === true && !canRemoveSplit({ ...transaction, is_owner: isOwner }))}
+                  disabled={
+                    !isOwner ||
+                    !!transaction.split_completed_at ||
+                    splitMutation.isPending ||
+                    (transaction.split_requested === true &&
+                      !canRemoveSplit({ ...transaction, is_owner: isOwner }))
+                  }
                   onChange={(event) => {
-                    splitMutation.mutate({
-                      id: transaction.id,
-                      split_requested: event.target.checked,
-                      ...(transaction.collaborator_id ? { collaborator_id: transaction.collaborator_id } : {}),
-                    }, {
-                      onSuccess: () => { onSave(); handleClose(); },
-                    });
+                    splitMutation.mutate(
+                      {
+                        id: transaction.id,
+                        split_requested: event.target.checked,
+                        ...(transaction.collaborator_id
+                          ? { collaborator_id: transaction.collaborator_id }
+                          : {}),
+                      },
+                      {
+                        onSuccess: () => {
+                          onSave();
+                          handleClose();
+                        },
+                      },
+                    );
                   }}
-                  className="h-5 w-5 accent-cyan-400 disabled:opacity-50"
+                  className="size-5 shrink-0 accent-[var(--neo-cyan)] disabled:opacity-50"
                 />
               </label>
             )}
 
+            <WalletSourceLink transactionId={transaction.id} />
+            {isOwner && !isMasked && (
+              <WalletExpenseLinks
+                id={transaction.id}
+                accountId={transaction.account_id}
+                onOpen={setRelated}
+              />
+            )}
             {/* Receipt row */}
             <div>
-              <button
-                onClick={() => setShowReceiptSheet(true)}
-                className={cn(
-                  "w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/5 transition-colors",
-                  isOwner ? "hover:bg-white/8 active:scale-[0.99]" : "",
-                )}
-              >
-                <span className={`text-sm ${themeClasses.textMuted} flex items-center gap-1.5`}>
+              <button onClick={() => setShowReceiptSheet(true)} className={row}>
+                <span
+                  className={`text-sm ${themeClasses.textMuted} flex items-center gap-1.5`}
+                >
                   <BillIcon className="w-3.5 h-3.5" />
                   Receipt
                 </span>
                 {receiptThumbUrl ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2 break-words text-right">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={receiptThumbUrl} alt="Receipt thumbnail" className="h-8 w-14 object-cover rounded-md border border-white/10" />
-                    {isOwner && <span className={`text-white/30`}>›</span>}
+                    <img
+                      src={receiptThumbUrl}
+                      alt="Receipt thumbnail"
+                      className={cn(
+                        "h-8 w-14 rounded-md border object-cover",
+                        themeClasses.border,
+                      )}
+                    />
+                    {isOwner && (
+                      <span className={themeClasses.textMuted}>›</span>
+                    )}
                   </div>
                 ) : receiptPath ? (
-                  <div className="flex items-center gap-2">
-                    <span className={`text-xs ${themeClasses.textMuted}`}>Loading…</span>
+                  <div className="flex min-w-0 items-center gap-2 break-words text-right">
+                    <span className={`text-xs ${themeClasses.textMuted}`}>
+                      Loading…
+                    </span>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2 break-words text-right">
                     {isOwner ? (
-                      <span className={`text-xs ${themeClasses.textMuted} flex items-center gap-1`}>
+                      <span
+                        className={`text-xs ${themeClasses.textMuted} flex items-center gap-1`}
+                      >
                         <ScanIcon className="w-3.5 h-3.5" />
                         Attach
                       </span>
                     ) : (
-                      <span className={`text-xs ${themeClasses.textMuted}`}>None</span>
+                      <span className={`text-xs ${themeClasses.textMuted}`}>
+                        None
+                      </span>
                     )}
                   </div>
                 )}
@@ -765,53 +913,40 @@ export default function TransactionDetailModal({
           </div>
         </div>
 
-        {/* Receipt Sheet */}
-        <ReceiptSheet
-          open={showReceiptSheet}
-          onClose={() => setShowReceiptSheet(false)}
-          transactionId={isOwner ? transaction.id : undefined}
-          currentReceiptPath={receiptPath}
-          onUploaded={(path) => {
-            setReceiptPath(path);
-            setShowReceiptSheet(false);
-          }}
-          onRemoved={() => {
-            setReceiptPath(null);
-            setReceiptThumbUrl(null);
-            setShowReceiptSheet(false);
-          }}
-        />
-
-        {/* Footer */}
-        {isOwner ? (
-          <div className="p-4 pt-2 flex gap-3 border-t border-white/5">
-            <Button
+        {isOwner && (
+          <footer
+            className={cn(
+              "grid shrink-0 grid-cols-2 gap-2 border-t px-4 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom))]",
+              themeClasses.border,
+            )}
+          >
+            <button
+              type="button"
               onClick={handleDelete}
               disabled={deleteMutation.isPending}
-              variant="outline"
-              className="flex-1 h-11 shadow-[0_0_0_1px_rgba(239,68,68,0.3)_inset] text-red-400 hover:bg-red-500/10 hover:shadow-[0_0_0_1px_rgba(239,68,68,0.5)_inset]"
+              className={cn(
+                "flex min-h-11 items-center justify-center gap-2 rounded-xl border text-sm font-medium",
+                themeClasses.border,
+                themeClasses.textMuted,
+                themeClasses.hoverBgSubtle,
+              )}
             >
-              <Trash2Icon className="w-4 h-4 mr-2" />
-              {deleteMutation.isPending ? "..." : "Delete"}
-            </Button>
-            <Button
+              <Trash2Icon className="size-4" aria-hidden />
+              {deleteMutation.isPending ? "Deleting..." : "Delete"}
+            </button>
+            <button
+              type="button"
               onClick={handleSave}
               disabled={updateMutation.isPending}
-              className="flex-1 h-11 neo-gradient"
+              className="wallet-primary flex min-h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold disabled:opacity-50"
             >
-              <SaveIcon className="w-4 h-4 mr-2" />
-              {updateMutation.isPending ? "..." : "Save"}
-            </Button>
-          </div>
-        ) : (
-          <div className="p-4 pt-2 border-t border-white/5">
-            <p className={`text-center ${themeClasses.textMuted} text-xs`}>
-              👀 Viewing partner's transaction
-            </p>
-          </div>
+              <SaveIcon className="size-4" aria-hidden />
+              {updateMutation.isPending ? "Saving..." : "Save"}
+            </button>
+          </footer>
         )}
-      </div>
-    </div>,
+      </DialogPrimitive.Content>
+    </DialogPrimitive.Root>,
     document.body,
   );
 }

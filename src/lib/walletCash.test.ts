@@ -4,15 +4,13 @@
 //   action                           posted  expected  after future payment
 //   open Wallet                        100       88        80
 //   Matches $88                        100       88        80   (zero delta)
-//   count $86, save −$2                 98       86        78
-//   post the $12 draft                  86       86        78
-//   Undo only the −$2 correction        88       88        80
+//   count $86, record a $2 shortage    100       88        80
+//   post the $12 draft                  88       88        80
 //
 // The legacy `balance` field (posted − every draft − every future payment)
 // keeps its value for existing readers: 100 − 12 − 8 = 80.
 import { describe, expect, it } from "vitest";
 import {
-  checkDelta,
   classifyDraft,
   sameMoney,
   summarizeWalletCash,
@@ -47,33 +45,18 @@ describe("summarizeWalletCash — the cash-count table", () => {
     expect(cash.expected - cash.scheduledTotal).toBe(80);
   });
 
-  it("Matches $88 moves no money", () => {
-    expect(checkDelta("match", 88)).toBe(0);
-  });
-
-  it("count $86 applies only −$2; then posting the draft keeps expected at $86", () => {
-    const delta = checkDelta("correct", 88, 86);
-    expect(delta).toBe(-2);
-    const afterCorrection = summarizeWalletCash(100 + delta, "expense", [paid12, future8]);
-    expect(afterCorrection).toMatchObject({ posted: 98, expected: 86 });
-    expect(afterCorrection.expected - afterCorrection.scheduledTotal).toBe(78);
-    // draft_confirmed: −12 on posted, the draft stops being a draft
-    const afterPosting = summarizeWalletCash(98 - 12, "expense", [future8]);
-    expect(afterPosting).toMatchObject({ posted: 86, expected: 86 });
-    // Undo the correction with the inverse delta, not the old absolute
-    const afterUndo = summarizeWalletCash(86 - delta, "expense", [future8]);
-    expect(afterUndo).toMatchObject({ posted: 88, expected: 88 });
-    expect(afterUndo.expected - afterUndo.scheduledTotal).toBe(80);
+  it("categorizing a $12 paid draft preserves expected cash while the scheduled $8 stays separate", () => {
+    const before = summarizeWalletCash(100, "expense", [paid12, future8]);
+    const after = summarizeWalletCash(100 - 12, "expense", [future8]);
+    expect(before).toMatchObject({ posted: 100, expected: 88 });
+    expect(after).toMatchObject({ posted: 88, expected: 88, paidDraftTotal: 0 });
+    expect(after.expected - after.scheduledTotal).toBe(80);
   });
 
   it("cents survive float arithmetic", () => {
-    expect(checkDelta("correct", 10.1, 10.3)).toBe(0.2);
     expect(sameMoney(0.1 + 0.2, 0.3)).toBe(true);
   });
 
-  it("a correction needs a counted amount", () => {
-    expect(() => checkDelta("correct", 88)).toThrow();
-  });
 });
 
 describe("classifyDraft — which drafts count as already paid", () => {

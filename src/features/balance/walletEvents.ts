@@ -1,6 +1,7 @@
 // src/features/balance/walletEvents.ts
 "use client";
 
+import { useUser } from "@/contexts/UserContext";
 import { formatDate } from "@/lib/utils/date";
 import type { WalletEvent, WalletFilter } from "@/lib/walletEvents";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -26,6 +27,8 @@ export interface WalletEventsPage {
 export const walletEventKeys = {
   account: (accountId: string) =>
     [...balanceHistoryKeys.account(accountId), "events"] as const,
+  receipt: (accountId: string, checkId: string, viewer: string | null, canExplain: boolean) =>
+    [...walletEventKeys.account(accountId), "cash-observation-v1", checkId, viewer, canExplain] as const,
   list: (
     accountId: string,
     filter: WalletFilter,
@@ -40,15 +43,17 @@ async function fetchWalletEvents(
   filter: WalletFilter,
   direction: "in" | "out" | null,
   end: string,
+  since?: string | null,
 ): Promise<WalletEventsPage> {
-  const params = new URLSearchParams({ filter, end });
+  const params = new URLSearchParams(/^\d+$/.test(end) ? { filter, before:end } : { filter, end });
+  if (since) params.set("since", since);
   if (direction) params.set("direction", direction);
   const res = await fetch(
     `/api/accounts/${accountId}/balance/events?${params.toString()}`,
   );
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+    throw Object.assign(new Error(text || `HTTP ${res.status}`), {status:res.status});
   }
   return res.json();
 }
@@ -106,11 +111,13 @@ export function useWalletEvents(
   filter: WalletFilter,
   direction: "in" | "out" | null = null,
   from: string | null = null,
+  since: string | null = null,
 ) {
   // Only the default list (today, no date filter) is kept for offline opening.
-  const key = accountId && !from ? cacheKey(accountId, filter, direction) : "";
-  return useInfiniteQuery({
-    queryKey: walletEventKeys.list(accountId || "", filter, direction, from),
+  const viewer = useUser()?.id;
+  const key = viewer && accountId && !from ? cacheKey(accountId, filter, direction) + "_viewer_" + viewer + "_" + (since ?? "all") : "";
+  const query = useInfiniteQuery({
+    queryKey: [...walletEventKeys.list(accountId || "", filter, direction, from), viewer, since],
     initialPageParam: from ?? formatDate(new Date()),
     queryFn: async ({ pageParam }) => {
       const page = await fetchWalletEvents(
@@ -118,12 +125,16 @@ export function useWalletEvents(
         filter,
         direction,
         pageParam,
-      );
+        since,
+      ).catch(error => {
+        if ([401,403,404].includes(error.status)) clearWalletEventsCache(accountId!);
+        throw error;
+      });
       if (key && pageParam === formatDate(new Date())) writeCache(key, page);
       return page;
     },
     getNextPageParam: (page) => page.next_end ?? undefined,
-    enabled: !!accountId,
+    enabled: !!accountId && !!viewer,
     initialData: () => {
       if (typeof window === "undefined" || !key) return undefined;
       const cached = readCache(key);
@@ -139,5 +150,8 @@ export function useWalletEvents(
     refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
+    retry: (attempt,error) => ![401,403,404].includes((error as Error & {status?:number}).status ?? 0) && attempt < 2,
   });
+  const denied = [401,403,404].includes((query.error as Error & {status?:number} | null)?.status ?? 0);
+  return { ...query, data: denied ? undefined : query.data };
 }

@@ -1,6 +1,7 @@
 // src/features/hub/hooks.ts
 "use client";
 
+import { useUser } from "@/contexts/UserContext";
 import { isReallyOnline } from "@/lib/connectivityManager";
 import { addToQueue } from "@/lib/offlineQueue";
 import { safeFetch } from "@/lib/safeFetch";
@@ -181,9 +182,10 @@ export type HubStats = {
 
 // --- Chat Threads ---
 export function useHubThreads() {
+  const viewer=useUser()?.id;
   // Get cached data for initialData (instant display before fetch)
   const getCachedInitialData = () => {
-    const cached = getCachedThreads();
+    const cached = getCachedThreads(viewer);
     if (cached && cached.threads?.length > 0) {
       return {
         threads: cached.threads,
@@ -196,6 +198,7 @@ export function useHubThreads() {
 
   return useQuery({
     queryKey: ["hub", "threads"],
+    select: (result) => viewer && result.current_user_id === viewer ? result : undefined,
     queryFn: async () => {
       const res = await fetch("/api/hub/threads");
       if (!res.ok) throw new Error("Failed to fetch threads");
@@ -258,10 +261,11 @@ export function useCreateThread() {
 // --- Messages (within a thread) ---
 // No more polling needed - realtime handles updates!
 export function useHubMessages(threadId: string | null) {
+  const viewer=useUser()?.id;
   // Get cached data for initialData (instant display before fetch)
   const getCachedInitialData = () => {
     if (!threadId) return undefined;
-    const cached = getCachedMessages(threadId);
+    const cached = getCachedMessages(threadId,viewer);
     if (cached && cached.messages?.length > 0) {
       return {
         messages: cached.messages,
@@ -278,6 +282,7 @@ export function useHubMessages(threadId: string | null) {
 
   return useQuery({
     queryKey: ["hub", "messages", threadId],
+    select: (result) => viewer && result.current_user_id === viewer ? result : undefined,
     queryFn: async () => {
       if (!threadId)
         return {
@@ -848,6 +853,9 @@ export function useRealtimeMessages(
     // Create new channel
     const channel = supabase
       .channel(channelName)
+      .on("broadcast", { event: "messages-changed" }, () => {
+        void queryClient.invalidateQueries({ queryKey: ["hub", "messages", threadId] });
+      })
       .on("broadcast", { event: "new-message" }, (payload) => {
         if (payload.payload) {
           handleNewMessage({ new: payload.payload as HubMessage });
@@ -928,6 +936,7 @@ export function useRealtimeMessages(
     };
   }, [
     threadId,
+    queryClient,
     handleNewMessage,
     handleReceiptUpdate,
     handleItemCheckUpdate,
@@ -987,19 +996,11 @@ export function useHouseholdRealtimeMessages(householdId: string | null) {
       };
     }
 
+    const refreshThreads = () => queryClient.invalidateQueries({ queryKey: ["hub", "threads"] });
     const channel = supabase
       .channel(channelName)
-      .on("broadcast", { event: "new-message" }, (payload) => {
-        if (payload.payload) {
-          const newMessage = payload.payload as HubMessage;
-
-          // Update localStorage cache with the new thread's last message
-          updateThreadLastMessageInCache(newMessage.thread_id, newMessage);
-
-          // Invalidate threads to refresh the list with new message preview
-          queryClient.invalidateQueries({ queryKey: ["hub", "threads"] });
-        }
-      })
+      .on("broadcast", { event: "new-message" }, refreshThreads)
+      .on("broadcast", { event: "messages-changed" }, refreshThreads)
       .subscribe((status, err) => {
         if (status === "SUBSCRIBED") {
           setIsSubscribed(true);
@@ -1093,7 +1094,7 @@ export function useSendMessage() {
           _offline: true,
         };
       }
-      const res = await fetch("/api/hub/messages", {
+      const res = await safeFetch("/api/hub/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1110,7 +1111,7 @@ export function useSendMessage() {
       const data = await res.json();
 
       // Broadcast the new message to other clients via Supabase Realtime
-      if (data.message) {
+      if (data.message && data.broadcast_public === true) {
         const supabase = supabaseBrowser();
         const threadChannelName = `thread-${thread_id}`;
         const householdChannelName = `household-${data.message.household_id}`;
@@ -1123,16 +1124,16 @@ export function useSendMessage() {
         if (existingThreadChannel) {
           await existingThreadChannel.send({
             type: "broadcast",
-            event: "new-message",
-            payload: data.message,
+            event: "messages-changed",
+            payload: { changed: true },
           });
         } else {
           const channel = supabase.channel(threadChannelName);
           await channel.subscribe();
           await channel.send({
             type: "broadcast",
-            event: "new-message",
-            payload: data.message,
+            event: "messages-changed",
+            payload: { changed: true },
           });
         }
 
@@ -1144,16 +1145,16 @@ export function useSendMessage() {
         if (existingHouseholdChannel) {
           await existingHouseholdChannel.send({
             type: "broadcast",
-            event: "new-message",
-            payload: data.message,
+            event: "messages-changed",
+            payload: { changed: true },
           });
         } else {
           const channel = supabase.channel(householdChannelName);
           await channel.subscribe();
           await channel.send({
             type: "broadcast",
-            event: "new-message",
-            payload: data.message,
+            event: "messages-changed",
+            payload: { changed: true },
           });
         }
       }

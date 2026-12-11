@@ -10,6 +10,14 @@ tags:
 ---
 # Quick Start: Chat to Transaction
 
+## Wallet in Budget chat
+
+With Wallet capture enabled, open Chat appearance and choose **My Wallet** for this Budget thread. Each person chooses their own visible expense account. The private composer shows the amount and account before posting. **Send as message** keeps the text in chat. A paid expense missing its category creates a paid draft. A chat containing private Wallet receipts keeps its original audience. Questions, quoted prices and ambiguous amounts stay in chat or review.
+
+In shared Budget chat, tap **Who paid?** or swipe on the bubble away from the screen edge. Choose the payer. If a prior purchase could match, the payer can choose **Already logged** to link it or **Separate expense** to record another purchase. Shared status shows the payer in the same color on both phones. Candidate purchases and account details stay with the payer. Undoing a link keeps the existing purchase.
+
+Manual Budget conversion and Multi-add use the same financial source as private capture. **Pending · Retry** reuses the operation already saved on the device. An expense receipt offers **View source message** when the viewer can access the original chat message. Private one-send needs `WALLET_CHAT_POSTING` after the Wallet migrations and dependency checks. Shared payer actions also need `WALLET_SHARED_PAYER_POSTING` after both phones pass acceptance.
+
 ## 🎯 What it does
 
 Convert chat messages into transactions with a long press!

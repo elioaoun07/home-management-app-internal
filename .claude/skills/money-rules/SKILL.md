@@ -28,7 +28,7 @@ Two non-obvious rules that exist because of real bugs:
 
 ## Invariant 1 — All balance writes go through the choke point
 
-`adjustAccountBalance(accountId, delta, changeType, metadata?)` in `src/lib/balance.ts` is **the only way** stored balances change — every transaction/transfer/split/debt operation calls it. It updates `account_balances.balance` atomically, logs to `account_balance_history`, auto-creates a missing balance row, and short-circuits on `delta === 0`.
+Wallet expenses, paid drafts and transfers use their existing database commands to commit the domain record, monetary legs and audit together. Other money writers use `adjustAccountBalance(accountId, delta, changeType, metadata?)` in `src/lib/balance.ts`. Reuse the command that owns the financial event. A second adjustment would post it twice.
 
 - **Never** write `account_balances` or `account_balance_history` directly from feature code.
 - `changeType` must be one of the existing `CHECK` taxonomy values (see Balance System doc §Database: `transaction_expense`, `transaction_income`, `transaction_deleted`, `transfer_in`, `transfer_out`, `transfer_updated`, `transfer_deleted`, `split_bill_paid`, `split_bill_received`, `draft_confirmed`, `manual_set`, `manual_adjustment`, `reconciliation`, `statement_import`, …). A new kind of money event ⇒ extend the CHECK constraint via db-migration, don't overload an existing type.
@@ -38,9 +38,9 @@ Two non-obvious rules that exist because of real bugs:
 
 `GET`/refresh/load paths are **read-only**. The former auto-reconciliation-on-load was deliberately disabled because hidden write-backs compound bad balances — do not reintroduce silent balance "fixes" on any read path. Balance repairs are explicit and user-initiated only (see `data-repair` skill).
 
-## Invariant 3 — `balance_set_at` is the reconciliation checkpoint
+## Invariant 3 — Physical cash counts preserve the financial baseline
 
-`balance_set_at` means "when the user last verified the balance against reality." Only two manual routes move it: `POST|DELETE /api/accounts/[id]/balance/check` (the Balance card's pencil and its Undo, BUD-97 — version-checked, idempotent by `check_id`) and the legacy absolute-set `POST /api/accounts/[id]/balance` (no UI caller since 2026-12-07). `adjustAccountBalance()` updates `balance` + `updated_at` but must **never** touch `balance_set_at` — if your change moves it as a side effect, the checkpoint UI ("Checked X ago") and the baseline-date delta math both break.
+The Wallet's Count cash, Matches and Undo record a version-checked observation with a zero monetary delta. Preserve `account_balances.balance` and `balance_set_at`. The receipt carries the physical timestamp and its recorded position in History. Count $100 against $150, then post a genuine $40 purchase. Expected cash becomes $110 and the original $50 shortfall falls to $10. See BUD-97 and the Balance System doc for historical correcting receipts.
 
 ## Invariant 4 — Transfers are not income or expense
 
@@ -83,7 +83,7 @@ Then: **any changed calculation gets a test** — canonical home `src/lib/balanc
 ## Checklist before leaving this skill
 
 - [ ] Invariants touched are named; worked example written with real numbers
-- [ ] All balance writes go through `adjustAccountBalance` with a valid `changeType`
+- [ ] Each money movement uses its existing financial command and a valid audit type
 - [ ] No mutation on any read path; `balance_set_at` untouched by automatic flows
 - [ ] Transfers still excluded from spend/income aggregates you touched
 - [ ] Exactly-once accounting across confirm/mark-covered/draft/import seams

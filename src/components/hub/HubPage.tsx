@@ -24,6 +24,14 @@ import { useTab } from "@/contexts/TabContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useMyAccounts } from "@/features/accounts/hooks";
 import { useCategories } from "@/features/categories/useCategoriesQuery";
+import { useWalletThread } from "@/features/hub/useWalletThread";
+import { walletPayerColor } from "@/features/hub/walletContracts";
+import { WalletMessageReceipt } from "./WalletMessageReceipt";
+import { WalletSourceFocus } from "./WalletSourceLink";
+import { WalletComposerActions } from "./WalletComposerActions";
+import walletStyles from "./WalletChat.module.css";
+import { classifyWalletCapture } from "@/lib/nlp/walletCapture";
+import { yyyyMmDd } from "@/lib/utils/date";
 import {
   useBroadcastReceiptUpdate,
   useConfirmTransactions,
@@ -83,6 +91,7 @@ import { useChatFullscreenStore } from "@/lib/stores/chatFullscreenStore";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
+import { useExpectedWalletCash } from "@/features/balance/useExpectedWalletCash";
 import { motion } from "framer-motion";
 import {
   ArrowUpRight,
@@ -2159,6 +2168,7 @@ function ThreadConversation({
   }, [data, threadId, broadcastReceiptUpdate]);
 
   const messages = data?.messages || [];
+  const [sourceTransaction]=useState(()=>typeof window==="undefined" ? null : new URLSearchParams(window.location.search).get("source"));
   const currentUserId = data?.current_user_id;
 
   // Presence + typing channel for non-shopping/non-notes chat threads
@@ -2267,6 +2277,18 @@ function ThreadConversation({
   const unreadCount = initialUnreadInfo.unreadCount;
 
   const thread = threadsData?.threads.find((t) => t.id === threadId);
+  const wallet = useWalletThread(threadId,currentUserId || "",messages.map(m=>m.id),thread?.purpose==="budget");
+  const boundAccount = accounts.find(a=>a.id===wallet.view?.account_id && a.type==="expense" && a.visible!==false);
+  const {data:walletCategories=[]} = useCategories(boundAccount?.id);
+  const {data: captureWallet} = useExpectedWalletCash(
+    thread?.is_private && wallet.view?.enabled && boundAccount?.balance_set_at ? boundAccount.id : undefined,
+  );
+  const legacyCheck = captureWallet?.uses_observations ? null : boundAccount?.balance_set_at;
+  const capture = thread?.is_private && boundAccount && wallet.view?.enabled && newMessage.trim() ?
+    classifyWalletCapture(newMessage,{wallet:{id:boundAccount.id,currency:boundAccount.currency || "USD"},
+      categories:walletCategories,today:yyyyMmDd(new Date()),lastCheckDate:legacyCheck ? yyyyMmDd(new Date(legacyCheck)):null}) : null;
+  const captureAction = capture?.outcome==="post" ? "send_post" : capture?.outcome==="draft" ? "send_draft" : null;
+  const showWalletControls = !isVoiceMode && Boolean(captureAction || wallet.pending);
 
   // Check if this is a shopping list thread
   const isShoppingThread = thread?.purpose === "shopping";
@@ -2291,6 +2313,7 @@ function ThreadConversation({
     return messages
       .filter((msg: HubMessage) => {
         if (msg.deleted_at) return false;
+        if (wallet.view?.receipts.some(r=>r.message_id===msg.id)) return false;
         if (colorFilter && msg.color !== colorFilter) return false;
         const hasAction = messageActions.some(
           (a: any) => a.message_id === msg.id,
@@ -2306,7 +2329,7 @@ function ThreadConversation({
         return true;
       })
       .map((msg: HubMessage) => msg.id);
-  }, [messages, messageActions, thread?.purpose, categories, colorFilter]);
+  }, [messages, messageActions, wallet.view, thread?.purpose, categories, colorFilter]);
 
   // Current user's theme determines their bubble color
   // Blue theme user = blue bubbles for "me", pink for partner
@@ -2317,6 +2340,7 @@ function ThreadConversation({
   useEffect(() => {
     if (
       !isLoading &&
+      !sourceTransaction &&
       searchFilteredMessages.length > 0 &&
       !hasScrolledToUnread.current
     ) {
@@ -2335,6 +2359,7 @@ function ThreadConversation({
     }
   }, [
     isLoading,
+    sourceTransaction,
     messages.length,
     firstUnreadMessageId,
     searchFilteredMessages.length,
@@ -2356,14 +2381,28 @@ function ThreadConversation({
   // Smooth scroll to bottom when new messages arrive (after initial load)
   const prevMessagesLength = useRef(searchFilteredMessages.length);
   useEffect(() => {
-    if (searchFilteredMessages.length > prevMessagesLength.current) {
+    if (!sourceTransaction && searchFilteredMessages.length > prevMessagesLength.current) {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
     prevMessagesLength.current = searchFilteredMessages.length;
-  }, [searchFilteredMessages.length]);
+  }, [searchFilteredMessages.length, sourceTransaction]);
 
-  const handleSend = () => {
-    if (!newMessage.trim()) return;
+  const handleSend = (plain = false) => {
+    if (!newMessage.trim() || sendMessage.isPending || wallet.busy) return;
+    if (!plain && captureAction && capture && boundAccount) {
+      if(wallet.pending) {toast.error("Resolve the pending entry first");return;}
+      const id=crypto.randomUUID();
+      const text=newMessage;
+      void wallet.act(id,0,captureAction,{account_id:boundAccount.id,category_id:capture.categoryId,subcategory_id:capture.subcategoryId,
+        description:text.trim(),amount:capture.amount!,currency:capture.currency!,date:capture.date,source_day:yyyyMmDd(new Date()),
+        time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone,seen_check:legacyCheck??null})
+        .then(receipt=>{
+          setNewMessage(current=>current===text?"":current);
+          if(receipt) toast.success(receipt.status==="posted"?"Expense logged":"Paid draft saved",{icon:ToastIcons.create,duration:4000,
+            action:{label:"Undo",onClick:()=>{void wallet.act(id,receipt.version,"undo",{}).catch(err=>toast.error(err.message));}}});
+        }).catch(err=>toast.error(err.message));
+      return;
+    }
 
     // If there's an unread header visible, animate it out
     if (unreadCount > 0) {
@@ -3161,7 +3200,7 @@ function ThreadConversation({
           <div
             className="flex-1 overflow-y-auto px-4 flex flex-col transition-all duration-300"
             style={{
-              paddingBottom: "calc(7rem + env(safe-area-inset-bottom, 0px))",
+              paddingBottom: showWalletControls ? "0.5rem" : "calc(7rem + env(safe-area-inset-bottom, 0px))",
               background: thread?.color
                 ? `linear-gradient(to bottom, ${thread.color}03, transparent 200px)`
                 : undefined,
@@ -3172,6 +3211,7 @@ function ThreadConversation({
 
             {/* Messages container */}
             <div className="space-y-3 py-4">
+              <WalletSourceFocus transactionId={sourceTransaction} threadId={threadId} listed={colorFilteredMessages.map(m=>m.id)} />
               {isLoading ? (
                 <div className="space-y-4">
                   {[1, 2, 3, 4, 5].map((i) => (
@@ -3234,6 +3274,7 @@ function ThreadConversation({
               ) : (
                 colorFilteredMessages.map((msg: HubMessage, index: number) => {
                   const styles = getMessageStyles(msg);
+                  const payerId=wallet.view?.receipts.find(r=>r.message_id===msg.id)?.payer_id;
                   const isSystem = msg.message_type === "system";
                   const isMe = msg.sender_user_id === currentUserId;
                   const isFirstUnread = msg.id === firstUnreadMessageId;
@@ -3253,7 +3294,7 @@ function ThreadConversation({
                       ));
 
                   return (
-                    <div key={msg.id}>
+                    <div key={msg.id} id={`chat-message-${msg.id}`}>
                       {/* Date separator */}
                       {showDateSeparator && (
                         <div className="flex items-center gap-3 py-3 my-2">
@@ -3364,6 +3405,7 @@ function ThreadConversation({
                               isSelectionMode && "cursor-pointer",
                               isSystem ? "max-w-[90%]" : "max-w-[80%]",
                               styles.bubble,
+                              !isSelectionMode && payerId && currentUserId && walletPayerColor(payerId,currentUserId,theme).outline,
                             )}
                           >
                             {/* Color tag (HUB-11) — a small floating corner dot,
@@ -3495,6 +3537,10 @@ function ThreadConversation({
                               </p>
                             )}
 
+                            {thread?.purpose==="budget" && !msgActions.some(a=>a.action_type==="transaction") &&
+                              <WalletMessageReceipt message={msg} wallet={wallet} actor={currentUserId||""}
+                                partner={householdData?.members.find(m=>!m.isCurrentUser)?.id} partnerName={partnerName}
+                                theme={theme} shared={!thread.is_private} account={boundAccount} categories={walletCategories} />}
                             {/* Action badges */}
                             {msgActions.length > 0 && (
                               <div className="flex flex-wrap gap-1 mt-2">
@@ -3552,7 +3598,8 @@ function ThreadConversation({
           {!isShoppingThread && !isNotesThread && (
             <div
               className={cn(
-                "fixed bottom-0 left-0 right-0 z-20 border-t px-3 pt-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]",
+                "z-20 border-t px-3 pt-2 shadow-[0_-8px_24px_rgba(0,0,0,0.12)]",
+                showWalletControls ? "relative shrink-0" : "fixed bottom-0 left-0 right-0",
                 themeClasses.bgPage,
               )}
               style={{
@@ -3762,9 +3809,9 @@ function ThreadConversation({
                       }
                     }}
                   />
-                  <button
+                  {!captureAction && <button
                     type="button"
-                    onClick={showVoiceButton ? () => setIsVoiceMode(true) : handleSend}
+                    onClick={showVoiceButton ? () => setIsVoiceMode(true) : ()=>handleSend()}
                     disabled={!showVoiceButton && (!newMessage.trim() || sendMessage.isPending)}
                     className={cn(
                       "flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white transition-colors disabled:cursor-not-allowed",
@@ -3785,8 +3832,22 @@ function ThreadConversation({
                     ) : (
                       <Send className="h-6 w-6" strokeWidth={2.2} />
                     )}
-                  </button>
+                  </button>}
                 </div>
+                <WalletComposerActions
+                  capture={captureAction && capture?.amount != null && capture.currency && boundAccount ? {
+                    action: captureAction, amount: capture.amount, currency: capture.currency, account: boundAccount.name,
+                  } : null}
+                  pending={!!wallet.pending} busy={wallet.busy || sendMessage.isPending}
+                  onLog={() => handleSend()} onMessage={() => handleSend(true)}
+                  onRetry={() => {
+                    const pendingText = wallet.pending?.command.entry.description;
+                    void wallet.retry().then(() => setNewMessage(v => v === pendingText ? "" : v)).catch(e => {
+                      if (pendingText && wallet.pending?.command.action.startsWith("send_")) setNewMessage(v => v || pendingText);
+                      toast.error(e.message);
+                    });
+                  }}
+                />
                 </>
               )}
             </div>
@@ -3826,6 +3887,7 @@ function ThreadConversation({
 
               // Check if message already has the relevant action
               const hasTransactionAction =
+                !!wallet.view?.receipts.some(r=>r.message_id===actionMenuMessage.id) ||
                 convertedMessageIds.has(actionMenuMessage.id) ||
                 messageActions.some(
                   (a: any) =>
@@ -4055,6 +4117,8 @@ function ThreadConversation({
       {transactionModalData && (
         <AddTransactionFromMessageModal
           messageId={transactionModalData.messageId}
+          privateSource={thread?.is_private !== false}
+          wallet={thread?.purpose==="budget" ? wallet : undefined}
           initialAmount={transactionModalData.amount}
           initialDescription={transactionModalData.description}
           initialCategoryId={transactionModalData.categoryId}
@@ -4088,6 +4152,8 @@ function ThreadConversation({
       {showBulkConvertSheet &&
         (thread?.purpose === "budget" || thread?.purpose === "reminder") && (
           <BulkConvertReviewSheet
+            privateSource={thread.is_private !== false}
+            wallet={thread.purpose==="budget" ? wallet : undefined}
             messages={messages.filter((m: HubMessage) =>
               selectedMessages.has(m.id),
             )}
@@ -4152,6 +4218,15 @@ function ThreadConversation({
       {showThreadSettings && thread && (
         <ThreadSettingsModal
           thread={thread}
+          walletSetup={thread.purpose==="budget" && wallet.view?.enabled ? (
+            <label className="grid min-w-0 gap-1.5 text-sm font-semibold">My Wallet
+              <select className={`${walletStyles.control} ${walletStyles.category}`} value={wallet.view.account_id ?? ""}
+                onChange={e=>{void wallet.bind(e.target.value||null).catch(err=>toast.error(err.message));}}>
+                <option value="">Off</option>
+                {accounts.filter(a=>a.visible!==false && a.type==="expense").map(a=><option key={a.id} value={a.id}>{a.name} · {a.currency}</option>)}
+              </select>
+            </label>
+          ):null}
           onClose={() => setShowThreadSettings(false)}
           onDeleted={() => {
             setShowThreadSettings(false);
@@ -4297,10 +4372,12 @@ type ThreadPurpose = keyof typeof PURPOSE_CONFIG;
 // Thread Settings Modal for editing icon/color
 function ThreadSettingsModal({
   thread,
+  walletSetup,
   onClose,
   onDeleted,
 }: {
   thread: HubChatThread;
+  walletSetup: React.ReactNode;
   onClose: () => void;
   onDeleted?: () => void;
 }) {
@@ -4505,6 +4582,7 @@ function ThreadSettingsModal({
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
+          {walletSetup}
           {/* Preview */}
           <div className="flex items-center justify-center py-4">
             <div

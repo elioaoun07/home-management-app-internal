@@ -51,6 +51,12 @@ NEXT_PUBLIC_ENABLE_SW=             # set to "false" to disable service worker du
 DEV_USER_ID=                       # override auth user in local development
 ```
 
+## Wallet capture
+
+Apply the [Wallet runbooks in order](<../ERA Notes/10 - Project Management/Plans/Wallet, transfers and Budget chat.md#deployment-gates>) before deploying the Wallet routes. Physical cash counts require `2026-12-10_wallet-observations.sql`.
+
+`WALLET_CHAT_POSTING=true` enables private one-send capture after owner acceptance of the Wallet migrations, source replay and Undo. Shared payer tagging also requires `WALLET_SHARED_PAYER_POSTING=true` after payer authorization and both phones pass. Both switches default off. Authorized source links and existing receipts remain readable. Manual Budget conversion uses the migrated financial command.
+
 ## PM Command Center
 
 ```env

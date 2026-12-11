@@ -1,11 +1,13 @@
 "use client";
 
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/shared/Sheet";
+import { useHouseholdMembers } from "@/hooks/useHouseholdMembers";
+import { useUser } from "@/contexts/UserContext";
 import { transferKeys, type Transfer } from "@/features/transfers/hooks";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
 import { safeFetch } from "@/lib/safeFetch";
@@ -18,18 +20,23 @@ const ACK_KEY = "ack-incoming-transfers";
 const RECENT_MS = 48 * 60 * 60 * 1000;
 const POLL_MS = 60_000;
 
-function readAcked(): string[] {
+function readAcked(viewer: string): string[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(ACK_KEY) || "[]");
+    const parsed = JSON.parse(
+      localStorage.getItem(`${ACK_KEY}:${viewer}`) || "[]",
+    );
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
-function writeAcked(ids: string[]) {
+function writeAcked(ids: string[], viewer: string) {
   try {
-    localStorage.setItem(ACK_KEY, JSON.stringify(ids.slice(-200)));
+    localStorage.setItem(
+      `${ACK_KEY}:${viewer}`,
+      JSON.stringify(ids.slice(-200)),
+    );
   } catch {
     /* quota / blocked storage — sheet just reappears next load */
   }
@@ -58,16 +65,19 @@ async function fetchServerAcks(): Promise<string[]> {
  */
 export default function IncomingTransferSheet() {
   const tc = useThemeClasses();
+  const viewer = useUser()?.id;
+  const { data: household } = useHouseholdMembers();
   const [acked, setAcked] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setAcked(readAcked());
+    setAcked(viewer ? readAcked(viewer) : []);
     setReady(true);
-  }, []);
+  }, [viewer]);
 
   const acks = useQuery({
-    queryKey: [...transferKeys.all, "acknowledged"] as const,
+    queryKey: [...transferKeys.all, "acknowledged", viewer] as const,
+    enabled: !!viewer,
     queryFn: fetchServerAcks,
     staleTime: POLL_MS,
     refetchInterval: POLL_MS,
@@ -76,7 +86,8 @@ export default function IncomingTransferSheet() {
   const serverAcked = acks.data ?? [];
 
   const { data } = useQuery({
-    queryKey: [...transferKeys.all, "incoming"] as const,
+    queryKey: [...transferKeys.all, "incoming", viewer] as const,
+    enabled: !!viewer,
     queryFn: fetchRecentTransfers,
     staleTime: POLL_MS,
     refetchInterval: POLL_MS,
@@ -101,10 +112,10 @@ export default function IncomingTransferSheet() {
   const current = pending[0];
 
   const acknowledge = () => {
-    if (!current) return;
+    if (!current || !viewer) return;
     const next = [...acked, current.id];
     setAcked(next);
-    writeAcked(next);
+    writeAcked(next, viewer);
     safeFetch("/api/transfers/acknowledgements", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -120,81 +131,69 @@ export default function IncomingTransferSheet() {
 
   const net = current.amount - (current.returned_amount || 0);
   const currency = current.to_account_currency || "USD";
-  const border = tc.isFrost
-    ? "border-slate-200/90"
-    : tc.isCalm
-      ? "border-stone-600/45"
-      : "border-white/[0.08]";
-  const main = tc.isFrost
-    ? "text-slate-900"
-    : tc.isCalm
-      ? "text-stone-100"
-      : "text-white/90";
-  const soft = tc.isFrost
-    ? "text-slate-600"
-    : tc.isCalm
-      ? "text-stone-400"
-      : "text-white/60";
+  const sender =
+    household?.members.find((member) => member.id === current.user_id)
+      ?.displayName || "Partner";
+  const senderColor = tc.isPink ? "text-blue-400" : "text-pink-400";
 
   return (
-    <Dialog
+    <Sheet
       open
       onOpenChange={(open) => {
         if (!open) acknowledge();
       }}
     >
-      <DialogContent
-        showCloseButton={false}
+      <SheetContent
+        side="bottom"
         className={cn(
-          "left-0 top-auto bottom-0 max-h-[90dvh] w-full max-w-none translate-x-0 translate-y-0 gap-5 overflow-y-auto rounded-b-none rounded-t-3xl border p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:left-1/2 sm:top-1/2 sm:bottom-auto sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-6",
+          "z-[10050] mx-auto gap-4 rounded-t-3xl pt-5 sm:max-w-md [&>button:last-child]:top-2 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center [&>button:last-child]:rounded-xl",
           tc.bgPage,
-          border,
+          tc.border,
+          tc.text,
         )}
       >
         <div
           className={cn(
-            "mx-auto -mt-2 h-1 w-9 rounded-full sm:hidden",
-            tc.separatorBg,
-          )}
-          aria-hidden
-        />
-        <div
-          className={cn(
-            "flex h-11 w-11 items-center justify-center rounded-2xl border",
-            tc.bgSurface,
-            tc.border,
+            "flex min-w-0 items-center gap-2 pr-12 text-sm font-semibold",
             tc.text,
           )}
         >
-          <ArrowDownLeft className="h-5 w-5" aria-hidden />
+          <ArrowDownLeft
+            className={cn("size-5 shrink-0", tc.textHighlight)}
+            aria-hidden
+          />
+          <span>
+            From <span className={senderColor}>{sender}</span>
+          </span>
         </div>
         <div className="min-w-0">
-          <DialogTitle
+          <SheetTitle
             className={cn(
               "text-3xl font-semibold tabular-nums tracking-tight",
-              main,
+              tc.textHighlight,
             )}
           >
             {net.toFixed(2)} {currency}
-          </DialogTitle>
-          <DialogDescription className={cn("mt-2 text-sm", soft)}>
+          </SheetTitle>
+          <SheetDescription
+            className={cn("mt-1 break-words text-sm", tc.textMuted)}
+          >
             {current.to_account_name}
             {current.description ? ` · ${current.description}` : ""}
-          </DialogDescription>
+          </SheetDescription>
         </div>
         <button
           type="button"
           onClick={acknowledge}
           className={cn(
             "flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors active:scale-[0.98] motion-reduce:transform-none",
-            tc.buttonPrimary,
-            tc.textButton,
+            "wallet-primary",
           )}
         >
           <Check className="h-4 w-4" />
-          Acknowledge
+          Mark seen
         </button>
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   );
 }

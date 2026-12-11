@@ -5,6 +5,13 @@
 "use client";
 
 import { useEraHandoff } from "@/features/era/useEraHandoff";
+import { useUser } from "@/contexts/UserContext";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/shared/Sheet";
+import { WalletCountChoice, type OverlappingCount } from "@/lib/walletCountChoice";
+import { pendingWalletOperation } from "@/lib/walletOperation";
+import { invalidateAccountData } from "@/lib/queryInvalidation";
+import { qk } from "@/lib/queryKeys";
+import WalletCountReceipt, { type CountExpensePrefill } from "./WalletCountReceipt";
 import {
   BillIcon,
   CalculatorIcon,
@@ -76,17 +83,9 @@ import { ToastIcons } from "@/lib/toastIcons";
 import { cn } from "@/lib/utils";
 import { getCategoryIcon } from "@/lib/utils/getCategoryIcon";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  differenceInDays,
-  format,
-  formatDistanceToNow,
-  parseISO,
-  subDays,
-} from "date-fns";
+import { format, subDays } from "date-fns";
 import { AnimatePresence, Reorder, motion } from "framer-motion";
 import {
-  AlertTriangle,
-  Calendar as CalendarLucide,
   Check,
   Coins,
   Eye,
@@ -157,28 +156,6 @@ function getTransactionLabel(type: string | undefined): string {
   if (type === "income") return "Income";
   if (type === "saving") return "Deposit";
   return "Expense";
-}
-
-// Balance is considered stale (needs attention) after this many days — mirrors
-// RECONCILE_STALE_DAYS in AccountBalance.tsx / BalanceHistoryDrawer.tsx.
-const RECONCILE_STALE_DAYS = 7;
-
-/**
- * Last-checked status for an account, used in the picker so the user can see
- * which accounts need a balance review. Never-checked and stale (>7d) accounts
- * are flagged amber (Hard Rule #3: no red on individual rows).
- */
-function getLastCheckedStatus(balanceSetAt?: string | null): {
-  label: string;
-  stale: boolean;
-} {
-  if (!balanceSetAt) return { label: "Never checked", stale: true };
-  const date = parseISO(balanceSetAt);
-  const stale = differenceInDays(new Date(), date) > RECONCILE_STALE_DAYS;
-  return {
-    label: `Checked ${formatDistanceToNow(date, { addSuffix: true })}`,
-    stale,
-  };
 }
 
 // Delete confirmation state type
@@ -282,6 +259,18 @@ function MerchantNoteInput({
 }
 
 function MobileExpenseFormContent() {
+  const actor = useUser()?.id;
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [reviewToday, setReviewToday] = useState(false);
+  const [checkChoice, setCheckChoice] = useState<{
+    counts: OverlappingCount[];
+    canExplain: boolean;
+    accountId: string;
+    prefill: CountExpensePrefill;
+    separate: () => void;
+    complete: (sourceId: string) => void;
+  } | null>(null);
+  const [explainId, setExplainId] = useState<string | null>(null);
   const {
     step,
     setStep,
@@ -812,7 +801,11 @@ function MobileExpenseFormContent() {
   // Auto-refocus amount input when returning to the amount step
   useEffect(() => {
     if (step === "amount" && isInitialized) {
-      const t = setTimeout(() => amountInputRef.current?.focus(), 300);
+      const t = setTimeout(() => {
+        const input = amountInputRef.current;
+        if (input && !input.closest('[inert], [aria-hidden="true"]'))
+          input.focus({ preventScroll: true });
+      }, 300);
       return () => clearTimeout(t);
     }
   }, [step, isInitialized]);
@@ -870,17 +863,14 @@ function MobileExpenseFormContent() {
     (s: any) => s.id === selectedSubcategoryId,
   );
 
-  const canSubmit =
-    amount &&
-    selectedAccountId &&
-    selectedCategoryId &&
-    (!isDebt || debtorName.trim());
   const isAmountStep = step === "amount";
   const closeDisabled =
     isAmountStep && (!amount || Number.parseFloat(amount) <= 0);
 
-  const handleSubmit = async () => {
-    if (!canSubmit || addTransactionMutation.isPending) {
+  const handleSubmit = async (options: { later?: boolean; categoryId?: string; accountId?: string; accepted?: string[] } = {}) => {
+    const chosenCategory = options.later ? undefined : options.categoryId ?? selectedCategoryId;
+    const chosenAccount = options.accountId ?? selectedAccountId;
+    if (!amount || !chosenAccount || (!chosenCategory && !options.later) || (isDebt && !debtorName.trim()) || addTransactionMutation.isPending || savingDraft) {
       return;
     }
 
@@ -889,12 +879,15 @@ function MobileExpenseFormContent() {
 
     // Store current values for undo
     const transactionData = {
-      account_id: selectedAccountId,
-      category_id: selectedCategoryId,
+      account_id: chosenAccount,
+      category_id: chosenCategory,
       subcategory_id: selectedSubcategoryId || null,
       amount: parseFloat(amount),
       description: description || undefined,
       date: format(date, "yyyy-MM-dd"),
+      entry_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      review_today: reviewToday,
+      accepted_count_ids: options.accepted,
       is_private: isPrivate,
       split_requested: isSplitBill,
       total_bill_amount:
@@ -927,67 +920,158 @@ function MobileExpenseFormContent() {
     const today = format(new Date(), "yyyy-MM-dd");
     const isFutureDatePayment = transactionData.date > today;
 
-    // Reset form immediately for instant UI feedback
-    setAmount("");
-    setSelectedCategoryId(undefined);
-    setSelectedSubcategoryId(undefined);
-    setDescription("");
-    setIsPrivate(false);
-    setTripId(null);
-    setIsSplitBill(false);
-    setSplitBillTotal("");
-    setIsDebt(false);
-    setDebtorName("");
-    setDebtAmount("");
-    setLbpChangeInput("");
-    setPendingReceiptFile(null);
-    const newDefaultAccount = accounts.find((a: any) => a.is_default);
-    if (newDefaultAccount) {
-      setSelectedAccountId(newDefaultAccount.id);
-    } else {
-      setSelectedAccountId(undefined);
-    }
-    setStep(firstValidStep);
+    const resetAfterSave = () => {
+      setAmount("");
+      setSelectedCategoryId(undefined);
+      setSelectedSubcategoryId(undefined);
+      setDescription("");
+      setIsPrivate(false);
+      setTripId(null);
+      setIsSplitBill(false);
+      setSplitBillTotal("");
+      setIsDebt(false);
+      setDebtorName("");
+      setDebtAmount("");
+      setLbpChangeInput("");
+      setPendingReceiptFile(null);
+      setReviewToday(false);
+      setDate(new Date());
+      const newDefaultAccount = accounts.find((a: any) => a.is_default);
+      if (newDefaultAccount) {
+        setSelectedAccountId(newDefaultAccount.id);
+      } else {
+        setSelectedAccountId(undefined);
+      }
+      setStep(firstValidStep);
+    };
+
+    const finishCapture = (sourceId: string) => {
+      if (capturedReceiptFile) {
+        const data = new FormData();
+        data.append("image", capturedReceiptFile);
+        void safeFetch(`/api/transactions/${sourceId}/receipt`, {
+          method: "POST",
+          body: data,
+          timeoutMs: 60_000,
+        })
+          .then((r) => {
+            if (!r.ok) throw new Error();
+          })
+          .catch(() =>
+            toast.error("Receipt upload failed", {
+              icon: ToastIcons.error,
+            }),
+          );
+      }
+      if (eraHandoff.handoff) void eraHandoff.consume(sourceId);
+      resetAfterSave();
+      setCheckChoice(null);
+      setExplainId(null);
+    };
+
+    const askAboutCount = (counts: OverlappingCount[], canExplain = true) => {
+      setCheckChoice({
+        counts, canExplain,
+        accountId: chosenAccount,
+        prefill: transactionData,
+        separate: () => {
+          setCheckChoice(null);
+          void handleSubmit({
+            ...options,
+            accepted: [...(options.accepted ?? []), ...counts.map((c) => c.id)],
+          });
+        },
+        complete: finishCapture,
+      });
+    };
 
     // Optimistic add - mutation hook handles cache updates
-    if (isFutureDatePayment) {
-      // Create future payment via /api/drafts with scheduled_date = the future date
-      (async () => {
-        try {
-          const res = await safeFetch("/api/drafts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              account_id: transactionData.account_id,
-              amount: transactionData.amount,
-              category_id: transactionData.category_id,
-              subcategory_id: transactionData.subcategory_id,
-              description: transactionData.description || "",
-              date: transactionData.date,
-              scheduled_date: transactionData.date,
-            }),
-          });
-          if (!res.ok) throw new Error("Failed");
-          toast.success("Future payment scheduled!", {
-            icon: <CalendarLucide className="w-4 h-4 text-blue-400" />,
-            description: `${currencySymbol}${amountForToast} for ${categoryNameForToast} — due ${transactionData.date}`,
-          });
-          queryClient.invalidateQueries({
-            queryKey: ["account-balance", transactionData.account_id],
-          });
-          queryClient.invalidateQueries({ queryKey: ["future-payments"] });
-        } catch {
-          toast.error("Failed to schedule future payment", {
-            icon: ToastIcons.error,
-          });
+    if (isFutureDatePayment || options.later) {
+      if (!actor) {
+        toast.error("Sign in to save", { icon: ToastIcons.error });
+        return;
+      }
+      setSavingDraft(true);
+      try {
+        const entry = {
+          account_id: chosenAccount,
+          amount: transactionData.amount,
+          category_id: chosenCategory,
+          subcategory_id: chosenCategory
+            ? transactionData.subcategory_id
+            : null,
+          description: transactionData.description || "",
+          date: transactionData.date,
+          is_private: transactionData.is_private,
+          scheduled_date: isFutureDatePayment ? transactionData.date : null,
+          wallet_cash_status: isFutureDatePayment ? "review" : "paid",
+          trip_id: transactionData.trip_id,
+          lbp_change_received: transactionData.lbp_change_received,
+          form_save: true,
+          accepted_count_ids: options.accepted,
+          entry_timezone: transactionData.entry_timezone,
+          review_today: reviewToday,
+        };
+        const op = await pendingWalletOperation(actor, "form-draft", entry);
+        const res = await safeFetch("/api/drafts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...entry, id: op.id }),
+        });
+        const result = await res.json();
+        if (res.status < 500) op.finish();
+        if (result.code === "count_overlap") {
+          askAboutCount(result.counts, result.can_explain);
+          return;
         }
-      })();
+        if (!res.ok || !result.draft?.id)
+          throw new Error("Draft save unconfirmed");
+        const refresh = () => {
+          invalidateAccountData(queryClient, chosenAccount);
+          void queryClient.invalidateQueries({ queryKey: qk.drafts() });
+          void queryClient.invalidateQueries({ queryKey: qk.futurePayments() });
+        };
+        toast.success(
+          isFutureDatePayment ? "Payment scheduled" : "Purchase saved",
+          {
+            icon: ToastIcons.create,
+            duration: 4000,
+            action: {
+              label: "Undo",
+              onClick: async () => {
+                try {
+                  const undo = await safeFetch(
+                    `/api/drafts/${result.draft.id}`,
+                    { method: "DELETE" },
+                  );
+                  if (!undo.ok) throw new Error();
+                  refresh();
+                } catch {
+                  toast.error("Draft was not undone", {
+                    icon: ToastIcons.error,
+                  });
+                }
+              },
+            },
+          },
+        );
+        refresh();
+        finishCapture(result.draft.id);
+      } catch {
+        toast.error("Draft save unconfirmed", {
+          icon: ToastIcons.error,
+        });
+      } finally {
+        setSavingDraft(false);
+      }
     } else if (wasDebt && debtorNameForToast) {
+      if (!chosenCategory) return;
+      resetAfterSave();
       // Create debt (creates transaction + debt record via /api/debts)
       createDebtMutation.mutate(
         {
           account_id: transactionData.account_id,
-          category_id: transactionData.category_id,
+          category_id: chosenCategory,
           subcategory_id: transactionData.subcategory_id || undefined,
           amount: transactionData.amount,
           debt_amount: debtAmountForSubmit,
@@ -1007,7 +1091,11 @@ function MobileExpenseFormContent() {
       );
     } else {
       addTransactionMutation.mutate(transactionData, {
+        onError: (error) => {
+          if (error instanceof WalletCountChoice) askAboutCount(error.counts, error.canExplain);
+        },
         onSuccess: (newTransaction) => {
+          resetAfterSave();
           // Offline path: show special toast with "Saved offline" and undo that removes from queue
           if (newTransaction?._offline) {
             toast.success("Saved offline!", {
@@ -1068,15 +1156,30 @@ function MobileExpenseFormContent() {
           }
 
           // HUB-78 — this save finishes an ERA handoff: drop its draft, mark it used.
-          if (eraHandoff.handoff) void eraHandoff.consume(newTransaction?.id ?? null);
+          if (eraHandoff.handoff)
+            void eraHandoff.consume(newTransaction?.id ?? null);
 
           // Upload pending receipt (fire-and-forget; user is notified on error only)
-          if (capturedReceiptFile && newTransaction?.id && !newTransaction._offline) {
+          if (
+            capturedReceiptFile &&
+            newTransaction?.id &&
+            !newTransaction._offline
+          ) {
             const fd = new FormData();
             fd.append("image", capturedReceiptFile);
-            fetch(`/api/transactions/${newTransaction.id}/receipt`, { method: "POST", body: fd }).catch(() => {
-              toast.error("Receipt upload failed", { icon: ToastIcons.error });
-            });
+            safeFetch(`/api/transactions/${newTransaction.id}/receipt`, {
+              method: "POST",
+              body: fd,
+              timeoutMs: 60_000,
+            })
+              .then((response) => {
+                if (!response.ok) throw new Error("Receipt upload failed");
+              })
+              .catch(() => {
+                toast.error("Receipt upload failed", {
+                  icon: ToastIcons.error,
+                });
+              });
           }
 
           // Online path: normal success toast
@@ -1173,7 +1276,7 @@ function MobileExpenseFormContent() {
     if (next) {
       setStep(next);
     } else {
-      handleSubmit();
+      void handleSubmit({categoryId: category.id});
     }
   };
 
@@ -1270,112 +1373,127 @@ function MobileExpenseFormContent() {
           <div className="pt-16 flex items-center gap-1.5">
             <div className="flex-1 min-w-0 -mx-1 overflow-x-auto scrollbar-none">
               <div className="flex items-center gap-1.5 px-1 min-w-max">
-              {selectedAccount && (
-                <button
-                  onClick={() => setStep("account")}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${themeClasses.pillBg} ${themeClasses.pillBgHover} active:scale-95 transition-all duration-150 shrink-0`}
-                >
-                  <span className={`text-[11px] ${themeClasses.textFaint}`}>
-                    Acct
-                  </span>
-                  <span
-                    className={`font-semibold text-[11px] ${themeClasses.text}`}
-                  >
-                    {selectedAccount.name}
-                  </span>
-                </button>
-              )}
-
-              {amount && (
-                <button
-                  onClick={() => setStep("amount")}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${themeClasses.pillBg} ${themeClasses.pillBgHover} active:scale-95 transition-all duration-150 shrink-0`}
-                >
-                  <span className="font-bold text-[11px] text-emerald-400">
-                    {currencySymbol}
-                    {amount}
-                  </span>
-                </button>
-              )}
-
-              {selectedCategory &&
-                (() => {
-                  const TagCategoryIcon = getCategoryIcon(
-                    selectedCategory.name,
-                  );
-                  return (
-                    <button
-                      onClick={() => setStep("category")}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${themeClasses.pillBg} ${themeClasses.pillBgHover} active:scale-95 transition-all duration-150 shrink-0`}
-                    >
-                      <TagCategoryIcon className="w-3 h-3 text-amber-400" />
-                      <span
-                        className={`font-semibold text-[11px] ${themeClasses.textHighlight}`}
-                      >
-                        {selectedCategory.name}
-                      </span>
-                    </button>
-                  );
-                })()}
-
-              {selectedSubcategory &&
-                (() => {
-                  const TagSubIcon = getCategoryIcon(selectedSubcategory.name);
-                  return (
-                    <button
-                      onClick={() => setStep("subcategory")}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${themeClasses.pillBg} ${themeClasses.pillBgHover} active:scale-95 transition-all duration-150 shrink-0`}
-                    >
-                      <TagSubIcon
-                        className={`w-3 h-3 ${themeClasses.textMuted}`}
-                      />
-                      <span className={`font-semibold text-[11px] ${themeClasses.textMuted}`}>
-                        {selectedSubcategory.name}
-                      </span>
-                    </button>
-                  );
-                })()}
-
-              <Popover>
-                <PopoverTrigger asChild>
+                {selectedAccount && (!isAmountStep || !actor) && (
                   <button
-                    suppressHydrationWarning
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-500/20 hover:bg-purple-500/30 active:scale-95 transition-all duration-150 shrink-0"
+                    onClick={() => setStep("account")}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${themeClasses.pillBg} ${themeClasses.pillBgHover} active:scale-95 transition-all duration-150 shrink-0`}
                   >
-                    <CalendarIcon className="w-3 h-3 text-purple-400" />
-                    <span className="font-semibold text-[11px] text-purple-300">
-                      {format(date, "MMM d")}
+                    <span className={`text-[11px] ${themeClasses.textFaint}`}>
+                      Acct
+                    </span>
+                    <span
+                      className={`font-semibold text-[11px] ${themeClasses.text}`}
+                    >
+                      {selectedAccount.name}
                     </span>
                   </button>
-                </PopoverTrigger>
-                <PopoverContent
-                  className={`w-auto p-0 ${themeClasses.modalBg} ${themeClasses.modalBorder}`}
-                  align="start"
-                >
-                  <div
-                    className={`p-2 space-y-1.5 border-b ${themeClasses.border}`}
+                )}
+
+                {amount && (
+                  <button
+                    onClick={() => setStep("amount")}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${themeClasses.pillBg} ${themeClasses.pillBgHover} active:scale-95 transition-all duration-150 shrink-0`}
                   >
+                    <span className="font-bold text-[11px] text-emerald-400">
+                      {currencySymbol}
+                      {amount}
+                    </span>
+                  </button>
+                )}
+
+                {selectedCategory &&
+                  (() => {
+                    const TagCategoryIcon = getCategoryIcon(
+                      selectedCategory.name,
+                    );
+                    return (
+                      <button
+                        onClick={() => setStep("category")}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${themeClasses.pillBg} ${themeClasses.pillBgHover} active:scale-95 transition-all duration-150 shrink-0`}
+                      >
+                        <TagCategoryIcon className="w-3 h-3 text-amber-400" />
+                        <span
+                          className={`font-semibold text-[11px] ${themeClasses.textHighlight}`}
+                        >
+                          {selectedCategory.name}
+                        </span>
+                      </button>
+                    );
+                  })()}
+
+                {selectedSubcategory &&
+                  (() => {
+                    const TagSubIcon = getCategoryIcon(
+                      selectedSubcategory.name,
+                    );
+                    return (
+                      <button
+                        onClick={() => setStep("subcategory")}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${themeClasses.pillBg} ${themeClasses.pillBgHover} active:scale-95 transition-all duration-150 shrink-0`}
+                      >
+                        <TagSubIcon
+                          className={`w-3 h-3 ${themeClasses.textMuted}`}
+                        />
+                        <span
+                          className={`font-semibold text-[11px] ${themeClasses.textMuted}`}
+                        >
+                          {selectedSubcategory.name}
+                        </span>
+                      </button>
+                    );
+                  })()}
+
+                <Popover>
+                  <PopoverTrigger asChild>
                     <button
-                      onClick={() => setDate(new Date())}
-                      className={`w-full px-2.5 py-1.5 text-xs rounded-lg ${themeClasses.bgSurface} ${themeClasses.textMuted} ${themeClasses.hoverBgSubtle} transition-all`}
+                      suppressHydrationWarning
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-500/20 hover:bg-purple-500/30 active:scale-95 transition-all duration-150 shrink-0"
                     >
-                      Today
+                      <CalendarIcon className="w-3 h-3 text-purple-400" />
+                      <span className="font-semibold text-[11px] text-purple-300">
+                        {format(date, "MMM d")}
+                      </span>
                     </button>
-                    <button
-                      onClick={() => setDate(subDays(new Date(), 1))}
-                      className={`w-full px-2.5 py-1.5 text-xs rounded-lg ${themeClasses.bgSurface} ${themeClasses.textMuted} ${themeClasses.hoverBgSubtle} transition-all`}
+                  </PopoverTrigger>
+                  <PopoverContent
+                    className={`w-auto p-0 ${themeClasses.modalBg} ${themeClasses.modalBorder}`}
+                    align="start"
+                  >
+                    <div
+                      className={`p-2 space-y-1.5 border-b ${themeClasses.border}`}
                     >
-                      Yesterday
-                    </button>
-                  </div>
-                  <Calendar
-                    mode="single"
-                    selected={date}
-                    onSelect={(newDate) => newDate && setDate(newDate)}
-                    className="rounded-md border-0"
-                  />
-                </PopoverContent>
-              </Popover>
+                      <button
+                        onClick={() => {
+                          setReviewToday(true);
+                          setDate(new Date());
+                        }}
+                        className={`w-full px-2.5 py-1.5 text-xs rounded-lg ${themeClasses.bgSurface} ${themeClasses.textMuted} ${themeClasses.hoverBgSubtle} transition-all`}
+                      >
+                        Today
+                      </button>
+                      <button
+                        onClick={() => {
+                          setReviewToday(true);
+                          setDate(subDays(new Date(), 1));
+                        }}
+                        className={`w-full px-2.5 py-1.5 text-xs rounded-lg ${themeClasses.bgSurface} ${themeClasses.textMuted} ${themeClasses.hoverBgSubtle} transition-all`}
+                      >
+                        Yesterday
+                      </button>
+                    </div>
+                    <Calendar
+                      mode="single"
+                      selected={date}
+                      onSelect={(newDate) => {
+                        if (newDate) {
+                          setReviewToday(true);
+                          setDate(newDate);
+                        }
+                      }}
+                      className="rounded-md border-0"
+                    />
+                  </PopoverContent>
+                </Popover>
               </div>
             </div>
             <button
@@ -1402,16 +1520,6 @@ function MobileExpenseFormContent() {
               <XIcon className={`w-5 h-5 ${themeClasses.text}`} />
             </button>
           </div>
-
-          {selectedAccountId && step === "amount" && (
-            <div className="mt-2">
-              <AccountBalance
-                accountId={selectedAccountId}
-                accountName={selectedAccount?.name}
-                currency={selectedAccount?.currency}
-              />
-            </div>
-          )}
         </div>
 
         <div
@@ -1426,6 +1534,8 @@ function MobileExpenseFormContent() {
             touchStartX.current = e.touches[0].clientX;
           }}
           onTouchEnd={(e) => {
+            // Portaled Wallet sheets handle their own gestures.
+            if (!e.currentTarget.contains(e.target as Node)) return;
             const delta = touchStartX.current - e.changedTouches[0].clientX;
             // Swipe right-to-left (positive delta) → ignore; left-to-right (negative) → go back
             if (delta < -60 && showBackButton) {
@@ -1442,6 +1552,14 @@ function MobileExpenseFormContent() {
         >
           {step === "amount" && (
             <div key="amount-step" className="space-y-4 step-slide-in">
+              {selectedAccountId && (
+                <AccountBalance
+                  accountId={selectedAccountId}
+                  accountName={selectedAccount?.name}
+                  currency={selectedAccount?.currency}
+                  onChangeAccount={() => setStep("account")}
+                />
+              )}
               {/* ── Hero Amount Card ── */}
               <div
                 className={`relative rounded-2xl bg-gradient-to-b ${themeClasses.heroCardBg} border ${themeClasses.heroCardBorder} p-5 space-y-4 overflow-hidden`}
@@ -1511,13 +1629,17 @@ function MobileExpenseFormContent() {
                       className={cn(
                         "p-2.5 rounded-lg border active:scale-95 transition-all relative",
                         themeClasses.border,
-                        pendingReceiptFile ? themeClasses.bgActive : themeClasses.bgHover,
+                        pendingReceiptFile
+                          ? themeClasses.bgActive
+                          : themeClasses.bgHover,
                       )}
                     >
                       <BillIcon
                         className={cn(
                           "w-5 h-5",
-                          pendingReceiptFile ? "text-emerald-400" : themeClasses.text,
+                          pendingReceiptFile
+                            ? "text-emerald-400"
+                            : themeClasses.text,
                           themeClasses.glow,
                         )}
                       />
@@ -1810,9 +1932,11 @@ function MobileExpenseFormContent() {
                   </button>
                 </div>
 
-                {!isDebt && format(date, "yyyy-MM-dd") <= format(new Date(), "yyyy-MM-dd") && (
-                  <TripTagRow value={tripId} onChange={setTripId} />
-                )}
+                {!isDebt &&
+                  format(date, "yyyy-MM-dd") <=
+                    format(new Date(), "yyyy-MM-dd") && (
+                    <TripTagRow value={tripId} onChange={setTripId} />
+                  )}
 
                 {/* Split bill total input - expands below when active */}
                 {isSplitBill && (
@@ -2170,7 +2294,10 @@ function MobileExpenseFormContent() {
                                       });
                                     } catch (error: unknown) {
                                       toast.error(
-                                        getErrorMessage(error, "Failed to restore"),
+                                        getErrorMessage(
+                                          error,
+                                          "Failed to restore",
+                                        ),
                                         { icon: ToastIcons.error },
                                       );
                                     }
@@ -2228,7 +2355,7 @@ function MobileExpenseFormContent() {
                             if (next) {
                               setStep(next);
                             } else {
-                              handleSubmit();
+                              void handleSubmit({ accountId: account.id });
                             }
                           }}
                           className={cn(
@@ -2248,26 +2375,6 @@ function MobileExpenseFormContent() {
                               <div className="text-xs text-accent/70 capitalize mt-0.5">
                                 {account.type}
                               </div>
-                              {(() => {
-                                const status = getLastCheckedStatus(
-                                  account.balance_set_at,
-                                );
-                                return (
-                                  <div
-                                    className={cn(
-                                      "text-[10px] mt-0.5 flex items-center gap-1",
-                                      status.stale
-                                        ? "text-amber-400/80"
-                                        : "text-white/30",
-                                    )}
-                                  >
-                                    {status.stale && (
-                                      <AlertTriangle className="w-2.5 h-2.5" />
-                                    )}
-                                    {status.label}
-                                  </div>
-                                );
-                              })()}
                             </div>
                             {selectedAccountId === account.id && (
                               <CheckIcon className="w-5 h-5 text-secondary drop-shadow-[0_0_8px_rgba(6,182,212,0.5)]" />
@@ -2308,6 +2415,19 @@ function MobileExpenseFormContent() {
 
           {step === "category" && (
             <div key="category-step" className="space-y-3 step-slide-in">
+              {!editModeCategory &&
+                selectedAccount?.type === "expense" &&
+                Number(amount) > 0 &&
+                !isDebt &&
+                !isSplitBill && (
+                  <Button
+                    variant="outline"
+                    disabled={savingDraft}
+                    onClick={() => void handleSubmit({ later: true })}
+                  >
+                    Categorize later
+                  </Button>
+                )}
               <div className="flex items-center justify-between">
                 <p
                   className={cn(
@@ -2472,7 +2592,10 @@ function MobileExpenseFormContent() {
                                         });
                                       } catch (error: unknown) {
                                         toast.error(
-                                          getErrorMessage(error, "Failed to restore"),
+                                          getErrorMessage(
+                                            error,
+                                            "Failed to restore",
+                                          ),
                                           { icon: ToastIcons.error },
                                         );
                                       }
@@ -2807,7 +2930,10 @@ function MobileExpenseFormContent() {
                                             );
                                           } catch (error: unknown) {
                                             toast.error(
-                                              getErrorMessage(error, "Failed to restore"),
+                                              getErrorMessage(
+                                                error,
+                                                "Failed to restore",
+                                              ),
                                               { icon: ToastIcons.error },
                                             );
                                           }
@@ -2902,9 +3028,7 @@ function MobileExpenseFormContent() {
                                     }}
                                     style={{
                                       borderColor:
-                                        active || suggested
-                                          ? color
-                                          : undefined,
+                                        active || suggested ? color : undefined,
                                       backgroundColor: active
                                         ? `${color}25`
                                         : undefined,
@@ -3045,6 +3169,60 @@ function MobileExpenseFormContent() {
           )}
         </div>
 
+        {checkChoice && !explainId && (
+          <Sheet
+            open
+            onOpenChange={(open) => {
+              if (!open) setCheckChoice(null);
+            }}
+          >
+            <SheetContent
+              side="bottom"
+              aria-describedby={undefined}
+              className={cn("wallet-count-sheet z-[110] gap-0 rounded-t-3xl border-t", themeClasses.bgPage, themeClasses.border, themeClasses.textHighlight)}
+            >
+              <div className="mx-auto w-full max-w-lg space-y-2">
+                <SheetHeader className="min-h-16 justify-center pe-12">
+                  <SheetTitle className={cn("text-lg", themeClasses.textHighlight)}>{checkChoice.canExplain ? "Explain a cash count?" : "Wallet owner’s cash count"}</SheetTitle>
+                </SheetHeader>
+                {checkChoice.counts.map((c) => (
+                  <button type="button"
+                    className={cn("flex min-h-12 w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm", themeClasses.border, themeClasses.bgSurface, themeClasses.textHighlight)}
+                    key={c.id}
+                    disabled={!checkChoice.canExplain}
+                    onClick={() => setExplainId(c.id)}
+                  >
+                    <span>{c.date}</span>
+                    <span className="font-semibold tabular-nums">
+                      {currencySymbol}
+                      {Math.abs(c.remaining).toFixed(2)} short
+                    </span>
+                  </button>
+                ))}
+                <Button
+                  className="wallet-primary min-h-12 w-full rounded-xl"
+                  onClick={checkChoice.separate}
+                >
+                  Separate purchase
+                </Button>
+              </div>
+            </SheetContent>
+          </Sheet>
+        )}
+        {checkChoice && explainId && (
+          <WalletCountReceipt
+            accountId={checkChoice.accountId}
+            checkId={explainId}
+            currency={selectedAccount?.currency}
+            open
+            canExplain
+            prefill={checkChoice.prefill}
+            onExplained={checkChoice.complete}
+            onOpenChange={(open) => {
+              if (!open) setExplainId(null);
+            }}
+          />
+        )}
         <CalculatorDialog
           open={showCalculator}
           onOpenChange={setShowCalculator}

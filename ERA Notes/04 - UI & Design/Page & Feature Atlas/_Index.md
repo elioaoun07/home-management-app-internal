@@ -65,6 +65,7 @@ tags:
 | `g-tag`          | `/g/[tag]`        | [[g-tag]]          |
 | `g-drinks-admin` | `/g/drinks-admin` | [[g-drinks-admin]] |
 | `expense-drafts` | `/expense/drafts` | [[expense-drafts]] |
+| `wallet-gap-review` | `/expense/wallet/[accountId]` · `/quick-expense/wallet/[accountId]` | [[wallet-gap-review]] |
 | `outfits`        | `/outfits`        | [[outfits]]        |
 | `trips`          | `/trips`          | [[trips]]          |
 | `activity-log`   | `/activity-log`   | [[activity-log]]   |

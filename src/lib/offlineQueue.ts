@@ -11,7 +11,7 @@ const MAX_PAYLOAD_SIZE = 64 * 1024; // 64KB
 
 export interface OfflineOperation {
   id: string;
-  feature: "transaction" | "item" | "hub-message" | "subtask" | "recurring" | "trip" | "fitness";
+  feature: "transfer" | "transaction" | "item" | "hub-message" | "subtask" | "recurring" | "trip" | "fitness";
   operation:
     | "create"
     | "update"
@@ -114,7 +114,7 @@ export async function addToQueue(op: QueueableOperation): Promise<string> {
 
   // Duplicate detection: for "update" operations targeting the same endpoint,
   // replace the existing queued operation instead of adding a duplicate
-  if (op.operation === "update" && op.endpoint) {
+  if (op.feature !== "transfer" && op.operation === "update" && op.endpoint) {
     try {
       const existing = await findPendingOperation(
         op.feature,
@@ -131,6 +131,7 @@ export async function addToQueue(op: QueueableOperation): Promise<string> {
   }
 
   if (useMemoryFallback) {
+    if (op.feature === "transaction" || op.feature === "transfer" || op.endpoint === "/api/hub/wallet") throw new Error("Cannot save the pending Wallet operation on this device");
     if (memoryQueue.length >= MAX_QUEUE_SIZE) {
       throw new Error("Too many pending changes. Please connect to sync.");
     }
@@ -171,7 +172,8 @@ export async function addToQueue(op: QueueableOperation): Promise<string> {
         const tx = db.transaction(STORE_NAME, "readwrite");
         const store = tx.objectStore(STORE_NAME);
         const addReq = store.add(operation);
-        addReq.onsuccess = () => resolve();
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error("Pending write aborted"));
         addReq.onerror = () => reject(addReq.error);
       });
     } finally {
@@ -180,6 +182,10 @@ export async function addToQueue(op: QueueableOperation): Promise<string> {
 
     return operation.id;
   } catch (err) {
+    if (op.feature === "transaction" || op.feature === "transfer" || op.endpoint === "/api/hub/wallet") {
+      offlinePendingActions.decrement();
+      throw err;
+    }
     // Fall back to memory — the increment already happened above
     if (!useMemoryFallback) {
       useMemoryFallback = true;
@@ -194,32 +200,38 @@ export async function addToQueue(op: QueueableOperation): Promise<string> {
 }
 
 export async function removeFromQueue(id: string): Promise<void> {
-  if (useMemoryFallback) {
-    memoryQueue = memoryQueue.filter((op) => op.id !== id);
+  const removeFromMemory = () => {
+    const at = memoryQueue.findIndex(op => op.id === id);
+    if (at === -1) return;
+    memoryQueue.splice(at, 1);
     offlinePendingActions.decrement();
     notifyQueueChanged();
-    return;
-  }
-
+  };
+  if (useMemoryFallback) { removeFromMemory(); return; }
   try {
     const db = await openDB();
     try {
-      await new Promise<void>((resolve, reject) => {
+      const removed = await new Promise<boolean>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, "readwrite");
         const store = tx.objectStore(STORE_NAME);
-        const deleteReq = store.delete(id);
-        deleteReq.onsuccess = () => resolve();
-        deleteReq.onerror = () => reject(deleteReq.error);
+        const exists = store.getKey(id);
+        let found = false;
+        exists.onsuccess = () => {
+          found = exists.result !== undefined;
+          if (found) store.delete(id);
+        };
+        tx.oncomplete = () => resolve(found);
+        tx.onabort = () => reject(tx.error ?? new Error("Pending removal aborted"));
       });
+      if (removed) {
+        offlinePendingActions.decrement();
+        notifyQueueChanged();
+      }
     } finally {
       db.close();
     }
-    offlinePendingActions.decrement();
-    notifyQueueChanged();
   } catch {
-    memoryQueue = memoryQueue.filter((op) => op.id !== id);
-    offlinePendingActions.decrement();
-    notifyQueueChanged();
+    removeFromMemory();
   }
 }
 
@@ -426,7 +438,7 @@ export async function removeStaleOperations(
   const allOps = await getAllPending();
   // Workout logs are never aged out: a session logged offline for a weekend
   // must still reach the server (replay is idempotent by op id).
-  const stale = allOps.filter((op) => !op.reviewRequired && op.feature !== "fitness" && op.createdAt < cutoff);
+  const stale = allOps.filter((op) => !op.reviewRequired && op.feature !== "transaction" && op.feature !== "fitness" && op.feature !== "transfer" && op.endpoint !== "/api/hub/wallet" && op.createdAt < cutoff);
 
   for (const op of stale) {
     await removeFromQueue(op.id);

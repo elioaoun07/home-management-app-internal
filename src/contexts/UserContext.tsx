@@ -3,6 +3,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 
 type UserData = {
+  id: string;
   name: string;
   email: string;
   avatarUrl?: string;

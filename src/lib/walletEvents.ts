@@ -12,6 +12,7 @@
  *
  * Pure: the route does the reads and authorization, this decides the rows.
  */
+import { classifyDraft } from "@/lib/walletCash";
 import { getTransferDeltas, type AccountType } from "@/lib/balance-utils";
 
 export type WalletFilter = "all" | "expenses" | "transfers" | "checks";
@@ -29,11 +30,20 @@ export const WALLET_FILTERS: WalletFilter[] = [
   "checks",
 ];
 
-/** Manual balance checkpoints: the anchor rows the balance model relies on. */
+export const OBSERVATION_CHANGE_TYPES = [
+  "cash_observed",
+  "cash_matched",
+  "cash_observation_undone",
+] as const;
+
+export const isObservationChange = (type: string) =>
+  OBSERVATION_CHANGE_TYPES.some(change => change === type);
+
 export const CHECK_CHANGE_TYPES = [
   "initial_set",
   "manual_set",
   "manual_adjustment",
+  ...OBSERVATION_CHANGE_TYPES,
 ] as const;
 
 /**
@@ -73,6 +83,9 @@ export interface TransactionRow {
   date: string;
   amount: number | string;
   description: string | null;
+  is_draft?: boolean;
+  scheduled_date?: string | null;
+  wallet_cash_status?: "paid" | "review" | null;
   is_debt_return?: boolean | null;
   inserted_at?: string | null;
   account_id?: string | null;
@@ -133,6 +146,8 @@ export interface TransferRow {
   fee_amount: number | string | null;
   returned_amount: number | string | null;
   household_link_id: string | null;
+  return_of?: string | null;
+  last_operation_id?: string | null;
   created_at: string;
   updated_at: string;
   from_account: TransferAccountJoin | TransferAccountJoin[] | null;
@@ -140,6 +155,7 @@ export interface TransferRow {
 }
 
 export interface HistoryRow {
+  user_id?: string;
   id: string;
   change_type: string;
   previous_balance: number | string;
@@ -180,6 +196,8 @@ export interface WalletTransfer {
   fee_amount: number;
   returned_amount: number;
   household_link_id: string | null;
+  return_of?: string | null;
+  last_operation_id?: string | null;
   created_at: string;
   updated_at: string;
   is_owner: boolean;
@@ -190,6 +208,9 @@ export interface WalletEvent {
   /** Stable across pages: kind prefix + record id. */
   key: string;
   kind: WalletEventKind;
+  paidDraft?: boolean;
+  checkId?: string;
+  statementLabel?: string;
   /** Local effective date (yyyy-MM-dd) the event is grouped under. */
   date: string;
   /** Tie-break within a day, newest first. */
@@ -248,6 +269,7 @@ export function transactionEvent(
   const description = row.description ?? "";
   return {
     key: `tx:${row.id}`,
+    paidDraft: row.is_draft === true,
     kind: adds ? "income" : "expense",
     date: row.date,
     at: row.inserted_at ?? `${row.date}T00:00:00Z`,
@@ -301,11 +323,13 @@ export function formatWalletTransfer(
   const to = one(row.to_account);
   const viewerIsParty =
     row.user_id === viewerId || row.recipient_user_id === viewerId;
+  const showFrom = !!from && (viewerIsParty || from.user_id === viewerId || from.is_public === true);
+  const showTo = !!to && (viewerIsParty || to.user_id === viewerId || to.is_public === true);
   return {
     id: row.id,
     user_id: row.user_id,
-    from_account_id: row.from_account_id,
-    to_account_id: row.to_account_id,
+    from_account_id: showFrom ? row.from_account_id : "",
+    to_account_id: showTo ? row.to_account_id : "",
     from_account_name: visibleName(from, viewerId, viewerIsParty),
     to_account_name: visibleName(to, viewerId, viewerIsParty),
     from_account_type: (from?.type as AccountType) || "expense",
@@ -317,13 +341,15 @@ export function formatWalletTransfer(
     amount: num(row.amount),
     to_amount: row.to_amount == null ? null : num(row.to_amount),
     exchange_rate: row.exchange_rate == null ? null : num(row.exchange_rate),
-    description: row.description ?? "",
+    description: showFrom && showTo ? row.description ?? "" : "",
     date: row.date,
     transfer_type: row.transfer_type || "self",
     recipient_user_id: row.recipient_user_id,
     fee_amount: num(row.fee_amount),
     returned_amount: num(row.returned_amount),
     household_link_id: row.household_link_id,
+    return_of: row.return_of,
+    last_operation_id: row.last_operation_id,
     created_at: row.created_at,
     updated_at: row.updated_at,
     is_owner: row.user_id === viewerId,
@@ -368,13 +394,14 @@ export function historyEvent(
   account: WalletAccountRef,
   kind: "check" | "other",
 ): WalletEvent {
-  const change = num(row.change_amount);
+  const observation = isObservationChange(row.change_type);
+  const change = observation ? 0 : num(row.change_amount);
   const newBalance = num(row.new_balance);
   const expected =
     row.expected_balance == null ? null : num(row.expected_balance);
   // A check stores what the owner expected and the difference they counted.
   const counted =
-    row.is_reconciliation && expected != null
+    row.is_reconciliation && expected != null && (!observation || row.change_type === "cash_observed")
       ? Math.round((expected + num(row.discrepancy_amount)) * 100) / 100
       : null;
   return {
@@ -394,7 +421,7 @@ export function historyEvent(
         expected,
         counted,
         note: row.discrepancy_explanation,
-        is_match: Math.abs(change) < 0.005,
+        is_match: observation ? row.change_type === "cash_matched" : Math.abs(change) < 0.005,
       },
     }),
   };
@@ -425,6 +452,7 @@ export function buildWalletEvents({
 
   if (filter === "all" || filter === "expenses") {
     for (const row of transactions) {
+      if (row.is_draft && classifyDraft({ ...row, scheduled_date: row.scheduled_date ?? null }, account.type) !== "paid") continue;
       const event = transactionEvent(row, account, viewerId);
       if (filter === "expenses" && event.kind !== "expense") continue;
       add(event);
@@ -462,12 +490,14 @@ export function buildWalletEvents({
 /** Group by local effective date, newest day first. */
 export function groupWalletEvents(
   events: WalletEvent[],
+  dateFor: (event: WalletEvent) => string = event => event.date,
 ): Array<{ date: string; events: WalletEvent[]; total: number | null }> {
   const days = new Map<string, WalletEvent[]>();
   for (const event of events) {
-    const list = days.get(event.date) ?? [];
+    const date = dateFor(event);
+    const list = days.get(date) ?? [];
     list.push(event);
-    days.set(event.date, list);
+    days.set(date, list);
   }
   return [...days.entries()]
     .sort(([a], [b]) => b.localeCompare(a))

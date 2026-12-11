@@ -43,6 +43,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
 
+  const {data: receipt} = await supabase.from("transfers").select("id").eq("id",parsed.data.transfer_id)
+    .eq("recipient_user_id",user.id).eq("transfer_type","household").is("deleted_at",null).maybeSingle();
+  if (!receipt) return NextResponse.json({error:"Transfer unavailable"},{status:404});
+
   const { error } = await supabase
     .from("transfer_acknowledgements")
     .upsert(

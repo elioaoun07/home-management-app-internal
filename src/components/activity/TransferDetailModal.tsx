@@ -1,12 +1,15 @@
 "use client";
 
-import {
-  SaveIcon,
-  Trash2Icon,
-  XIcon,
-} from "@/components/icons/FuturisticIcons";
+import { SaveIcon, Trash2Icon } from "@/components/icons/FuturisticIcons";
+import HandoffActions from "./HandoffActions";
 import BlurredAmount from "@/components/ui/BlurredAmount";
-import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/shared/Sheet";
+import { cn } from "@/lib/utils";
 import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
 import {
@@ -14,12 +17,12 @@ import {
   useUpdateTransfer,
   type Transfer,
 } from "@/features/transfers/hooks";
+import { useHouseholdMembers } from "@/hooks/useHouseholdMembers";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
 import { getCurrencySymbol } from "@/lib/currency";
 import { isToday, isYesterday, yyyyMmDd } from "@/lib/utils/date";
 import { ArrowRight } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
 
 type EditField = "date" | "description" | null;
 
@@ -35,9 +38,35 @@ export default function TransferDetailModal({
   currentUserId,
 }: Props) {
   const themeClasses = useThemeClasses();
-  const [isClosing, setIsClosing] = useState(false);
+  const { data: household } = useHouseholdMembers();
+  const partnerName =
+    household?.members.find((member) => !member.isCurrentUser)?.displayName ||
+    "Partner";
+  const viewer = household?.currentUserId ?? currentUserId;
+  function endpointLabel(id: string | null) {
+    const mine =
+      id === viewer ||
+      (!viewer &&
+        id ===
+          (transfer.is_recipient
+            ? transfer.recipient_user_id
+            : transfer.user_id));
+    return (
+      <span
+        className={
+          mine === themeClasses.isPink ? "text-pink-400" : "text-blue-400"
+        }
+      >
+        {mine ? "You" : partnerName}
+      </span>
+    );
+  }
+  const [relatedReceipt, setRelatedReceipt] = useState<Transfer | null>(null);
   const [editingField, setEditingField] = useState<EditField>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
+  const detailRow = cn(
+    "flex min-h-11 items-center justify-between gap-3 rounded-xl px-3 py-2",
+    themeClasses.surfaceBg,
+  );
 
   const isOwner = transfer.is_owner;
   const isHousehold = transfer.transfer_type === "household";
@@ -46,15 +75,13 @@ export default function TransferDetailModal({
   const fromSymbol = getCurrencySymbol(transfer.from_account_currency);
   const isConversion = transfer.to_amount != null;
 
-  const updateMutation = useUpdateTransfer();
-  const deleteMutation = useDeleteTransfer();
+  const updateMutation = useUpdateTransfer(transfer);
+  const deleteMutation = useDeleteTransfer(transfer);
 
   const [formData, setFormData] = useState({
     amount: transfer.amount.toString(),
     description: transfer.description || "",
     date: transfer.date,
-    fee_amount: transfer.fee_amount.toString(),
-    returned_amount: transfer.returned_amount.toString(),
   });
 
   const humanDate = (dateStr: string) => {
@@ -70,126 +97,105 @@ export default function TransferDetailModal({
     return exact;
   };
 
-  const handleClose = useCallback(() => {
-    setIsClosing(true);
-    setTimeout(onClose, 250);
-  }, [onClose]);
-
   const handleSave = () => {
-    setIsClosing(true);
-    setTimeout(() => {
-      onClose();
-      updateMutation.mutate(
-        {
-          id: transfer.id,
-          amount: parseFloat(formData.amount),
-          description: formData.description || undefined,
-          date: formData.date,
-          fee_amount: parseFloat(formData.fee_amount) || 0,
-          returned_amount: parseFloat(formData.returned_amount) || 0,
-        },
-      );
-    }, 200);
+    onClose();
+    updateMutation.mutate({
+      id: transfer.id,
+      expected_updated_at: transfer.updated_at,
+      amount: parseFloat(formData.amount),
+      description: formData.description || undefined,
+      date: formData.date,
+    });
   };
 
   const handleDelete = () => {
     if (!confirm("Delete this transfer?")) return;
-    setIsClosing(true);
-    setTimeout(() => {
-      onClose();
-      // useDeleteTransfer toasts the outcome with a working Undo.
-      deleteMutation.mutate(transfer.id);
-    }, 200);
+    onClose();
+    deleteMutation.mutate(transfer.id);
   };
 
-  // Lock body scroll
-  useEffect(() => {
-    const originalStyle = window.getComputedStyle(document.body).overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = originalStyle;
-    };
-  }, []);
+  if (relatedReceipt)
+    return (
+      <TransferDetailModal
+        key={relatedReceipt.id}
+        transfer={relatedReceipt}
+        currentUserId={currentUserId}
+        onClose={() => setRelatedReceipt(null)}
+      />
+    );
 
-  if (typeof document === "undefined") return null;
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[9999] flex items-end md:items-center justify-center overflow-hidden"
-      onClick={handleClose}
-      style={{
-        animation: isClosing
-          ? "modalBackdropFadeOut 0.25s ease-in forwards"
-          : "modalBackdropFadeIn 0.2s ease-out forwards",
+  return (
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
       }}
     >
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        style={{
-          animation: isClosing
-            ? "modalBackdropFadeOut 0.25s ease-in forwards"
-            : "modalBackdropFadeIn 0.2s ease-out forwards",
-        }}
-      />
-
-      {/* Modal Panel */}
-      <div
-        className={`relative w-full max-w-md md:max-w-lg ${themeClasses.modalBg} rounded-t-3xl md:rounded-2xl shadow-2xl flex flex-col neo-glow`}
-        style={{
-          maxHeight: "calc(100vh - 120px)",
-          animation: isClosing
-            ? "modalSlideDown 0.25s cubic-bezier(0.4, 0, 1, 1) forwards"
-            : "modalSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards",
-        }}
-        onClick={(e) => e.stopPropagation()}
+      <SheetContent
+        side="bottom"
+        aria-describedby={undefined}
+        className={cn(
+          "z-[10050] mx-auto flex max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-t-3xl px-0 pb-0 sm:max-w-lg sm:rounded-t-3xl [&>button:last-child]:top-2 [&>button:last-child]:right-2 [&>button:last-child]:grid [&>button:last-child]:size-11 [&>button:last-child]:place-items-center [&>button:last-child]:rounded-xl",
+          themeClasses.bgPage,
+          themeClasses.border,
+          themeClasses.text,
+        )}
       >
-        {/* Drag Handle */}
-        <div className="flex justify-center pt-3 pb-1">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
-        </div>
-
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 pb-3">
-          <h2 className="text-lg font-semibold text-white">
-            {isOwner ? "Transfer Details" : "View Transfer"}
-          </h2>
-          <button
-            onClick={handleClose}
-            className={`p-2 rounded-lg ${themeClasses.hoverBgSubtle} transition-colors`}
+        <SheetHeader className="shrink-0 px-4 pt-4 pb-3 pr-16">
+          <SheetTitle
+            className={cn(
+              "break-words text-xl font-semibold",
+              themeClasses.text,
+            )}
           >
-            <XIcon
-              className={`w-5 h-5 ${themeClasses.headerText} ${themeClasses.iconGlow}`}
-            />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div
-          ref={contentRef}
-          className="px-4 pb-4 space-y-3 flex-1 overflow-y-auto overscroll-contain"
-        >
+            {isHousehold
+              ? transfer.is_owner
+                ? `To ${partnerName}`
+                : transfer.is_recipient
+                  ? `From ${partnerName}`
+                  : "Transfer"
+              : "Transfer details"}
+          </SheetTitle>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {/* Amount */}
           <div className="text-center py-3">
             {isOwner ? (
-              <div className="relative inline-flex items-center">
-                <span className="absolute left-2 text-3xl font-bold text-cyan-400/70">
+              <div
+                className={cn(
+                  "inline-flex max-w-full items-center gap-2 rounded-2xl border px-4",
+                  themeClasses.formControlBg,
+                )}
+              >
+                <span
+                  className={cn(
+                    "shrink-0 text-2xl font-semibold",
+                    themeClasses.textHighlight,
+                  )}
+                >
                   {fromSymbol}
                 </span>
                 <Input
                   type="text"
                   inputMode="decimal"
-                  step="0.01"
-                  min="0"
+                  aria-label="Transfer amount"
                   value={formData.amount}
                   onChange={(e) =>
                     setFormData({ ...formData, amount: e.target.value })
                   }
-                  className="text-center text-4xl font-bold bg-transparent border-none focus:ring-0 text-cyan-400 w-44 pl-8 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className={cn(
+                    "h-14 w-36 max-w-full border-0 bg-transparent p-0 text-center text-3xl font-semibold tabular-nums shadow-none md:text-3xl",
+                    themeClasses.text,
+                  )}
                 />
               </div>
             ) : (
-              <p className="text-4xl font-bold text-cyan-400">
+              <p
+                className={cn(
+                  "break-words text-4xl font-semibold tabular-nums",
+                  themeClasses.textHighlight,
+                )}
+              >
                 <BlurredAmount>
                   {fromSymbol}
                   {transfer.amount.toFixed(2)}
@@ -199,17 +205,23 @@ export default function TransferDetailModal({
           </div>
 
           {/* Accounts (read-only) */}
-          <div className="flex items-center justify-center gap-3 py-2">
-            <div className="text-center">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 py-1">
+            <div className="min-w-0 break-words text-center">
               <p className={`text-xs ${themeClasses.textMuted}`}>From</p>
               <p className={`text-sm font-medium ${themeClasses.text}`}>
+                {isHousehold && (
+                  <>{endpointLabel(transfer.from_account_user_id)} · </>
+                )}
                 {transfer.from_account_name}
               </p>
             </div>
-            <ArrowRight className="w-5 h-5 text-slate-400/60" />
-            <div className="text-center">
+            <ArrowRight className={cn("size-4", themeClasses.textMuted)} />
+            <div className="min-w-0 break-words text-center">
               <p className={`text-xs ${themeClasses.textMuted}`}>To</p>
               <p className={`text-sm font-medium ${themeClasses.text}`}>
+                {isHousehold && (
+                  <>{endpointLabel(transfer.to_account_user_id)} · </>
+                )}
                 {transfer.to_account_name}
               </p>
             </div>
@@ -217,20 +229,6 @@ export default function TransferDetailModal({
 
           {/* Fields */}
           <div className="space-y-1">
-            {/* Type badge */}
-            <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/5">
-              <span className={`text-sm ${themeClasses.textMuted}`}>Type</span>
-              <span
-                className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                  isHousehold
-                    ? "bg-purple-500/20 text-purple-300"
-                    : "bg-cyan-500/20 text-cyan-300"
-                }`}
-              >
-                {isHousehold ? "Household" : "Self"}
-              </span>
-            </div>
-
             {/* Date Row */}
             <div>
               <button
@@ -239,7 +237,11 @@ export default function TransferDetailModal({
                   setEditingField(editingField === "date" ? null : "date")
                 }
                 disabled={!isOwner}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-xl bg-white/5 transition-colors ${isOwner ? "hover:bg-white/8 active:scale-[0.99]" : ""}`}
+                className={cn(
+                  "w-full text-left",
+                  detailRow,
+                  isOwner && themeClasses.hoverBgSubtle,
+                )}
               >
                 <span className={`text-sm ${themeClasses.textMuted}`}>
                   Date
@@ -250,7 +252,11 @@ export default function TransferDetailModal({
                   </span>
                   {isOwner && (
                     <span
-                      className={`text-white/30 transition-transform ${editingField === "date" ? "rotate-90" : ""}`}
+                      className={cn(
+                        "transition-transform",
+                        themeClasses.textMuted,
+                        editingField === "date" && "rotate-90",
+                      )}
                     >
                       ›
                     </span>
@@ -258,7 +264,12 @@ export default function TransferDetailModal({
                 </div>
               </button>
               {editingField === "date" && (
-                <div className="mt-2 p-3 rounded-xl bg-slate-800/95 border border-white/10 animate-in fade-in slide-in-from-top-1 duration-150">
+                <div
+                  className={cn(
+                    "mt-2 rounded-xl border p-2",
+                    themeClasses.formControlBg,
+                  )}
+                >
                   <Calendar
                     mode="single"
                     selected={new Date(formData.date + "T00:00:00")}
@@ -276,7 +287,7 @@ export default function TransferDetailModal({
 
             {/* Conversion: both legs in their own currency */}
             {isConversion && (
-              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/5">
+              <div className={detailRow}>
                 <span className={`text-sm ${themeClasses.textMuted}`}>
                   Received
                 </span>
@@ -285,7 +296,9 @@ export default function TransferDetailModal({
                     {getCurrencySymbol(transfer.to_account_currency)}
                     {Number(transfer.to_amount).toFixed(2)}
                     {transfer.exchange_rate != null && (
-                      <span className={`ml-2 text-xs ${themeClasses.textMuted}`}>
+                      <span
+                        className={`ml-2 text-xs ${themeClasses.textMuted}`}
+                      >
                         @ {Number(transfer.exchange_rate).toFixed(4)}
                       </span>
                     )}
@@ -296,19 +309,24 @@ export default function TransferDetailModal({
 
             {/* Description */}
             {isOwner ? (
-              <div className="px-4 py-3 rounded-xl bg-white/5">
+              <div className={cn("rounded-xl", themeClasses.surfaceBg)}>
                 <input
                   type="text"
                   value={formData.description}
                   onChange={(e) =>
                     setFormData({ ...formData, description: e.target.value })
                   }
-                  placeholder="Add note..."
-                  className={`w-full bg-transparent text-sm ${themeClasses.text} focus:outline-none placeholder:text-white/30`}
+                  aria-label="Transfer note"
+                  placeholder="Add note"
+                  className={cn(
+                    "min-h-11 w-full rounded-xl bg-transparent px-3 text-base",
+                    themeClasses.text,
+                    themeClasses.placeholder,
+                  )}
                 />
               </div>
             ) : transfer.description ? (
-              <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/5">
+              <div className={detailRow}>
                 <span className={`text-sm ${themeClasses.textMuted}`}>
                   Note
                 </span>
@@ -318,104 +336,65 @@ export default function TransferDetailModal({
               </div>
             ) : null}
 
-            {/* Household-specific fields */}
-            {isHousehold && (
-              <>
-                {/* Fee Amount */}
-                <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/5">
-                  <span className={`text-sm ${themeClasses.textMuted}`}>
-                    Fee
-                  </span>
-                  {isOwner ? (
-                    <Input
-                      type="text"
-                      inputMode="decimal"
-                      step="0.01"
-                      min="0"
-                      value={formData.fee_amount}
-                      onChange={(e) =>
-                        setFormData({ ...formData, fee_amount: e.target.value })
-                      }
-                      className="w-24 text-right text-sm bg-transparent border-none focus:ring-0 text-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    />
-                  ) : (
-                    <BlurredAmount blurIntensity="sm">
-                      <span
-                        className={`text-sm font-medium ${themeClasses.text}`}
-                      >
-                        {fromSymbol}
-                        {transfer.fee_amount.toFixed(2)}
-                      </span>
-                    </BlurredAmount>
+            {isHousehold &&
+              (transfer.fee_amount > 0 || transfer.returned_amount > 0) && (
+                <div className={themeClasses.textMuted}>
+                  {transfer.returned_amount > 0 && (
+                    <p>
+                      Returned {fromSymbol}
+                      {transfer.returned_amount.toFixed(2)}
+                    </p>
+                  )}
+                  {transfer.fee_amount > 0 && (
+                    <p>
+                      Recorded fee {fromSymbol}
+                      {transfer.fee_amount.toFixed(2)}
+                    </p>
                   )}
                 </div>
-
-                {/* Returned Amount */}
-                <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-white/5">
-                  <span className={`text-sm ${themeClasses.textMuted}`}>
-                    Returned
-                  </span>
-                  {isOwner ? (
-                    <Input
-                      type="text"
-                      inputMode="decimal"
-                      step="0.01"
-                      min="0"
-                      value={formData.returned_amount}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          returned_amount: e.target.value,
-                        })
-                      }
-                      className="w-24 text-right text-sm bg-transparent border-none focus:ring-0 text-white [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    />
-                  ) : (
-                    <BlurredAmount blurIntensity="sm">
-                      <span
-                        className={`text-sm font-medium ${themeClasses.text}`}
-                      >
-                        {fromSymbol}
-                        {transfer.returned_amount.toFixed(2)}
-                      </span>
-                    </BlurredAmount>
-                  )}
-                </div>
-              </>
+              )}
+            {isHousehold && (transfer.is_owner || transfer.is_recipient) && (
+              <HandoffActions transfer={transfer} onOpen={setRelatedReceipt} />
             )}
           </div>
         </div>
 
-        {/* Footer */}
-        {isOwner ? (
-          <div className="p-4 pt-2 flex gap-3 border-t border-white/5">
-            <Button
+        {isOwner && (
+          <div
+            className={cn(
+              "grid shrink-0 grid-cols-2 gap-2 border-t px-4 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom))]",
+              themeClasses.border,
+            )}
+          >
+            <button
+              type="button"
               onClick={handleDelete}
               disabled={deleteMutation.isPending}
-              variant="outline"
-              className="flex-1 h-11 shadow-[0_0_0_1px_rgba(239,68,68,0.3)_inset] text-red-400 hover:bg-red-500/10 hover:shadow-[0_0_0_1px_rgba(239,68,68,0.5)_inset]"
+              className={cn(
+                "flex min-h-11 items-center justify-center gap-2 rounded-xl border text-sm font-medium",
+                themeClasses.border,
+                themeClasses.textMuted,
+                themeClasses.hoverBgSubtle,
+              )}
             >
-              <Trash2Icon className="w-4 h-4 mr-2" />
-              {deleteMutation.isPending ? "..." : "Delete"}
-            </Button>
-            <Button
+              <Trash2Icon className="size-4" />{" "}
+              {deleteMutation.isPending ? "Deleting…" : "Delete"}
+            </button>
+            <button
+              type="button"
               onClick={handleSave}
               disabled={updateMutation.isPending}
-              className="flex-1 h-11 neo-gradient"
+              className={cn(
+                "flex min-h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold",
+                "wallet-primary",
+              )}
             >
-              <SaveIcon className="w-4 h-4 mr-2" />
-              {updateMutation.isPending ? "..." : "Save"}
-            </Button>
-          </div>
-        ) : (
-          <div className="p-4 pt-2 border-t border-white/5">
-            <p className={`text-center ${themeClasses.textMuted} text-xs`}>
-              👀 Viewing partner&apos;s transfer
-            </p>
+              <SaveIcon className="size-4" />{" "}
+              {updateMutation.isPending ? "Saving…" : "Save"}
+            </button>
           </div>
         )}
-      </div>
-    </div>,
-    document.body,
+      </SheetContent>
+    </Sheet>
   );
 }

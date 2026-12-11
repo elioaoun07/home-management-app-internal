@@ -5,6 +5,9 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 // Types for balance history
 export type BalanceChangeType =
+  | "cash_observed"
+  | "cash_matched"
+  | "cash_observation_undone"
   | "initial_set"
   | "manual_set"
   | "manual_adjustment"
@@ -234,6 +237,12 @@ export function getChangeTypeInfo(changeType: BalanceChangeType): {
   colorClass: string;
 } {
   switch (changeType) {
+    case "cash_observed":
+      return { label: "Cash counted", icon: "receipt", colorClass: "text-cyan-400" };
+    case "cash_matched":
+      return { label: "Marked as matching", icon: "check", colorClass: "text-cyan-400" };
+    case "cash_observation_undone":
+      return { label: "Count undone", icon: "rotate-ccw", colorClass: "text-cyan-400" };
     case "initial_set":
       return {
         label: "Initial Balance",

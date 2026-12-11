@@ -26,9 +26,12 @@ export interface SyncResult {
 
 // Query key map: feature → relevant React Query keys to invalidate
 export const FEATURE_QUERY_KEYS: Record<string, string[][]> = {
+  transfer: [["transfers"], ["balance-history"], ["account-balance"], ["accounts"], ["my-accounts"], ["analytics"], ["transactions"], ["transactions-today"]],
   transaction: [
     ["transactions"],
     ["transactions-today"],
+    ["balance-history"],
+    ["analytics"],
     ["account-balance"],
     ["accounts"],
     ["dashboard-stats"],
@@ -159,7 +162,7 @@ class OfflineSyncEngine {
       // Cancel create+delete pairs (user created then deleted same entity offline)
       const allOps = await getAllPending();
       const createOps = allOps.filter(
-        (op) => op.operation === "create" && op.tempId && !op.reviewRequired,
+        (op) => op.operation === "create" && op.tempId && !op.reviewRequired && op.feature !== "transaction" && op.feature !== "transfer",
       );
       for (const createOp of createOps) {
         // Look for a delete targeting this tempId's endpoint
@@ -178,10 +181,12 @@ class OfflineSyncEngine {
       }
 
       // Refresh auth token before processing (JWT may have expired while offline)
+      let activeActor: string | undefined;
       try {
         const { supabaseBrowser } = await import("@/lib/supabase/client");
         const supabase = supabaseBrowser();
-        await supabase.auth.getSession();
+        const { data } = await supabase.auth.getSession();
+        activeActor = data.session?.user.id;
       } catch {
         // Auth refresh failed — continue anyway, individual requests may still work
       }
@@ -196,7 +201,8 @@ class OfflineSyncEngine {
       }
 
       for (const op of operations) {
-        if (op.reviewRequired) continue;
+        if (op.reviewRequired || (op.feature === "transfer" && (!activeActor || op.body.actor_id !== activeActor))) continue;
+        if ((op.feature === "transaction" || op.endpoint === "/api/hub/wallet") && op.body.actor_id && op.body.actor_id !== activeActor) continue;
         result.processed++;
         const itemCreate = op.feature === "item" && op.operation === "create" && op.endpoint === "/api/items";
         // Bulk requests carry client ids, so replaying one can never duplicate: no review fence
@@ -211,8 +217,18 @@ class OfflineSyncEngine {
           this.notifyListeners();
         };
 
+        // Older queued purchases have no durable server ID. Their original
+        // dispatch may have committed. Let the owner compare the receipt first.
+        if (op.feature === "transaction" && op.operation === "create" && op.endpoint === "/api/transactions" &&
+            (!op.body.id || op.retryCount >= op.maxRetries)) {
+          await updateQueuedOperation(op.id, { reviewRequired: true, metadata: {label: "Check Wallet History before retrying"} });
+          result.failed++;
+          this.notifyListeners();
+          continue;
+        }
+
         // Check max retries
-        if (op.retryCount >= op.maxRetries && op.feature === "fitness") {
+        if (op.retryCount >= op.maxRetries && (op.feature === "transaction" || op.feature === "fitness" || op.feature === "transfer" || op.endpoint === "/api/hub/wallet")) {
           // Keep the workout input; Fitness shows it for Retry / Discard.
           await updateQueuedOperation(op.id, { reviewRequired: true, metadata: { label: `${op.metadata?.label ?? "Workout"} / Review` } });
           result.failed++;
@@ -250,7 +266,8 @@ class OfflineSyncEngine {
           );
           const response = await safeFetch(op.endpoint, {
             method: op.method,
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(op.feature === "transaction" && typeof op.body.operation_id === "string" && {"Idempotency-Key":op.body.operation_id}),
+              ...(op.endpoint === "/api/hub/wallet" ? {"X-Wallet-Replay":"1"} : {}) },
             // A bulk request carries a whole chunk, so it gets a chunk's budget
             timeoutMs: bulkItems ? 30_000 : 10_000,
             ...(op.method !== "DELETE" || Object.keys(op.body).length > 0
@@ -304,16 +321,19 @@ class OfflineSyncEngine {
             if (keys) {
               this.options.invalidateQueries(keys);
             }
+            if (op.endpoint === "/api/hub/wallet") {
+              this.options.invalidateQueries([...FEATURE_QUERY_KEYS.transaction, [...qk.drafts()]]);
+            }
 
             this.notifyListeners();
-          } else if (op.feature === "fitness" && response.status >= 400 && response.status < 500) {
+          } else if ((["transaction", "transfer", "fitness"].includes(op.feature) || op.endpoint === "/api/hub/wallet") && response.status >= 400 && response.status < 500) {
             // Workout logs are never dropped: a conflict (another device changed
             // the set) or a rejected replay keeps its input for review in
             // Fitness. 401 = expired session → retry on the next pass.
             if (response.status === 401) {
               await updateRetryCount(op.id, op.retryCount + 1);
             } else {
-              const label = op.metadata?.label ?? "Workout";
+              const label = op.metadata?.label ?? op.feature;
               await updateQueuedOperation(op.id, {
                 reviewRequired: true,
                 metadata: { label: `${label} / ${response.status === 409 ? "Conflict" : "Review"}` },
@@ -321,7 +341,7 @@ class OfflineSyncEngine {
             }
             result.failed++;
             result.errors.push({ operationId: op.id, error: `HTTP ${response.status}` });
-            this.options.invalidateQueries(FEATURE_QUERY_KEYS.fitness);
+            this.options.invalidateQueries(FEATURE_QUERY_KEYS[op.feature]);
             this.options.onOperationFailure?.(op, `HTTP ${response.status}`, false);
             this.notifyListeners();
           } else if (response.status >= 400 && response.status < 500) {

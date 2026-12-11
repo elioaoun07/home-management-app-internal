@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-12-07
+updated: 2026-12-10
 type: checklist
 status: active
 owner: Elio
@@ -22,6 +22,8 @@ owner: Elio
 - [ ] **BUD-39** Verify and repair historical duplicate imports — [criteria](<Budget — Master Book.md#bud-39>) _(blocker - S)_
 
 **Money posts exactly once**
+
+Wallet command and phone-fixture evidence is recorded in the [December implementation](<../Plans/Wallet, transfers and Budget chat.md#implementation-and-rollout-10-december>). Owner database and device acceptance remain open.
 
 - [ ] **BUD-90** Post money once per confirm or settle — [criteria](<Budget — Master Book.md#bud-90>) _(blocker - M)_
 - [ ] **BUD-91** Write balances only to accounts the caller may change — [criteria](<Budget — Master Book.md#bud-91>) _(friction - M)_

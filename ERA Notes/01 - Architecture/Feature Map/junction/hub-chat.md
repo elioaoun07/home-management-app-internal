@@ -18,6 +18,7 @@ The Hub is the **top-layer primary interface** for household interactions. Chat 
   - `src/components/hub/ItemChatSheet.tsx`
   - `src/components/hub/AddReminderFromMessageModal.tsx`
   - `src/components/hub/AddTransactionFromMessageModal.tsx`
+  - `src/components/hub/WalletMessageReceipt.tsx`, `src/components/hub/WalletSourceLink.tsx` (payer actions and original message)
   - `src/components/hub/InlineVoiceRecorder.tsx`
   - `src/components/hub/VoiceMessagePlayer.tsx`
   - `src/components/hub/ProductComparisonSheet.tsx`
@@ -27,9 +28,11 @@ The Hub is the **top-layer primary interface** for household interactions. Chat 
   - `src/features/hub/itemLinksHooks.ts`
   - `src/features/hub/chatNotificationPolicy.ts`
   - `src/features/hub/useHubPersistence.ts`
+  - `src/features/hub/useWalletThread.ts` (Wallet settings, receipts and durable retry)
   - `src/features/hub/usePartnerId.ts`
 - **API routes**:
   - `src/app/api/household/` (thread + partner discovery)
+  - `src/app/api/hub/wallet/route.ts` (source access, private capture and shared payer commands)
   - `src/app/api/hub/` (messages — confirm)
 - **DB tables**: `hub_chat_threads`, `hub_messages`, `hub_message_actions`
 

@@ -287,6 +287,7 @@ export async function PATCH(request: NextRequest) {
     .single();
 
   if (updateError) {
+    if (updateError.code === "23505") return NextResponse.json({ error: updateError.message }, { status: 409 });
     console.error("Thread update error:", {
       message: updateError.message,
       details: updateError.details,

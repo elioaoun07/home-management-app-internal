@@ -138,16 +138,22 @@ export default function FuturePaymentsDrawer({
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent
         className={cn(
-          "max-h-[85vh] border-t",
+          "data-[vaul-drawer-direction=bottom]:max-h-[90dvh] border-t pb-[env(safe-area-inset-bottom)] [&>div:first-child]:bg-current/20",
+          themeClasses.textHighlight,
           themeClasses.modalBg,
           themeClasses.border,
         )}
       >
-        <DrawerHeader className="border-b border-white/5 pb-3">
+        <DrawerHeader className={cn("border-b pb-3", themeClasses.border)}>
           <div className="flex items-center justify-between">
-            <DrawerTitle className="text-white flex items-center gap-2">
+            <DrawerTitle
+              className={cn(
+                "flex items-center gap-2",
+                themeClasses.textHighlight,
+              )}
+            >
               <svg
-                className="w-5 h-5 text-blue-400"
+                className={cn("size-5", themeClasses.text)}
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"
@@ -156,29 +162,36 @@ export default function FuturePaymentsDrawer({
                 <rect x="3" y="4" width="18" height="18" rx="2" />
                 <path d="M16 2v4M8 2v4M3 10h18" />
               </svg>
-              Future Payments
+              Scheduled payments
             </DrawerTitle>
             <button
+              aria-label="Close"
               onClick={() => onOpenChange(false)}
-              className="p-2 rounded-lg hover:bg-white/10 transition-colors"
+              className={cn(
+                "grid size-11 place-items-center rounded-xl",
+                themeClasses.text,
+                themeClasses.bgHover,
+              )}
             >
-              <XIcon className="w-5 h-5 text-white/50" />
+              <XIcon className={cn("w-5 h-5", themeClasses.text)} />
             </button>
           </div>
           {/* Summary bar */}
           {payments.length > 0 && (
-            <div className="flex items-center gap-3 mt-2">
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="w-2 h-2 rounded-full bg-red-400" />
-                <span className="text-white/50">{duePayments.length} due</span>
+                <span className="w-2 h-2 rounded-full bg-current" />
+                <span className={themeClasses.text}>
+                  {duePayments.length} due
+                </span>
               </div>
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="w-2 h-2 rounded-full bg-blue-400" />
-                <span className="text-white/50">
+                <span className="w-2 h-2 rounded-full bg-current" />
+                <span className={themeClasses.text}>
                   {upcomingPayments.length} upcoming
                 </span>
               </div>
-              <div className="ml-auto text-xs text-white/30">
+              <div className={cn("ml-auto text-xs", themeClasses.text)}>
                 Total: {currencySymbol}
                 {payments.reduce((s, p) => s + p.amount, 0).toFixed(2)}
               </div>
@@ -186,20 +199,23 @@ export default function FuturePaymentsDrawer({
           )}
         </DrawerHeader>
 
-        <div className="overflow-y-auto p-4 space-y-4 max-h-[60vh]">
+        <div className="overflow-y-auto p-4 space-y-4 min-h-0 overscroll-contain">
           {isLoading ? (
             <div className="space-y-3">
               {[1, 2].map((i) => (
                 <div
                   key={i}
-                  className="h-20 rounded-xl bg-white/5 animate-pulse"
+                  className={cn(
+                    "h-20 rounded-xl animate-pulse",
+                    themeClasses.bgSurface,
+                  )}
                 />
               ))}
             </div>
           ) : payments.length === 0 ? (
             <div className="text-center py-10">
               <svg
-                className="w-12 h-12 mx-auto text-white/10 mb-3"
+                className={cn("w-12 h-12 mx-auto mb-3", themeClasses.text)}
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"
@@ -209,11 +225,8 @@ export default function FuturePaymentsDrawer({
                 <path d="M16 2v4M8 2v4M3 10h18" />
                 <path d="M9 16l2 2 4-4" />
               </svg>
-              <p className="text-white/40 text-sm font-medium">
-                No future payments
-              </p>
-              <p className="text-white/25 text-xs mt-1">
-                Schedule one from the expense form using the Later button
+              <p className={cn("text-sm font-medium", themeClasses.text)}>
+                No scheduled payments
               </p>
             </div>
           ) : (
@@ -221,8 +234,13 @@ export default function FuturePaymentsDrawer({
               {/* Due Now Section */}
               {duePayments.length > 0 && (
                 <div>
-                  <h3 className="text-[11px] font-bold text-red-400 uppercase tracking-widest mb-2 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                  <h3
+                    className={cn(
+                      "mb-2 flex items-center gap-1.5 text-xs font-semibold",
+                      themeClasses.textHighlight,
+                    )}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-current" />
                     Due Now
                   </h3>
                   <div className="space-y-2">
@@ -244,8 +262,13 @@ export default function FuturePaymentsDrawer({
               {/* Upcoming Section */}
               {upcomingPayments.length > 0 && (
                 <div>
-                  <h3 className="text-[11px] font-bold text-blue-400 uppercase tracking-widest mb-2 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+                  <h3
+                    className={cn(
+                      "mb-2 flex items-center gap-1.5 text-xs font-semibold",
+                      themeClasses.text,
+                    )}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-current" />
                     Upcoming
                   </h3>
                   <div className="space-y-2">
@@ -363,18 +386,15 @@ function PaymentCard({
     <div
       className={cn(
         "relative rounded-xl border overflow-hidden transition-all",
-        isDue
-          ? "bg-gradient-to-r from-red-500/8 to-red-500/3 border-red-400/25"
-          : "bg-gradient-to-r from-blue-500/8 to-blue-500/3 border-blue-400/15",
+        isDue ? themeClasses.borderActive : themeClasses.border,
+        "bg-bg-medium",
       )}
     >
       {/* Colored left accent */}
       <div
         className={cn(
           "absolute left-0 top-0 bottom-0 w-1",
-          isDue
-            ? "bg-gradient-to-b from-red-400 to-red-500 animate-pulse"
-            : "bg-gradient-to-b from-blue-400 to-blue-500",
+          isDue ? themeClasses.progressFill : themeClasses.progressBg,
         )}
       />
 
@@ -383,25 +403,44 @@ function PaymentCard({
           {/* Left: details */}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-white font-bold text-base">
+              <span
+                className={cn(
+                  "font-bold text-base",
+                  themeClasses.textHighlight,
+                )}
+              >
                 {currencySymbol}
                 {payment.amount.toFixed(2)}
               </span>
               {isDue && (
-                <Badge className="bg-red-500/20 text-red-300 border-red-400/30 text-[10px] px-1.5 py-0 h-4 font-semibold">
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "px-1.5 py-0 text-xs",
+                    themeClasses.border,
+                    themeClasses.text,
+                  )}
+                >
                   {isPast(scheduledDate) && !isToday(scheduledDate)
                     ? "OVERDUE"
                     : "DUE"}
                 </Badge>
               )}
             </div>
-            <p className="text-sm text-white/60 truncate mt-0.5">
+            <p className={cn("text-sm truncate mt-0.5", themeClasses.text)}>
               {payment.description || "No description"}
             </p>
-            <div className="flex items-center gap-2 mt-1.5 text-[11px] text-white/35">
+            <div
+              className={cn(
+                "mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs",
+                themeClasses.text,
+              )}
+            >
               {payment.category && (
                 <>
-                  <span className="text-white/50">{payment.category.name}</span>
+                  <span className={themeClasses.text}>
+                    {payment.category.name}
+                  </span>
                   <span>•</span>
                 </>
               )}
@@ -416,13 +455,23 @@ function PaymentCard({
             <div className="flex items-center gap-1">
               <button
                 onClick={isEditing ? cancelEditing : startEditing}
-                className="p-1 rounded-md hover:bg-white/10 transition-colors"
+                className={cn(
+                  "grid size-11 place-items-center rounded-lg",
+                  themeClasses.text,
+                  themeClasses.bgHover,
+                )}
                 title={isEditing ? "Cancel edit" : "Edit payment"}
               >
                 {isEditing ? (
-                  <XIcon className="w-3.5 h-3.5 text-white/40" />
+                  <XIcon className={cn("w-3.5 h-3.5", themeClasses.text)} />
                 ) : (
-                  <PencilIcon className="w-3.5 h-3.5 text-white/40 hover:text-white/70" />
+                  <PencilIcon
+                    className={cn(
+                      "w-3.5 h-3.5",
+                      themeClasses.text,
+                      themeClasses.textHover,
+                    )}
+                  />
                 )}
               </button>
             </div>
@@ -430,7 +479,7 @@ function PaymentCard({
               <p
                 className={cn(
                   "text-xs font-semibold",
-                  isDue ? "text-red-400" : "text-blue-400",
+                  isDue ? themeClasses.textHighlight : themeClasses.text,
                 )}
               >
                 {getTimeLabel()}
@@ -441,10 +490,15 @@ function PaymentCard({
 
         {/* Edit form */}
         {isEditing ? (
-          <div className="mt-3 pt-3 border-t border-white/10 space-y-2.5">
+          <div
+            className={cn(
+              "mt-3 pt-3 border-t space-y-2.5",
+              themeClasses.border,
+            )}
+          >
             {/* Amount */}
             <div>
-              <Label className="text-[11px] text-white/40">Amount</Label>
+              <Label className={cn("text-xs", themeClasses.text)}>Amount</Label>
               <Input
                 type="text"
                 inputMode="decimal"
@@ -452,13 +506,17 @@ function PaymentCard({
                 onChange={(e) =>
                   setEditForm({ ...editForm, amount: e.target.value })
                 }
-                className="h-8 text-sm bg-white/5 border-white/15 text-white mt-0.5"
+                className={cn(
+                  "mt-1 min-h-11 text-base",
+                  themeClasses.formControlBg,
+                  themeClasses.textHighlight,
+                )}
               />
             </div>
 
             {/* Scheduled date */}
             <div>
-              <Label className="text-[11px] text-white/40">
+              <Label className={cn("text-xs", themeClasses.text)}>
                 Scheduled Date
               </Label>
               <Input
@@ -467,13 +525,19 @@ function PaymentCard({
                 onChange={(e) =>
                   setEditForm({ ...editForm, scheduled_date: e.target.value })
                 }
-                className="h-8 text-sm bg-white/5 border-white/15 text-white mt-0.5"
+                className={cn(
+                  "mt-1 min-h-11 text-base",
+                  themeClasses.formControlBg,
+                  themeClasses.textHighlight,
+                )}
               />
             </div>
 
             {/* Category */}
             <div>
-              <Label className="text-[11px] text-white/40">Category</Label>
+              <Label className={cn("text-xs", themeClasses.text)}>
+                Category
+              </Label>
               <Select
                 value={editForm.category_id}
                 onValueChange={(v) =>
@@ -484,12 +548,22 @@ function PaymentCard({
                   })
                 }
               >
-                <SelectTrigger className="h-8 text-sm bg-white/5 border-white/15 text-white mt-0.5">
+                <SelectTrigger
+                  className={cn(
+                    "mt-1 min-h-11 text-base",
+                    themeClasses.formControlBg,
+                    themeClasses.textHighlight,
+                  )}
+                >
                   <SelectValue placeholder="Select category" />
                 </SelectTrigger>
                 <SelectContent>
                   {parentCategories.map((cat) => (
-                    <SelectItem key={cat.id} value={cat.id}>
+                    <SelectItem
+                      className="min-h-11"
+                      key={cat.id}
+                      value={cat.id}
+                    >
                       {cat.name}
                     </SelectItem>
                   ))}
@@ -500,19 +574,31 @@ function PaymentCard({
             {/* Subcategory */}
             {subcategories.length > 0 && (
               <div>
-                <Label className="text-[11px] text-white/40">Subcategory</Label>
+                <Label className={cn("text-xs", themeClasses.text)}>
+                  Subcategory
+                </Label>
                 <Select
                   value={editForm.subcategory_id}
                   onValueChange={(v) =>
                     setEditForm({ ...editForm, subcategory_id: v })
                   }
                 >
-                  <SelectTrigger className="h-8 text-sm bg-white/5 border-white/15 text-white mt-0.5">
+                  <SelectTrigger
+                    className={cn(
+                      "mt-1 min-h-11 text-base",
+                      themeClasses.formControlBg,
+                      themeClasses.textHighlight,
+                    )}
+                  >
                     <SelectValue placeholder="Select subcategory" />
                   </SelectTrigger>
                   <SelectContent>
                     {subcategories.map((sub) => (
-                      <SelectItem key={sub.id} value={sub.id}>
+                      <SelectItem
+                        className="min-h-11"
+                        key={sub.id}
+                        value={sub.id}
+                      >
                         {sub.name}
                       </SelectItem>
                     ))}
@@ -523,14 +609,20 @@ function PaymentCard({
 
             {/* Description */}
             <div>
-              <Label className="text-[11px] text-white/40">Description</Label>
+              <Label className={cn("text-xs", themeClasses.text)}>
+                Description
+              </Label>
               <Input
                 value={editForm.description}
                 onChange={(e) =>
                   setEditForm({ ...editForm, description: e.target.value })
                 }
                 placeholder="Optional description"
-                className="h-8 text-sm bg-white/5 border-white/15 text-white mt-0.5"
+                className={cn(
+                  "mt-1 min-h-11 text-base",
+                  themeClasses.formControlBg,
+                  themeClasses.textHighlight,
+                )}
               />
             </div>
 
@@ -542,12 +634,7 @@ function PaymentCard({
                 !editForm.amount ||
                 !editForm.scheduled_date
               }
-              className={cn(
-                "w-full h-8 text-xs font-semibold rounded-lg transition-all",
-                isDue
-                  ? "bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-400/20"
-                  : "bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-400/20",
-              )}
+              className="wallet-primary w-full min-h-11 rounded-xl text-sm font-semibold"
             >
               {updateMutation.isPending ? (
                 <div className="w-3.5 h-3.5 border-2 border-current/30 border-t-current rounded-full animate-spin" />
@@ -566,12 +653,7 @@ function PaymentCard({
               onClick={onConfirm}
               size="sm"
               disabled={isConfirming}
-              className={cn(
-                "flex-1 h-8 text-xs font-semibold rounded-lg transition-all",
-                isDue
-                  ? "bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-400/20"
-                  : "bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-400/20",
-              )}
+              className="wallet-primary flex-1 min-h-11 rounded-xl text-sm font-semibold"
             >
               {isConfirming ? (
                 <svg
@@ -607,10 +689,11 @@ function PaymentCard({
               {isConfirming ? "Confirming..." : "Confirm"}
             </Button>
             <Button
+              aria-label="Delete payment"
               onClick={onDelete}
               size="sm"
               variant="ghost"
-              className="h-8 w-8 p-0 text-red-400/40 hover:text-red-400 hover:bg-red-500/10 rounded-lg"
+              className="size-11 rounded-lg p-0"
             >
               <Trash2Icon className="w-3.5 h-3.5" />
             </Button>

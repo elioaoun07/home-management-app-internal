@@ -116,6 +116,20 @@ describe("classifyHistoryRow", () => {
 describe("buildWalletEvents — BUD-96 mixed history", () => {
   const input = { account: WALLET, viewerId: ME, transactions, transfers, history: audit };
 
+  it("preserves observation gaps as evidence and totals only the real purchase", () => {
+    const cashEvents = [
+      history({ id: "count", change_type: "cash_observed", is_reconciliation: true, expected_balance: 150, discrepancy_amount: -50 }),
+      history({ id: "match", change_type: "cash_matched", is_reconciliation: true, expected_balance: 110, discrepancy_amount: -10 }),
+      history({ id: "undo", change_type: "cash_observation_undone" }),
+    ];
+    const events = buildWalletEvents({ account: WALLET, viewerId: ME, filter: "all",
+      history: cashEvents, transactions: [tx({id:"purchase", amount:40})] });
+    expect(events.find(e => e.key === "h:count")).toMatchObject({ kind: "check", amount: 0, check: { expected: 150, counted: 100, is_match: false } });
+    expect(events.find(e => e.key === "h:match")).toMatchObject({ kind: "check", amount: 0, check: { expected: 110, counted: null, is_match: true } });
+    expect(events.find(e => e.key === "h:undo")).toMatchObject({ kind: "check", amount: 0, check: { counted: null, is_match: false } });
+    expect(groupWalletEvents(events).map(d => d.total)).toEqual([-40]);
+  });
+
   it("Transfers shows exactly the one real transfer", () => {
     const events = buildWalletEvents({ ...input, filter: "transfers" });
     expect(events.map((e) => e.key)).toEqual(["tr:tr-1"]);

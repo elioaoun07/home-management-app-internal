@@ -89,13 +89,7 @@ export function invalidateAccountData(
   // Trip Overview "Total expenses" sums transactions
   queryClient.invalidateQueries({ queryKey: qk.tripSpend() });
 
-  if (accountId) {
-    // Per-account balance widget (eager refetch)
-    queryClient.invalidateQueries({ queryKey: ["account-balance", accountId] });
-    // Balance history chart (no eager refetch — only needed when user opens it)
-    queryClient.invalidateQueries({
-      queryKey: ["balance-history"],
-      refetchType: "none",
-    });
-  }
+  const scope = accountId ? [accountId] : [];
+  queryClient.invalidateQueries({ queryKey: ["account-balance", ...scope] });
+  queryClient.invalidateQueries({ queryKey: ["balance-history", ...scope] });
 }

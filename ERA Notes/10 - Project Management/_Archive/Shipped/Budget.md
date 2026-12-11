@@ -1,6 +1,6 @@
 ---
 created: 2026-11-11
-updated: 2026-12-07
+updated: 2026-12-10
 type: archive
 status: superseded
 owner: Elio
@@ -247,5 +247,9 @@ owner: Elio
 ### BUD-97
 
 - ✅ 2026-12-07 — **BUD-97** Check or correct cash from the Wallet without counting drafts twice — [criteria](<../../Budget/Budget — Master Book.md#bud-97>) (Expected cash + version-checked idempotent check/Undo route: check route (8), walletCash (9), balance GET (1), useWalletCheck (4), WalletCheck (4) tests, typecheck clean, read-only browser pass; owner device UAT pending; atomic write waits on BUD-63)
+
+### BUD-98
+
+- ✅ 2026-12-10 — **BUD-98** Request money from the partner, approved as a household transfer — [criteria](<../../Budget/Budget — Master Book.md#bud-98>) (Request money from partner: wallet_transfer_request() approves via wallet_write_transfer in one transaction; PGlite SQL fixture + 6 route tests + 3 sheet render tests pass; typecheck/lint clean; migration 2026-12-10_transfer-requests.sql and two-phone UAT pending)
 
 ## State log

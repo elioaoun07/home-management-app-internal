@@ -1,13 +1,15 @@
 // src/features/transfers/hooks.ts
 "use client";
 
+import { useUser } from "@/contexts/UserContext";
+import { addToQueue, getAllPending, removeFromQueue } from "@/lib/offlineQueue";
 import { getTransferDeltas } from "@/lib/balance-utils";
 import { invalidateAccountData } from "@/lib/queryInvalidation";
 import { qk } from "@/lib/queryKeys";
 import { OfflineError, safeFetch } from "@/lib/safeFetch";
 import { ToastIcons } from "@/lib/toastIcons";
+import { transferRequestSetup, TransferRequestSetupError } from "@/lib/transferRequestSetup";
 import {
-  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -44,6 +46,8 @@ export interface Transfer {
   fee_amount: number;
   returned_amount: number;
   household_link_id: string | null;
+  return_of?: string | null;
+  last_operation_id?: string | null;
   created_at: string;
   updated_at: string;
   is_owner: boolean;
@@ -53,6 +57,8 @@ export interface Transfer {
 export interface CreateTransferInput {
   /** Idempotency key; assigned by useCreateTransfer when omitted. */
   id?: string;
+  return_of?: string;
+  actor_id?: string;
   from_account_id: string;
   to_account_id: string;
   amount: number;
@@ -66,10 +72,17 @@ export interface CreateTransferInput {
   to_amount?: number;
 }
 
-export type CreateTransferVariables = CreateTransferInput & { id: string };
+export type CreateTransferVariables = CreateTransferInput & {
+  id: string;
+  resumePending?: boolean;
+};
 
 export interface UpdateTransferInput {
   id: string;
+  actor_id?: string;
+  operation_id?: string;
+  expected_updated_at?: string;
+  reverses_operation?: string;
   amount?: number;
   description?: string;
   date?: string;
@@ -80,114 +93,13 @@ export interface UpdateTransferInput {
 
 // Query keys
 export const transferKeys = {
+  handoff: (id: string, viewer: string, before: string) =>
+    ["transfers", "handoff", id, viewer, before] as const,
   all: ["transfers"] as const,
-  list: (filters?: { start?: string; end?: string }) =>
-    [...transferKeys.all, "list", filters] as const,
+  list: (filters?: { start?: string; end?: string }, viewer?: string) =>
+    [...transferKeys.all, "list", filters, viewer] as const,
   detail: (id: string) => [...transferKeys.all, "detail", id] as const,
 };
-
-// --------------- localStorage transfer cache ---------------
-const TR_CACHE_PREFIX = "tr-cache-";
-const TR_CACHE_LATEST_KEY = "tr-cache-latest"; // Stable alias — written for every single-day fetch
-const TR_CACHE_MAX_AGE = 24 * 60 * 60 * 1000; // 24 hours
-
-function getTrCacheKey(start?: string, end?: string) {
-  return `${TR_CACHE_PREFIX}${start || "all"}_${end || "all"}`;
-}
-
-/** Remove oldest date-keyed cache entries when there are more than 7. */
-function cleanupOldTrCaches() {
-  try {
-    const keys = Object.keys(localStorage).filter(
-      (k) => k.startsWith(TR_CACHE_PREFIX) && k !== TR_CACHE_LATEST_KEY,
-    );
-    if (keys.length <= 7) return;
-    const entries = keys
-      .map((k) => {
-        try {
-          return { key: k, ts: JSON.parse(localStorage.getItem(k)!).ts as number };
-        } catch {
-          return { key: k, ts: 0 };
-        }
-      })
-      .sort((a, b) => b.ts - a.ts);
-    entries.slice(7).forEach((e) => localStorage.removeItem(e.key));
-  } catch {
-    /* ignore */
-  }
-}
-
-function readTrCache(
-  start?: string,
-  end?: string,
-): { data: Transfer[]; ts: number } | undefined {
-  try {
-    // Try exact date-range match first
-    const raw = localStorage.getItem(getTrCacheKey(start, end));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Date.now() - parsed.ts > TR_CACHE_MAX_AGE) {
-        localStorage.removeItem(getTrCacheKey(start, end));
-      } else {
-        return parsed;
-      }
-    }
-    // Fallback: for single-day "today" requests with no exact match,
-    // return the latest alias so the user sees last-known data instantly
-    // instead of a skeleton. ts=0 makes RQ treat it as infinitely stale →
-    // triggers an immediate background refetch to get today's real data.
-    const today = new Date().toISOString().split("T")[0];
-    if (start === today && end === today) {
-      const aliasRaw = localStorage.getItem(TR_CACHE_LATEST_KEY);
-      if (aliasRaw) {
-        const parsed = JSON.parse(aliasRaw);
-        if (Date.now() - parsed.ts > TR_CACHE_MAX_AGE) return undefined;
-        return { data: parsed.data, ts: 0 };
-      }
-    }
-    return undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function writeTrCache(
-  start: string | undefined,
-  end: string | undefined,
-  data: Transfer[],
-) {
-  try {
-    const trimmed = data.slice(0, 300);
-    const payload = JSON.stringify({ data: trimmed, ts: Date.now() });
-    localStorage.setItem(getTrCacheKey(start, end), payload);
-    // Also write stable alias for single-day ranges so the next cold start
-    // (new day) can show last-known data instantly while fresh data loads.
-    if (start && end && start === end) {
-      localStorage.setItem(TR_CACHE_LATEST_KEY, payload);
-    }
-    // Prevent localStorage bloat from accumulating old date-keyed entries
-    cleanupOldTrCaches();
-  } catch {
-    /* quota exceeded — ignore */
-  }
-}
-
-/**
- * Sync all in-memory transfer queries to localStorage so mutations
- * (create/update/delete) are reflected in the persistent cache immediately.
- * Call this in mutation onSettled callbacks.
- */
-function syncTrCacheToLocalStorage(queryClient: QueryClient) {
-  const allQueries = queryClient.getQueriesData<Transfer[]>({
-    queryKey: transferKeys.all,
-  });
-  for (const [key, data] of allQueries) {
-    if (data && Array.isArray(key) && key.length >= 3 && key[1] === "list") {
-      const filters = key[2] as { start?: string; end?: string } | undefined;
-      writeTrCache(filters?.start, filters?.end, data);
-    }
-  }
-}
 
 // Fetch transfers
 async function fetchTransfers(
@@ -279,12 +191,14 @@ export async function sendTransferWrite<T>(
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json !== null) return json as T;
+      if (res.status === 503 && json?.code === transferRequestSetup.code)
+        throw new TransferRequestSetupError();
       if (!res.ok && res.status < 500) {
         throw new TransferRefusedError(readError(json) ?? `${what} failed`);
       }
       maybeSaved = true;
     } catch (err) {
-      if (err instanceof TransferRefusedError) throw err;
+      if (err instanceof TransferRefusedError || err instanceof TransferRequestSetupError) throw err;
       // Known offline before sending: nothing left the device this time
       if (err instanceof OfflineError && /pre-flight/i.test(err.message)) {
         throw new TransferUnconfirmedError(what, maybeSaved);
@@ -292,29 +206,121 @@ export async function sendTransferWrite<T>(
       maybeSaved = true;
     }
     const delay = RETRY_DELAYS_MS[attempt];
-    if (delay === undefined) throw new TransferUnconfirmedError(what, maybeSaved);
+    if (delay === undefined)
+      throw new TransferUnconfirmedError(what, maybeSaved);
     await sleep(delay);
   }
 }
 
+/** Save the exact request before dispatch. The shared sync engine can finish it after relaunch. */
+export async function durableTransferWrite<T = Transfer>(
+  url: string,
+  method: "POST" | "PATCH" | "DELETE",
+  body: Record<string, unknown>,
+  label: string,
+  resumePending = false,
+): Promise<T> {
+  if (!body.actor_id)
+    throw new TransferRefusedError("Sign in to the original Wallet");
+  const operations = await getAllPending();
+  const opId = body.operation_id ?? body.id;
+  const intentKey = (payload: Record<string, unknown>) =>
+    JSON.stringify(
+      Object.entries(payload)
+        .filter(
+          ([key, value]) =>
+            key !== "id" && key !== "operation_id" && value !== undefined,
+        )
+        .sort(([a], [b]) => a.localeCompare(b)),
+    );
+  const pending = operations.find(
+    (op) =>
+      op.feature === "transfer" &&
+      op.body.actor_id === body.actor_id &&
+      op.endpoint === url &&
+      op.method === method &&
+      op.body.undo === body.undo &&
+      ((op.body.operation_id ?? op.body.id) === opId ||
+        (resumePending && intentKey(op.body) === intentKey(body))),
+  );
+  if (pending && intentKey(pending.body) !== intentKey(body))
+    throw new TransferRefusedError("The pending transfer has different details");
+  const request = pending?.body ?? body;
+  const queueId =
+    pending?.id ??
+    (await addToQueue({
+      feature: "transfer",
+      operation:
+        method === "POST"
+          ? "create"
+          : method === "DELETE"
+            ? "delete"
+            : "update",
+      endpoint: url,
+      method,
+      body,
+      metadata: { label: "Transfer" },
+    }));
+  try {
+    const receipt = await sendTransferWrite<T>(
+      url,
+      { method, body: request },
+      label,
+    );
+    await removeFromQueue(queueId);
+    return receipt;
+  } catch (error) {
+    if (error instanceof TransferRefusedError) await removeFromQueue(queueId);
+    if (error instanceof TransferUnconfirmedError) {
+      error.message = `${label} pending`;
+    }
+    throw error;
+  }
+}
+
 function createTransfer(input: CreateTransferVariables): Promise<Transfer> {
-  return sendTransferWrite<Transfer>(
+  const { resumePending, ...body } = input;
+  return durableTransferWrite(
     "/api/transfers",
-    { method: "POST", body: input },
+    "POST",
+    body,
     "Transfer",
+    resumePending,
   );
 }
 
-function updateTransfer({ id, ...data }: UpdateTransferInput): Promise<Transfer> {
-  return sendTransferWrite<Transfer>(
+function updateTransfer({
+  id,
+  ...data
+}: UpdateTransferInput): Promise<Transfer> {
+  return durableTransferWrite(
     `/api/transfers/${id}`,
-    { method: "PATCH", body: data },
+    "PATCH",
+    { ...data, operation_id: data.operation_id ?? crypto.randomUUID() },
     "Update",
+    !data.operation_id,
   );
 }
 
-function deleteTransfer(id: string): Promise<unknown> {
-  return sendTransferWrite(`/api/transfers/${id}`, { method: "DELETE" }, "Delete");
+function deleteTransfer(
+  id: string,
+  actor: string | undefined,
+): Promise<Transfer> {
+  return durableTransferWrite(
+    `/api/transfers/${id}`,
+    "DELETE",
+    { actor_id: actor, operation_id: crypto.randomUUID() },
+    "Delete",
+    true,
+  );
+}
+
+function undoTransfer(receipt: Transfer, actor: string | undefined) {
+  return updateTransfer({
+    id: receipt.id,
+    actor_id: actor,
+    reverses_operation: receipt.last_operation_id ?? receipt.id,
+  });
 }
 
 // --------------- Optimistic cache ---------------
@@ -352,18 +358,31 @@ export function transferMoves(transfer: TransferMoney, sign: 1 | -1 = 1) {
 export async function shiftCachedBalances(
   queryClient: QueryClient,
   moves: { accountId: string; delta: number }[],
+  viewer?: string,
 ): Promise<CacheSnapshot> {
   const snapshot: CacheSnapshot = [];
   for (const { accountId, delta } of moves) {
     if (!delta) continue;
     const key = ["account-balance", accountId] as const;
     await queryClient.cancelQueries({ queryKey: key });
-    snapshot.push([key, queryClient.getQueryData(key)]);
-    queryClient.setQueryData<{ balance?: unknown }>(key, (old) =>
-      old && typeof old.balance === "number"
-        ? { ...old, balance: old.balance + delta }
-        : old,
-    );
+    for (const [cacheKey, previous] of queryClient.getQueriesData({
+      queryKey: key,
+    })) {
+      if (
+        cacheKey.length > 2 &&
+        !(cacheKey[2] === "wallet" && cacheKey[3] === viewer)
+      )
+        continue;
+      snapshot.push([cacheKey, previous]);
+      queryClient.setQueryData<Record<string, unknown>>(cacheKey, (old) => {
+        if (!old) return old;
+        const next = { ...old };
+        for (const field of ["balance", "posted_balance", "expected_cash"]) {
+          if (typeof old[field] === "number") next[field] = old[field] + delta;
+        }
+        return next;
+      });
+    }
   }
   return snapshot;
 }
@@ -380,6 +399,7 @@ const byNewestDate = (a: Transfer, b: Transfer) => b.date.localeCompare(a.date);
 /** Snapshot every cached transfer list, then rewrite each one. */
 async function editTransferLists(
   queryClient: QueryClient,
+  viewer: string | undefined,
   edit: (list: Transfer[], filters: ListFilters) => Transfer[],
 ): Promise<CacheSnapshot> {
   await queryClient.cancelQueries({ queryKey: transferKeys.all });
@@ -387,9 +407,13 @@ async function editTransferLists(
   for (const [key, data] of queryClient.getQueriesData<Transfer[]>({
     queryKey: transferKeys.all,
   })) {
-    if (!Array.isArray(data) || key[1] !== "list") continue;
+    if (!Array.isArray(data) || key[1] !== "list" || key[3] !== viewer)
+      continue;
     snapshot.push([key, data]);
-    queryClient.setQueryData<Transfer[]>(key, edit(data, key[2] as ListFilters));
+    queryClient.setQueryData<Transfer[]>(
+      key,
+      edit(data, key[2] as ListFilters),
+    );
   }
   return snapshot;
 }
@@ -397,10 +421,12 @@ async function editTransferLists(
 function findCachedTransfer(
   queryClient: QueryClient,
   id: string,
+  viewer?: string,
 ): Transfer | undefined {
-  for (const [, data] of queryClient.getQueriesData<Transfer[]>({
+  for (const [key, data] of queryClient.getQueriesData<Transfer[]>({
     queryKey: transferKeys.all,
   })) {
+    if (key[1] !== "list" || key[3] !== viewer) continue;
     const hit = Array.isArray(data) ? data.find((t) => t.id === id) : undefined;
     if (hit) return hit;
   }
@@ -422,7 +448,9 @@ function findCachedAccount(
   for (const [, data] of queryClient.getQueriesData<CachedAccount[]>({
     queryKey: qk.accounts(),
   })) {
-    const hit = Array.isArray(data) ? data.find((a) => a?.id === id) : undefined;
+    const hit = Array.isArray(data)
+      ? data.find((a) => a?.id === id)
+      : undefined;
     if (hit) return hit;
   }
   return undefined;
@@ -462,6 +490,7 @@ export function optimisticTransfer(
     fee_amount: household ? (input.fee_amount ?? 0) : 0,
     returned_amount: household ? (input.returned_amount ?? 0) : 0,
     household_link_id: null,
+    return_of: input.return_of,
     created_at: stamp,
     updated_at: stamp,
     is_owner: true,
@@ -480,7 +509,9 @@ export function nextToAmount(
     previous.to_amount != null &&
     previous.exchange_rate != null
   ) {
-    return Math.round(input.amount * Number(previous.exchange_rate) * 100) / 100;
+    return (
+      Math.round(input.amount * Number(previous.exchange_rate) * 100) / 100
+    );
   }
   return previous.to_amount;
 }
@@ -490,25 +521,36 @@ async function applyCreate(
   input: CreateTransferVariables,
 ): Promise<CacheSnapshot> {
   const row = optimisticTransfer(queryClient, input);
-  const lists = await editTransferLists(queryClient, (list, filters) =>
-    list.some((t) => t.id === row.id) || !inRange(row.date, filters)
-      ? list
-      : [row, ...list].sort(byNewestDate),
+  const lists = await editTransferLists(
+    queryClient,
+    input.actor_id,
+    (list, filters) =>
+      list.some((t) => t.id === row.id) || !inRange(row.date, filters)
+        ? list
+        : [row, ...list].sort(byNewestDate),
   );
-  return [...lists, ...(await shiftCachedBalances(queryClient, transferMoves(row)))];
+  return [
+    ...lists,
+    ...(await shiftCachedBalances(
+      queryClient,
+      transferMoves(row),
+      input.actor_id,
+    )),
+  ];
 }
 
 async function applyDelete(
   queryClient: QueryClient,
   id: string,
   known?: Transfer,
+  viewer?: string,
 ): Promise<{ snapshot: CacheSnapshot; removed?: Transfer }> {
-  const removed = findCachedTransfer(queryClient, id) ?? known;
-  const lists = await editTransferLists(queryClient, (list) =>
+  const removed = known ?? findCachedTransfer(queryClient, id, viewer);
+  const lists = await editTransferLists(queryClient, viewer, (list) =>
     list.filter((t) => t.id !== id),
   );
   const balances = removed
-    ? await shiftCachedBalances(queryClient, transferMoves(removed, -1))
+    ? await shiftCachedBalances(queryClient, transferMoves(removed, -1), viewer)
     : [];
   return { snapshot: [...lists, ...balances], removed };
 }
@@ -516,8 +558,10 @@ async function applyDelete(
 async function applyUpdate(
   queryClient: QueryClient,
   input: UpdateTransferInput,
+  known?: Transfer,
 ): Promise<{ snapshot: CacheSnapshot; previous?: Transfer }> {
-  const previous = findCachedTransfer(queryClient, input.id);
+  const previous =
+    known ?? findCachedTransfer(queryClient, input.id, input.actor_id);
   if (!previous) return { snapshot: [] };
   const changes = Object.fromEntries(
     Object.entries(input).filter(([, value]) => value !== undefined),
@@ -527,7 +571,7 @@ async function applyUpdate(
     ...changes,
     to_amount: nextToAmount(previous, input),
   };
-  const lists = await editTransferLists(queryClient, (list) =>
+  const lists = await editTransferLists(queryClient, input.actor_id, (list) =>
     list.map((t) => (t.id === input.id ? next : t)),
   );
   const before = transferMoves(previous);
@@ -537,13 +581,13 @@ async function applyUpdate(
       accountId: move.accountId,
       delta: move.delta - before[i].delta,
     })),
+    input.actor_id,
   );
   return { snapshot: [...lists, ...balances], previous };
 }
 
 /** Pull the server's truth for everything a transfer write touches. */
 function refreshTransferData(queryClient: QueryClient, accountIds: string[]) {
-  syncTrCacheToLocalStorage(queryClient);
   void queryClient.invalidateQueries({ queryKey: transferKeys.all });
   if (accountIds.length === 0) invalidateAccountData(queryClient);
   for (const id of accountIds) invalidateAccountData(queryClient, id);
@@ -585,27 +629,13 @@ async function runUndo(
  * Hook to fetch transfers with persistent caching
  */
 export function useTransfers(filters?: { start?: string; end?: string }) {
+  const viewer = useUser()?.id;
   return useQuery({
-    queryKey: transferKeys.list(filters),
-    queryFn: async () => {
-      const data = await fetchTransfers(filters?.start, filters?.end);
-      writeTrCache(filters?.start, filters?.end, data);
-      return data;
-    },
-    initialData: () => {
-      if (typeof window === "undefined") return undefined;
-      return readTrCache(filters?.start, filters?.end)?.data;
-    },
-    initialDataUpdatedAt: () => {
-      if (typeof window === "undefined") return undefined;
-      return readTrCache(filters?.start, filters?.end)?.ts;
-    },
-    staleTime: 1000 * 60 * 10, // 10 minutes — history rarely changes
-    gcTime: 1000 * 60 * 60 * 24, // 24 hours
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
+    queryKey: transferKeys.list(filters, viewer),
+    enabled: !!viewer,
+    queryFn: () => fetchTransfers(filters?.start, filters?.end),
+    staleTime: 60_000,
     refetchOnReconnect: true,
-    placeholderData: keepPreviousData,
   });
 }
 
@@ -620,6 +650,7 @@ const PAYLOAD_FIELDS = [
   "fee_amount",
   "returned_amount",
   "to_amount",
+  "return_of",
 ] as const;
 
 const payloadKey = (input: CreateTransferInput) =>
@@ -643,7 +674,9 @@ type CreateMutateOptions = MutateOptions<
  */
 export function useCreateTransfer() {
   const queryClient = useQueryClient();
+  const actor = useUser()?.id;
   const unconfirmed = useRef<{ key: string; id: string } | null>(null);
+  const inFlight = useRef(new Map<string, Promise<Transfer>>());
 
   const mutation = useMutation<
     Transfer,
@@ -655,14 +688,17 @@ export function useCreateTransfer() {
     onMutate: async (input) => ({
       snapshot: await applyCreate(queryClient, input),
     }),
-    onSuccess: (data) => {
-      unconfirmed.current = null;
+    onSuccess: (data, input) => {
+      if (unconfirmed.current?.id === input.id) unconfirmed.current = null;
       // Same id on both sides: swap the optimistic row for the server's
       queryClient.setQueriesData<Transfer[]>(
-        { queryKey: transferKeys.all },
+        {
+          queryKey: transferKeys.all,
+          predicate: (q) => q.queryKey[1] === "list" && q.queryKey[3] === actor,
+        },
         (old) =>
           Array.isArray(old)
-            ? old.map((t) => (t.id === data.id ? { ...t, ...data } : t))
+            ? old.map((t) => (t.id === input.id ? { ...t, ...data } : t))
             : old,
       );
 
@@ -672,7 +708,7 @@ export function useCreateTransfer() {
         description:
           data.to_amount != null
             ? `${amount.toFixed(2)} ${data.from_account_currency || "USD"} → ${Number(data.to_amount).toFixed(2)} ${data.to_account_currency || "USD"}`
-            : `$${amount.toFixed(2)} transferred`,
+            : `${amount.toFixed(2)} ${data.from_account_currency || "USD"} transferred`,
         duration: 4000,
         action: {
           label: "Undo",
@@ -680,8 +716,9 @@ export function useCreateTransfer() {
             void runUndo(
               queryClient,
               [data.from_account_id, data.to_account_id],
-              async () => (await applyDelete(queryClient, data.id, data)).snapshot,
-              () => deleteTransfer(data.id),
+              async () =>
+                (await applyDelete(queryClient, data.id, data, actor)).snapshot,
+              () => undoTransfer(data, actor),
               { text: "Transfer reversed", icon: ToastIcons.delete },
               "Failed to undo transfer",
             ),
@@ -703,26 +740,37 @@ export function useCreateTransfer() {
       ]),
   });
 
-  const { mutate: rawMutate, mutateAsync: rawMutateAsync } = mutation;
+  const { mutateAsync: rawMutateAsync } = mutation;
   const withId = useCallback(
     (input: CreateTransferInput): CreateTransferVariables => {
-      if (input.id) return { ...input, id: input.id };
+      if (input.id) return { ...input, actor_id: actor, id: input.id };
       const last = unconfirmed.current;
       const id =
         last && last.key === payloadKey(input) ? last.id : crypto.randomUUID();
-      return { ...input, id };
+      unconfirmed.current = { key: payloadKey(input), id };
+      return { ...input, actor_id: actor, id, resumePending: true };
     },
-    [],
-  );
-  const mutate = useCallback(
-    (input: CreateTransferInput, options?: CreateMutateOptions) =>
-      rawMutate(withId(input), options),
-    [rawMutate, withId],
+    [actor],
   );
   const mutateAsync = useCallback(
-    (input: CreateTransferInput, options?: CreateMutateOptions) =>
-      rawMutateAsync(withId(input), options),
+    (input: CreateTransferInput, options?: CreateMutateOptions) => {
+      const command = withId(input);
+      const key = JSON.stringify([command.actor_id, command.id, payloadKey(command)]);
+      const submitted = inFlight.current.get(key);
+      if (submitted) return submitted;
+      const result = rawMutateAsync(command, options);
+      inFlight.current.set(key, result);
+      const release = () => inFlight.current.delete(key);
+      void result.then(release, release);
+      return result;
+    },
     [rawMutateAsync, withId],
+  );
+  const mutate = useCallback(
+    (input: CreateTransferInput, options?: CreateMutateOptions) => {
+      void mutateAsync(input, options).catch(() => {});
+    },
+    [mutateAsync],
   );
 
   return { ...mutation, mutate, mutateAsync };
@@ -731,8 +779,9 @@ export function useCreateTransfer() {
 /**
  * Hook to update a transfer with optimistic UI (list row and both balances)
  */
-export function useUpdateTransfer() {
+export function useUpdateTransfer(known?: Transfer) {
   const queryClient = useQueryClient();
+  const actor = useUser()?.id;
 
   const mutation = useMutation<
     Transfer,
@@ -740,9 +789,10 @@ export function useUpdateTransfer() {
     UpdateTransferInput,
     WriteContext & { previous?: Transfer }
   >({
-    mutationFn: updateTransfer,
-    onMutate: (input) => applyUpdate(queryClient, input),
-    onSuccess: (_, input, context) => {
+    mutationFn: (input) => updateTransfer({ ...input, actor_id: actor }),
+    onMutate: (input) =>
+      applyUpdate(queryClient, { ...input, actor_id: actor }, known),
+    onSuccess: (receipt, input, context) => {
       const prev = context?.previous;
       toast.success("Transfer updated", {
         icon: ToastIcons.update,
@@ -763,8 +813,15 @@ export function useUpdateTransfer() {
             void runUndo(
               queryClient,
               [prev.from_account_id, prev.to_account_id],
-              async () => (await applyUpdate(queryClient, revert)).snapshot,
-              () => updateTransfer(revert),
+              async () =>
+                (
+                  await applyUpdate(
+                    queryClient,
+                    { ...revert, actor_id: actor },
+                    receipt,
+                  )
+                ).snapshot,
+              () => undoTransfer(receipt, actor),
               { text: "Transfer reverted", icon: ToastIcons.update },
               "Failed to undo transfer update",
             );
@@ -793,18 +850,20 @@ export function useUpdateTransfer() {
 /**
  * Hook to delete a transfer with optimistic UI (list row and both balances)
  */
-export function useDeleteTransfer() {
+export function useDeleteTransfer(known?: Transfer) {
   const queryClient = useQueryClient();
+  const actor = useUser()?.id;
 
   const mutation = useMutation<
-    unknown,
+    Transfer,
     Error,
     string,
     WriteContext & { removed?: Transfer }
   >({
-    mutationFn: deleteTransfer,
-    onMutate: (id) => applyDelete(queryClient, id),
-    onSuccess: (_, __, context) => {
+    mutationFn: (id) => deleteTransfer(id, actor),
+    onMutate: (id) => applyDelete(queryClient, id, known, actor),
+    onSuccess: (receipt, __, context) => {
+      if (!receipt.last_operation_id) return;
       const deleted = context?.removed;
       toast.success("Transfer deleted", {
         icon: ToastIcons.delete,
@@ -814,7 +873,8 @@ export function useDeleteTransfer() {
           onClick: () => {
             if (!deleted) return;
             const restore: CreateTransferVariables = {
-              id: crypto.randomUUID(),
+              id: deleted.id,
+              actor_id: actor,
               from_account_id: deleted.from_account_id,
               to_account_id: deleted.to_account_id,
               amount: deleted.amount,
@@ -833,7 +893,7 @@ export function useDeleteTransfer() {
               queryClient,
               [deleted.from_account_id, deleted.to_account_id],
               () => applyCreate(queryClient, restore),
-              () => createTransfer(restore),
+              () => undoTransfer(receipt, actor),
               { text: "Transfer restored", icon: ToastIcons.create },
               "Failed to undo transfer deletion",
             );
@@ -843,7 +903,9 @@ export function useDeleteTransfer() {
     },
     onError: (error, id, context) => {
       restoreCache(queryClient, context?.snapshot ?? []);
-      failureToast(error, "Failed to delete transfer", () => mutation.mutate(id));
+      failureToast(error, "Failed to delete transfer", () =>
+        mutation.mutate(id),
+      );
     },
     onSettled: (_result, _error, _id, context) =>
       refreshTransferData(

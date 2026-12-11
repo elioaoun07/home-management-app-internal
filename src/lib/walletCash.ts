@@ -5,11 +5,8 @@
  *   expected cash = posted − drafts already paid from this Wallet
  *   scheduled     = future payments (drafts with a scheduled_date), kept apart
  *
- * A cash check compares the counted amount with EXPECTED cash and applies only
- * the difference to posted. The old "Balance matches" sent the displayed
- * figure (posted − every draft − every future payment) back as the new posted
- * balance, so a $12 draft and an $8 future payment turned $100 into $80 and
- * then displayed $60.
+ * A physical observation records the amount counted separately from expected
+ * cash. A purchase or transfer changes the expected figure.
  *
  * Which drafts are "already paid": a regular (unscheduled) draft on an expense
  * account with a positive amount that is not a debt return. Every writer of
@@ -28,6 +25,7 @@ export interface WalletDraftRow {
   date: string | null;
   description: string | null;
   scheduled_date: string | null;
+  wallet_cash_status?: "paid" | "review" | null;
   is_debt_return?: boolean | null;
   inserted_at?: string | null;
 }
@@ -66,10 +64,11 @@ export const sameMoney = (a: number, b: number): boolean =>
   Math.round(a * 100) === Math.round(b * 100);
 
 export function classifyDraft(
-  draft: Pick<WalletDraftRow, "amount" | "scheduled_date" | "is_debt_return">,
+  draft: Pick<WalletDraftRow, "amount" | "scheduled_date" | "is_debt_return" | "wallet_cash_status">,
   accountType: AccountType,
 ): WalletDraftStatus {
   if (draft.scheduled_date) return "scheduled";
+  if (draft.wallet_cash_status === "review") return "review";
   const amount = Number(draft.amount);
   if (
     accountType === "expense" &&
@@ -138,15 +137,3 @@ export function summarizeWalletCash(
   };
 }
 
-/** The money a check moves: zero for a match, counted − expected otherwise. */
-export function checkDelta(
-  mode: "match" | "correct",
-  expected: number,
-  counted?: number,
-): number {
-  if (mode === "match") return 0;
-  if (counted === undefined || !Number.isFinite(counted)) {
-    throw new Error("A correction needs the counted amount");
-  }
-  return round2(counted - expected);
-}

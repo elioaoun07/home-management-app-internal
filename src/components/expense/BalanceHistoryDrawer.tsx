@@ -1,9 +1,11 @@
 ﻿"use client";
 
+import DraftsDrawer from "./DraftsDrawer";
+import WalletCountReceipt from "./WalletCountReceipt";
 import TransferDetailModal from "@/components/activity/TransferDetailModal";
 import TransactionDetailModal from "@/components/dashboard/TransactionDetailModal";
 import { XIcon } from "@/components/icons/FuturisticIcons";
-import { Button } from "@/components/ui/button";
+
 import {
   Drawer,
   DrawerClose,
@@ -11,12 +13,14 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
+import { useUser } from "@/contexts/UserContext";
 import {
   useWalletEvents,
   walletEventKeys,
   type WalletEvent,
 } from "@/features/balance/walletEvents";
 import type { Transfer } from "@/features/transfers/hooks";
+import { useHouseholdMembers } from "@/hooks/useHouseholdMembers";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
 import { getCurrencySymbol } from "@/lib/currency";
 import { cn } from "@/lib/utils";
@@ -44,12 +48,24 @@ const VIEWS: { id: HistoryView; label: string }[] = [
   { id: "transfers", label: "Transfers" },
 ];
 
-interface BalanceHistoryDrawerProps {
+interface HistoryAccountProps {
   accountId: string | undefined;
   accountName?: string;
   currency?: string | null;
+  lastCountAt?: string;
+  openingCash?: number;
+  canExplain?: boolean;
+}
+
+interface BalanceHistoryDrawerProps extends HistoryAccountProps {
+  countInProgress?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+}
+
+interface WalletGapHistoryProps extends HistoryAccountProps {
+  accountId: string;
+  lastCountAt: string;
 }
 
 function dayLabel(date: string): string {
@@ -61,19 +77,61 @@ function dayLabel(date: string): string {
 
 function money(amount: number, currency: string, sign = true): string {
   const abs = `${getCurrencySymbol(currency)}${Math.abs(amount).toFixed(2)}`;
-  if (!sign || Math.abs(amount) < 0.005) return abs;
+  if ((!sign && amount >= 0) || Math.abs(amount) < 0.005) return abs;
   return amount > 0 ? `+${abs}` : `−${abs}`;
 }
 
 /** What a row says: plain words, the amount on the right. */
-function describe(event: WalletEvent): {
+function describe(
+  event: WalletEvent,
+  partner: string,
+  openingCash?: number,
+): {
   title: string;
   subtitle: string | null;
   amount: string | null;
 } {
+  if (openingCash != null && (event.statementLabel === "Starting expected cash" || event.statementLabel === "Starting count")) {
+    return { title: event.statementLabel, subtitle: money(openingCash, event.currency, false), amount: null };
+  }
+  if (event.statementLabel && !event.check) {
+    return {
+      title: event.title,
+      subtitle:
+        event.title === event.statementLabel ? null : event.statementLabel,
+      amount: money(event.amount, event.currency),
+    };
+  }
   if (event.kind === "check" && event.check) {
     const { check } = event;
-    const figure = money(check.counted ?? check.new_balance, event.currency, false);
+    if (event.statementLabel === "Starting expected cash")
+      return {
+        title: event.statementLabel,
+        subtitle: check.expected == null ? null : money(check.expected, event.currency, false),
+        amount: null,
+      };
+    if (check.change_type === "cash_observed")
+      return {
+        title: "Cash counted",
+        subtitle: [
+          check.counted != null && `Counted ${money(check.counted, event.currency, false)}`,
+          check.expected != null && `Expected ${money(check.expected, event.currency, false)}`,
+        ].filter(Boolean).join(" · "),
+        amount: null,
+      };
+    if (check.change_type === "cash_matched" || check.change_type === "cash_observation_undone")
+      return {
+        title: check.change_type === "cash_matched" ? "Marked as matching" : "Count undone",
+        subtitle: null,
+        amount: null,
+      };
+    const figure = money(
+      check.counted ?? check.new_balance,
+      event.currency,
+      false,
+    );
+    if (event.statementLabel === "Starting count")
+      return { title: "Starting count", subtitle: figure, amount: null };
     if (check.change_type === "initial_set") {
       return { title: "Balance set", subtitle: figure, amount: null };
     }
@@ -92,10 +150,14 @@ function describe(event: WalletEvent): {
       event.direction === "out"
         ? `To ${t.to_account_name}`
         : `From ${t.from_account_name}`;
-    const household = t.transfer_type === "household" ? " · Household" : "";
     return {
       title: t.description || "Transfer",
-      subtitle: other + household,
+      subtitle:
+        t.transfer_type === "household"
+          ? t.is_owner
+            ? `To ${partner}`
+            : `From ${partner}`
+          : other,
       amount: money(event.amount, event.currency),
     };
   }
@@ -104,7 +166,11 @@ function describe(event: WalletEvent): {
     const category = t.subcategory ?? t.category;
     return {
       title: t.description || category || "Expense",
-      subtitle: t.description ? category : null,
+      subtitle: event.paidDraft
+        ? "Paid / Needs category"
+        : t.description
+          ? category
+          : null,
       amount: money(event.amount, event.currency),
     };
   }
@@ -115,10 +181,17 @@ function describe(event: WalletEvent): {
   };
 }
 
-function RowIcon({ event }: { event: WalletEvent }) {
-  const box = "w-9 h-9 rounded-full flex items-center justify-center shrink-0";
+type ThemeClasses = ReturnType<typeof useThemeClasses>;
+
+function RowIcon({ event, tc }: { event: WalletEvent; tc: ThemeClasses }) {
+  const box = cn(
+    "size-8 shrink-0 rounded-full flex items-center justify-center",
+    tc.bgSurface,
+    tc.text,
+  );
   if (event.kind === "check") {
-    return event.check?.is_match || event.check?.change_type === "initial_set" ? (
+    return event.check?.is_match ||
+      event.check?.change_type === "initial_set" ? (
       <div className={cn(box, "bg-emerald-500/15")}>
         <Check className="w-4 h-4 text-emerald-400" />
       </div>
@@ -130,11 +203,11 @@ function RowIcon({ event }: { event: WalletEvent }) {
   }
   if (event.kind === "transfer") {
     return (
-      <div className={cn(box, "bg-cyan-500/15")}>
+      <div className={box}>
         {event.direction === "in" ? (
-          <ArrowDownLeft className="w-4 h-4 text-cyan-300" />
+          <ArrowDownLeft className="size-4" />
         ) : (
-          <ArrowUpRight className="w-4 h-4 text-cyan-300" />
+          <ArrowUpRight className="size-4" />
         )}
       </div>
     );
@@ -146,28 +219,70 @@ function RowIcon({ event }: { event: WalletEvent }) {
       </div>
     );
   }
-  const color = event.transaction?.category_color || "rgba(255,255,255,0.35)";
+  const color = event.transaction?.category_color || tc.defaultAccentColor;
   return (
-    <div className={cn(box, "bg-white/5")}>
-      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
+    <div className={box}>
+      <span
+        className="w-2.5 h-2.5 rounded-full"
+        style={{ backgroundColor: color }}
+      />
     </div>
   );
 }
 
-function Row({ event, onOpen }: { event: WalletEvent; onOpen?: () => void }) {
-  const { title, subtitle, amount } = describe(event);
+function Row({
+  tc,
+  event,
+  partner,
+  onOpen,
+  openingCash,
+}: {
+  tc: ThemeClasses;
+  event: WalletEvent;
+  partner: string;
+  onOpen?: (button: HTMLButtonElement) => void;
+  openingCash?: number;
+}) {
+  const secondaryText = tc.isPink ? tc.text : tc.textMuted;
+  const detail = describe(event, partner, openingCash);
+  const { title, amount } = detail;
+  const recordedLater =
+    event.key.startsWith("statement:") &&
+    event.date !== format(parseISO(event.at), "yyyy-MM-dd");
+  const subtitle = [
+    detail.subtitle,
+    recordedLater ? "Dated " + format(parseISO(event.date), "d MMM") : null,
+  ]
+    .filter(Boolean)
+    .join(" / ");
   const content = (
     <>
-      <RowIcon event={event} />
+      <RowIcon event={event} tc={tc} />
       <div className="flex-1 min-w-0">
-        <p className="text-sm text-white/90 truncate">{title}</p>
-        {subtitle && <p className="text-xs text-white/45 truncate">{subtitle}</p>}
+        <p
+          className={cn(
+            "text-sm font-medium leading-snug break-words",
+            tc.textHighlight,
+          )}
+        >
+          {title}
+        </p>
+        {subtitle && (
+          <p
+            className={cn(
+              "mt-1 text-xs leading-snug break-words",
+              secondaryText,
+            )}
+          >
+            {subtitle}
+          </p>
+        )}
       </div>
       {amount && (
         <p
           className={cn(
-            "text-sm font-semibold tabular-nums shrink-0",
-            event.amount > 0.005 ? "text-emerald-400" : "text-white/90",
+            "max-w-[43vw] break-words text-right text-sm font-semibold tabular-nums",
+            event.amount > 0.005 ? tc.textActive : tc.textHighlight,
           )}
         >
           {amount}
@@ -175,46 +290,98 @@ function Row({ event, onOpen }: { event: WalletEvent; onOpen?: () => void }) {
       )}
     </>
   );
-  const className = "w-full flex items-center gap-3 px-3 py-2.5 text-left";
+  const className =
+    "grid min-h-14 w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 text-left";
   if (!onOpen) return <div className={className}>{content}</div>;
   return (
     <button
       type="button"
-      onClick={onOpen}
-      className={cn(className, "hover:bg-white/[0.03] active:bg-white/[0.06] transition-colors")}
+      onClick={(click) => onOpen(click.currentTarget)}
+      className={cn(
+        className,
+        tc.bgHover,
+        "transition-colors focus-visible:outline-offset-[-2px]",
+      )}
     >
       {content}
     </button>
   );
 }
 
-export default function BalanceHistoryDrawer({
+export function WalletGapHistory(props: WalletGapHistoryProps) {
+  const viewer = useUser()?.id;
+  return viewer ? (
+    <WalletHistory key={`${viewer}:${props.accountId}:${props.lastCountAt}`} {...props} inline />
+  ) : null;
+}
+
+export default function BalanceHistoryDrawer(props: BalanceHistoryDrawerProps) {
+  return <WalletHistory {...props} />;
+}
+
+function WalletHistory({
   accountId,
   accountName,
-  open,
+  currency,
+  lastCountAt,
+  openingCash,
+  countInProgress,
+  canExplain = false,
+  open = true,
   onOpenChange,
-}: BalanceHistoryDrawerProps) {
+  inline = false,
+}: HistoryAccountProps & {
+  countInProgress?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  inline?: boolean;
+}) {
   const themeClasses = useThemeClasses();
+  const secondaryText = themeClasses.isPink
+    ? themeClasses.text
+    : themeClasses.textMuted;
+  const action = cn(
+    "flex min-h-11 w-full items-center justify-center rounded-xl border px-3 py-2 text-sm font-semibold focus-visible:outline-2 disabled:opacity-50",
+    themeClasses.bgSurface,
+    themeClasses.border,
+    themeClasses.textHighlight,
+    themeClasses.bgHover,
+  );
+  const household = useHouseholdMembers();
+  const partner =
+    household.data?.members.find((member) => !member.isCurrentUser)
+      ?.displayName || "partner";
   const queryClient = useQueryClient();
   const [view, setView] = useState<HistoryView>("all");
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [transaction, setTransaction] =
     useState<WalletTransactionDetail | null>(null);
 
-  // A detail is its own modal: History steps aside while it is open and comes
-  // back on the same tab when it closes.
-  const returning = useRef(false);
+  const [movement, setMovement] = useState<WalletEvent | null>(null);
+  const [older, setOlder] = useState(false);
+  const [activeCheck, setActiveCheck] = useState<WalletEvent | null>(null);
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const offset = useRef(0);
+  const receiptTrigger = useRef<HTMLButtonElement | null>(null);
+  const detailOpen = !!(
+    transfer ||
+    transaction ||
+    activeCheck ||
+    draftId ||
+    movement
+  );
   useEffect(() => {
-    if (!open) return;
-    if (returning.current) {
-      returning.current = false;
-      return;
-    }
-    setView("all");
-  }, [open]);
-
-  const events = useWalletEvents(open ? accountId : undefined, view, null, null);
-
+    if (!inline && !detailOpen && scroller.current)
+      scroller.current.scrollTop = offset.current;
+  }, [detailOpen, inline]);
+  const events = useWalletEvents(
+    open ? accountId : undefined,
+    view,
+    null,
+    null,
+    older ? null : lastCountAt,
+  );
   const days = useMemo(() => {
     const seen = new Set<string>();
     const list: WalletEvent[] = [];
@@ -225,131 +392,320 @@ export default function BalanceHistoryDrawer({
         list.push(event);
       }
     }
-    return groupWalletEvents(list);
+    return groupWalletEvents(list, (event) =>
+      event.key.startsWith("statement:")
+        ? format(parseISO(event.at), "yyyy-MM-dd")
+        : event.date,
+    );
   }, [events.data]);
 
-  const openDetail = (event: WalletEvent) => {
+  const openDetail = (event: WalletEvent, button: HTMLButtonElement) => {
+    offset.current = scroller.current?.scrollTop ?? 0;
+    receiptTrigger.current = button;
     if (event.transfer) setTransfer(event.transfer as Transfer);
+    else if (event.paidDraft && event.transaction?.is_owner)
+      setDraftId(event.transaction.id);
     else if (event.transaction) setTransaction(event.transaction);
-    else return;
-    returning.current = true;
-    onOpenChange(false);
+    else if (event.check) setActiveCheck(event);
+    else setMovement(event);
   };
 
   const closeDetail = useCallback(() => {
+    setMovement(null);
     setTransfer(null);
     setTransaction(null);
+    setActiveCheck(null);
+    setDraftId(null);
+    if (inline) {
+      requestAnimationFrame(() => receiptTrigger.current?.focus({ preventScroll: true }));
+    }
     if (accountId) {
       void queryClient.invalidateQueries({
         queryKey: walletEventKeys.account(accountId),
       });
     }
-    onOpenChange(true);
-  }, [accountId, onOpenChange, queryClient]);
+  }, [accountId, inline, queryClient]);
+
+  const movementList = (
+    <div
+      ref={scroller}
+      className={inline
+        ? "space-y-3"
+        : "min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))]"}
+    >
+      {events.isLoading && days.length === 0 ? (
+        <div className="flex justify-center py-12">
+          <Loader2
+            className={cn("size-6 animate-spin", secondaryText)}
+          />
+        </div>
+      ) : events.isError && days.length === 0 ? (
+        <p className="p-4">History unavailable</p>
+      ) : days.length === 0 ? (
+        <p className={cn("py-12 text-center text-sm", secondaryText)}>
+          Nothing yet
+        </p>
+      ) : (
+        days.map((day) => (
+          <section
+            key={day.date}
+            className={cn(
+              "overflow-hidden rounded-2xl border",
+              themeClasses.border,
+              themeClasses.surfaceBg,
+            )}
+          >
+            <div
+              className={cn(
+                "flex items-baseline justify-between gap-3 border-b px-3 py-2.5",
+                themeClasses.border,
+              )}
+            >
+              <p
+                className={cn(
+                  "text-sm font-semibold",
+                  themeClasses.textHighlight,
+                )}
+              >
+                {dayLabel(day.date)}
+              </p>
+              {day.events.length > 1 &&
+                day.total != null &&
+                Math.abs(day.total) >= 0.005 && (
+                  <p
+                    className={cn(
+                      "text-xs tabular-nums",
+                      secondaryText,
+                    )}
+                  >
+                    {money(day.total, day.events[0].currency)}
+                  </p>
+                )}
+            </div>
+            <div>
+              {day.events.map((event) => (
+                <Row
+                  key={event.key}
+                  tc={themeClasses}
+                  partner={partner}
+                  openingCash={openingCash}
+                  event={event}
+                  onOpen={
+                    event.check?.change_type === "cash_observation_undone"
+                      ? undefined
+                      : event.transfer ||
+                    event.transaction ||
+                    event.check ||
+                    event.key.startsWith("statement:")
+                      ? (button) => openDetail(event, button)
+                      : undefined
+                  }
+                />
+              ))}
+            </div>
+          </section>
+        ))
+      )}
+      {!inline && lastCountAt && !older && (
+        <button
+          type="button"
+          className={action}
+          onClick={() => setOlder(true)}
+        >
+          Earlier history
+        </button>
+      )}
+      {events.hasNextPage && (
+        <button
+          type="button"
+          className={action}
+          onClick={() => events.fetchNextPage()}
+          disabled={events.isFetchingNextPage}
+        >
+          {events.isFetchingNextPage ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            "Older"
+          )}
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <>
-      <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerContent
-          className={cn(
-            "max-h-[88vh] rounded-t-2xl",
-            themeClasses.surfaceBg,
-            themeClasses.border,
-          )}
-        >
-          <div className="mx-auto w-full max-w-lg flex flex-col min-h-0 flex-1">
-            <DrawerHeader className="px-4 pb-3">
-              <div className="flex items-center justify-between">
-                <DrawerTitle className="text-base font-semibold text-white">
-                  History
-                  {accountName && (
-                    <span className="ml-1.5 font-normal text-white/45">· {accountName}</span>
-                  )}
-                </DrawerTitle>
-                <DrawerClose asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8">
-                    <XIcon className="w-4 h-4" />
-                  </Button>
-                </DrawerClose>
-              </div>
-              <div className="flex gap-1 mt-3 p-1 rounded-xl bg-white/5">
-                {VIEWS.map((v) => (
-                  <button
-                    key={v.id}
-                    onClick={() => setView(v.id)}
+      {inline ? (
+        <section aria-label="Since count" className="min-w-0 space-y-3">
+          <h2 className={cn("text-base font-semibold", themeClasses.textHighlight)}>Since count</h2>
+          {movementList}
+        </section>
+      ) : (
+        <Drawer open={open && !detailOpen} onOpenChange={onOpenChange}>
+          <DrawerContent
+            className={cn(
+              "min-h-0 overflow-hidden rounded-t-3xl data-[vaul-drawer-direction=bottom]:max-h-[92dvh] [&>div:first-child]:h-1 [&>div:first-child]:w-11 [&>div:first-child]:bg-current [&>div:first-child]:opacity-35",
+              themeClasses.bgPage,
+              secondaryText,
+              themeClasses.border,
+            )}
+          >
+            <div className="mx-auto w-full max-w-lg flex flex-col min-h-0 flex-1">
+              <DrawerHeader className="shrink-0 px-4 pt-2 pb-3">
+                <div className="flex items-center justify-between">
+                  <DrawerTitle
                     className={cn(
-                      "flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors",
-                      view === v.id
-                        ? "bg-white/10 text-white"
-                        : "text-white/45 hover:text-white/70",
+                      "min-w-0 text-left text-lg font-semibold leading-tight",
+                      themeClasses.textHighlight,
                     )}
                   >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
-            </DrawerHeader>
-
-            <div className="overflow-y-auto flex-1 px-4 pb-6 space-y-3">
-              {events.isLoading && days.length === 0 ? (
-                <div className="flex justify-center py-12">
-                  <Loader2 className="w-6 h-6 animate-spin text-white/40" />
-                </div>
-              ) : days.length === 0 ? (
-                <p className="text-sm text-center py-12 text-white/40">Nothing yet</p>
-              ) : (
-                days.map((day) => (
-                  <section
-                    key={day.date}
-                    className="rounded-xl border border-white/10 bg-white/[0.03] overflow-hidden"
-                  >
-                    <div className="flex items-center justify-between px-3 pt-2.5 pb-1">
-                      <p className="text-xs font-medium text-white/55">
-                        {dayLabel(day.date)}
-                      </p>
-                      {day.events.length > 1 && day.total != null && Math.abs(day.total) >= 0.005 && (
-                        <p className="text-xs tabular-nums text-white/40">
-                          {money(day.total, day.events[0].currency)}
-                        </p>
+                    History
+                    {accountName && (
+                      <span
+                        className={cn(
+                          "ml-1 text-sm font-normal break-words",
+                          secondaryText,
+                        )}
+                      >
+                        · {accountName}
+                      </span>
+                    )}
+                  </DrawerTitle>
+                  <DrawerClose asChild>
+                    <button
+                      type="button"
+                      aria-label="Close history"
+                      className={cn(
+                        "grid size-11 shrink-0 place-items-center rounded-full",
+                        themeClasses.text,
+                        themeClasses.bgHover,
                       )}
-                    </div>
-                    <div className="divide-y divide-white/5">
-                      {day.events.map((event) => (
-                        <Row
-                          key={event.key}
-                          event={event}
-                          onOpen={
-                            event.transfer || event.transaction
-                              ? () => openDetail(event)
-                              : undefined
-                          }
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ))
-              )}
-              {events.hasNextPage && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full rounded-xl border border-white/10 text-white/60"
-                  onClick={() => events.fetchNextPage()}
-                  disabled={events.isFetchingNextPage}
-                >
-                  {events.isFetchingNextPage ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    "Older"
+                    >
+                      <XIcon className="size-5" />
+                    </button>
+                  </DrawerClose>
+                </div>
+                {lastCountAt && !older && (
+                  <p className={cn("text-xs text-left", secondaryText)}>
+                    {countInProgress ? "Since first count" : "Since last count"}
+                  </p>
+                )}
+                <div
+                  role="group"
+                  aria-label="History filter"
+                  className={cn(
+                    "mt-3 grid grid-cols-3 gap-1 rounded-2xl border p-1",
+                    themeClasses.surfaceBg,
+                    themeClasses.border,
                   )}
-                </Button>
-              )}
-            </div>
-          </div>
-        </DrawerContent>
-      </Drawer>
+                >
+                  {VIEWS.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      aria-pressed={view === v.id}
+                      onClick={() => setView(v.id)}
+                      className={cn(
+                        "min-h-11 min-w-0 rounded-xl border border-transparent text-sm font-medium transition-colors",
+                        themeClasses.bgHover,
+                        view === v.id && themeClasses.borderActive,
+                        view === v.id && themeClasses.bgSurface,
+                        view === v.id
+                          ? themeClasses.textHighlight
+                          : secondaryText,
+                      )}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+              </DrawerHeader>
 
-      {transfer && <TransferDetailModal transfer={transfer} onClose={closeDetail} />}
+              {movementList}
+            </div>
+          </DrawerContent>
+        </Drawer>
+      )}
+
+      {movement && (
+        <Drawer
+          open
+          onOpenChange={(value) => {
+            if (!value) closeDetail();
+          }}
+        >
+          <DrawerContent
+            className={cn(
+              "overflow-hidden rounded-t-3xl data-[vaul-drawer-direction=bottom]:max-h-[92dvh] [&>div:first-child]:bg-current [&>div:first-child]:opacity-35",
+              themeClasses.bgPage,
+              secondaryText,
+              themeClasses.border,
+            )}
+          >
+            <div className="mx-auto min-w-0 w-full max-w-md space-y-2 overflow-y-auto px-5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <DrawerHeader>
+                <DrawerTitle
+                  className={cn(
+                    "break-words text-left",
+                    themeClasses.textHighlight,
+                  )}
+                >
+                  {movement.title}
+                </DrawerTitle>
+              </DrawerHeader>
+              <p
+                className={cn(
+                  "text-2xl font-semibold tabular-nums",
+                  themeClasses.textHighlight,
+                )}
+              >
+                {money(movement.amount, movement.currency)}
+              </p>
+              <p>
+                {accountName} &middot; {dayLabel(movement.date)}
+              </p>
+              <p className={cn("text-sm", secondaryText)}>
+                Recorded {format(parseISO(movement.at), "d MMM yyyy, HH:mm")}
+              </p>
+              <button
+                type="button"
+                className={cn(
+                  action,
+                  themeClasses.surfaceBg,
+                  "sticky bottom-0",
+                )}
+                onClick={closeDetail}
+              >
+                {inline ? "Back" : "Back to History"}
+              </button>
+            </div>
+          </DrawerContent>
+        </Drawer>
+      )}
+      {activeCheck?.check && accountId && (
+        <WalletCountReceipt
+          open
+          accountId={accountId}
+          currency={currency}
+          checkId={activeCheck.checkId ?? activeCheck.key.slice(2)}
+          fallback={{ ...activeCheck.check, date: activeCheck.date }}
+          canExplain={canExplain}
+          onOpenChange={(value) => {
+            if (!value) closeDetail();
+          }}
+        />
+      )}
+      {draftId && (
+        <DraftsDrawer
+          open
+          focusId={draftId}
+          onOpenChange={(value) => {
+            if (!value) closeDetail();
+          }}
+        />
+      )}
+      {transfer && (
+        <TransferDetailModal transfer={transfer} onClose={closeDetail} />
+      )}
       {transaction && (
         <TransactionDetailModal
           transaction={transaction}

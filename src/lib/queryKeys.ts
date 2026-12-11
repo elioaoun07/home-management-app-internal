@@ -25,12 +25,16 @@ export const qk = {
 
   // Draft transactions
   drafts: () => ["drafts"] as const,
+  futurePayments: () => ["future-payments"] as const,
+  pendingPurchaseReview: (viewer: string, id: string) => ["pending-purchase-review", viewer, id] as const,
 
   // Trip spend totals (== prefix of tripKeys.spend in src/features/trips)
   tripSpend: () => ["trips", "spend"] as const,
 
   // Hub chat
   hubThreads: () => ["hub", "threads"] as const,
+  walletSource: (viewer?: string, transaction?: string | null) =>
+    ["wallet-source", viewer, transaction] as const,
   hubMessages: (threadId: string) => ["hub", "messages", threadId] as const,
   shoppingGroups: (threadId: string) => ["shopping-groups", threadId] as const,
 

@@ -1,6 +1,7 @@
 "use client";
 
 import TabContainer from "@/components/layouts/TabContainer";
+import { WalletReviewLayout } from "@/components/expense/WalletReviewNavigation";
 import React from "react";
 
 export default function ExpenseShell({
@@ -8,5 +9,5 @@ export default function ExpenseShell({
 }: {
   children: React.ReactNode;
 }) {
-  return <TabContainer />;
+  return <WalletReviewLayout homePath="/expense" home={<TabContainer />}>{children}</WalletReviewLayout>;
 }

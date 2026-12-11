@@ -785,6 +785,7 @@ export async function POST(request: NextRequest) {
 
   // Message successfully saved = delivered status
   return NextResponse.json({
+    broadcast_public: thread.is_private === false,
     message: {
       ...message,
       status: "delivered",

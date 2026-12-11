@@ -17,6 +17,10 @@ const IncomingTransferSheet = dynamic(
   () => import("@/components/expense/IncomingTransferSheet"),
   { ssr: false },
 );
+const TransferRequestSheet = dynamic(
+  () => import("@/components/expense/TransferRequestSheet"),
+  { ssr: false },
+);
 
 /** Renders heavy non-critical components lazily. Must be a Client Component for ssr:false. */
 export function DeferredComponents() {
@@ -25,6 +29,7 @@ export function DeferredComponents() {
       <AIChatAssistant />
       <SplitBillHandler />
       <IncomingTransferSheet />
+      <TransferRequestSheet />
     </>
   );
 }

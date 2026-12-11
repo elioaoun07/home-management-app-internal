@@ -2,10 +2,11 @@
 "use client";
 
 import { CheckIcon, SaveIcon, XIcon } from "@/components/icons/FuturisticIcons";
-import { Button } from "@/components/ui/button";
+import styles from "./WalletChat.module.css";
 import { Input } from "@/components/ui/input";
 import type { HubMessage } from "@/features/hub/hooks";
 import { useCreateMessageAction } from "@/features/hub/messageActions";
+import type { WalletThread } from "@/features/hub/useWalletThread";
 import { useCreateReminder, itemsKeys } from "@/features/items/useItems";
 import { useAddTransaction } from "@/features/transactions/useDashboardTransactions";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
@@ -19,7 +20,7 @@ import { ToastIcons } from "@/lib/toastIcons";
 import { cn } from "@/lib/utils";
 import { localToISO, yyyyMmDd } from "@/lib/utils/date";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
@@ -55,11 +56,14 @@ type ReminderRow = {
 };
 
 type CreatedRecord =
+  | { kind: "wallet"; id: string; version:number }
   | { kind: "transaction"; id: string; messageActionId: string }
   | { kind: "draft"; id: string; messageActionId: string }
   | { kind: "item"; id: string; messageActionId: string };
 
 interface Props {
+  privateSource: boolean;
+  wallet?: WalletThread;
   messages: HubMessage[];
   purpose: "budget" | "reminder";
   categories: any[];
@@ -70,6 +74,8 @@ interface Props {
 }
 
 export default function BulkConvertReviewSheet({
+  privateSource,
+  wallet,
   messages,
   purpose,
   categories,
@@ -81,6 +87,11 @@ export default function BulkConvertReviewSheet({
   const tc = useThemeClasses();
   const queryClient = useQueryClient();
   const [isSaving, setIsSaving] = useState(false);
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, []);
 
   const addTransaction = useAddTransaction();
   const createReminder = useCreateReminder();
@@ -221,6 +232,7 @@ export default function BulkConvertReviewSheet({
   const today = yyyyMmDd(new Date());
 
   const handleSaveAll = async () => {
+    if (wallet && (!wallet.ready || !wallet.view?.manualReady)) { toast.error("Wallet conversion unavailable"); return; }
     if (purpose === "budget" && !accountId) {
       toast.error("Please select an account");
       return;
@@ -245,6 +257,18 @@ export default function BulkConvertReviewSheet({
         const isDraft = !row.confirmed || isFuture || !isBudgetRowComplete(row);
 
         try {
+          if(wallet) {
+            const account=accounts.find(a=>a.id===accountId);
+            const receipt=await wallet.act(row.messageId,0,isDraft?"convert_draft":"convert_post",{
+              account_id:accountId,amount:amt,currency:account?.currency||"USD",description:row.description||"Expense",
+              date:row.date,category_id:row.categoryId||null,subcategory_id:row.subcategoryId||null,scheduled_date:isFuture?row.date:null,
+            });
+            if(!receipt) break;
+            created.push({kind:"wallet",id:row.messageId,version:receipt.version});
+            processedIds.push(row.messageId);
+            if(isDraft) draftCount++; else createdCount++;
+            continue;
+          }
           if (isDraft) {
             const res = await safeFetch("/api/drafts", {
               method: "POST",
@@ -257,6 +281,7 @@ export default function BulkConvertReviewSheet({
                 category_id: row.categoryId || null,
                 subcategory_id: row.subcategoryId || null,
                 scheduled_date: isFuture ? row.date : undefined,
+                is_private: privateSource,
               }),
             });
             if (!res.ok) throw new Error("Failed to create draft");
@@ -274,6 +299,7 @@ export default function BulkConvertReviewSheet({
             draftCount++;
           } else {
             const tx = await addTransaction.mutateAsync({
+              is_private: privateSource,
               amount: amt,
               description: row.description,
               date: row.date,
@@ -375,28 +401,36 @@ export default function BulkConvertReviewSheet({
         label: "Undo",
         onClick: async () => {
           try {
-            await Promise.all(
-              created.map(async (rec) => {
-                await safeFetch(
+            for (const rec of created) {
+                if(rec.kind==="wallet" && wallet) {
+                  const undone=await wallet.act(rec.id,rec.version,"undo",{});
+                  if(!undone) throw new Error("Undo pending");
+                  continue;
+                }
+                if(rec.kind==="wallet") throw new Error("Wallet unavailable");
+                const link = await safeFetch(
                   `/api/hub/message-actions/${rec.messageActionId}`,
                   { method: "DELETE" },
                 );
+                if (!link.ok) throw new Error("Link could not be removed");
                 if (rec.kind === "transaction") {
-                  await safeFetch(`/api/transactions/${rec.id}`, {
+                  const result=await safeFetch(`/api/transactions/${rec.id}`, {
                     method: "DELETE",
                   });
+                  if(!result.ok) throw new Error("Expense could not be reversed");
                 } else if (rec.kind === "draft") {
-                  await safeFetch(`/api/drafts/${rec.id}`, {
+                  const result=await safeFetch(`/api/drafts/${rec.id}`, {
                     method: "DELETE",
                   });
+                  if(!result.ok) throw new Error("Draft could not be removed");
                 } else {
-                  await supabaseBrowser().from("items").delete().eq(
+                  const {error}=await supabaseBrowser().from("items").delete().eq(
                     "id",
                     rec.id,
                   );
+                  if(error) throw error;
                 }
-              }),
-            );
+            }
             queryClient.invalidateQueries({ queryKey: ["hub", "messages"] });
             queryClient.invalidateQueries({
               queryKey: ["hub", "message-actions"],
@@ -424,60 +458,45 @@ export default function BulkConvertReviewSheet({
 
   if (typeof document === "undefined") return null;
 
+  const field = `${styles.control} ${styles.category} min-w-0 text-start`;
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-end justify-center">
+    <div className="fixed inset-0 z-[9999] flex items-end justify-center overflow-hidden md:items-center">
       <div
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
       />
 
       <div
+        role="dialog" aria-modal="true" aria-labelledby="bulk-convert-title"
         className={cn(
-          tc.bgPage,
-          "relative w-full max-w-md mb-[72px] rounded-t-3xl shadow-2xl flex flex-col border-t border-white/10",
+          tc.bgPage, tc.border, tc.labelText,
+          "relative flex w-full min-w-0 max-w-md flex-col overflow-hidden rounded-t-3xl border shadow-2xl md:rounded-2xl",
         )}
-        style={{ maxHeight: "calc(100vh - 120px)" }}
+        style={{ maxHeight: "calc(100dvh - env(safe-area-inset-top, 0px) - 0.75rem)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex justify-center pt-3 pb-1">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
-        </div>
-
-        <div className="flex items-center justify-between p-4 pb-3 border-b border-white/10">
-          <div>
-            <h2 className="text-lg font-semibold text-white">
-              Review {messages.length} message
-              {messages.length > 1 ? "s" : ""}
-            </h2>
-            <p className="text-xs text-white/50 mt-0.5">
-              {purpose === "budget"
-                ? "Confirm to add as transactions, or leave as drafts"
-                : "Confirm to add as schedule items, or leave as drafts"}
-            </p>
+        <div className={cn("flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2", tc.border)}>
+          <div className="min-w-0">
+            <h2 id="bulk-convert-title" className="text-lg font-semibold">Review {messages.length} {messages.length === 1 ? "message" : "messages"}</h2>
+            <p className="text-sm">{purpose === "budget" ? "Choose which expenses to post." : "Choose which items to schedule."}</p>
           </div>
-          <button
-            onClick={onClose}
-            className={`p-2 rounded-lg ${tc.hoverBgSubtle} transition-colors`}
-          >
-            <XIcon className="w-5 h-5 text-white/70" />
+          <button type="button" aria-label="Close" onClick={onClose} className={styles.control}>
+            <XIcon className="h-5 w-5" />
           </button>
         </div>
-
-        <div className="px-4 pb-4 pt-3 space-y-3 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
           {purpose === "budget" && (
-            <div className="px-4 py-3 rounded-xl bg-white/5">
-              <p className="text-xs text-white/50 mb-2">
-                Account (applies to all rows)
-              </p>
+            <div className="grid min-w-0 gap-1">
+              <label htmlFor="wallet-bulk-account" className="text-sm font-semibold">Account for all messages</label>
               <select
-                value={accountId}
+                id="wallet-bulk-account" value={accountId}
                 onChange={(e) => setAccountId(e.target.value)}
-                className="w-full bg-transparent border-none text-white focus:ring-0"
+                className={field}
               >
                 <option value="">Select account</option>
                 {(accounts || []).map((a: any) => (
                   <option key={a.id} value={a.id}>
-                    {a.name}
+                    {a.name}{a.currency && ` · ${a.currency}`}
                   </option>
                 ))}
               </select>
@@ -502,27 +521,20 @@ export default function BulkConvertReviewSheet({
                 return (
                   <div
                     key={row.messageId}
-                    className="rounded-xl bg-white/5 p-3 space-y-2 border border-white/5"
+                    className={cn("min-w-0 space-y-3 rounded-xl border bg-[var(--bg-dark)] p-3", tc.border)}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs text-white/40 italic line-clamp-2 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="min-w-0 flex-[1_1_7rem] break-words text-sm font-semibold">
                         “{row.content}”
                       </p>
-                      <button
+                      <button type="button" aria-pressed={row.confirmed && isComplete} disabled={!isComplete}
                         onClick={() => {
                           if (!isComplete) return;
                           updateBudgetRow(index, {
                             confirmed: !row.confirmed,
                           });
                         }}
-                        className={cn(
-                          "shrink-0 px-2 py-1 rounded-lg text-xs font-medium flex items-center gap-1 transition-all",
-                          !isComplete
-                            ? "bg-amber-500/20 text-amber-300 opacity-60 cursor-not-allowed"
-                            : row.confirmed
-                              ? "bg-emerald-500/20 text-emerald-400"
-                              : "bg-amber-500/20 text-amber-300",
-                        )}
+                        className={styles.control}
                       >
                         {row.confirmed && isComplete ? (
                           <CheckIcon className="w-3 h-3" />
@@ -535,50 +547,50 @@ export default function BulkConvertReviewSheet({
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 min-[370px]:grid-cols-2">
                       <div>
-                        <p className="text-xs text-white/50 mb-1">Amount</p>
-                        <Input
+                        <label htmlFor={`amount-${row.messageId}`} className="mb-1 block text-sm font-semibold">Amount</label>
+                        <input
                           type="text"
                           inputMode="decimal"
-                          value={row.amount}
+                          id={`amount-${row.messageId}`} value={row.amount}
                           onChange={(e) =>
                             updateBudgetRow(index, {
                               amount: e.target.value,
                             })
                           }
                           placeholder="0.00"
-                          className="bg-white/5 border-white/10 text-white"
+                          className={field}
                         />
                         {!hasAmount && (
-                          <p className="text-[11px] text-amber-400 mt-1">
+                          <p className="text-xs font-semibold mt-1">
                             No amount — will be skipped
                           </p>
                         )}
                       </div>
                       <div>
-                        <p className="text-xs text-white/50 mb-1">Date</p>
-                        <Input
+                        <label htmlFor={`date-${row.messageId}`} className="mb-1 block text-sm font-semibold">Date</label>
+                        <input
                           type="date"
-                          value={row.date}
+                          id={`date-${row.messageId}`} value={row.date}
                           onChange={(e) =>
                             updateBudgetRow(index, { date: e.target.value })
                           }
-                          className="bg-white/5 border-white/10 text-white"
+                          className={field}
                         />
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 min-[370px]:grid-cols-2">
                       <select
-                        value={row.categoryId}
+                        aria-label="Category" value={row.categoryId}
                         onChange={(e) =>
                           updateBudgetRow(index, {
                             categoryId: e.target.value,
                             subcategoryId: "",
                           })
                         }
-                        className="w-full bg-white/5 border border-white/10 rounded-lg text-white text-sm px-2 py-2"
+                        className={field}
                       >
                         <option value="">Category</option>
                         {topCategories.map((cat) => (
@@ -588,14 +600,14 @@ export default function BulkConvertReviewSheet({
                         ))}
                       </select>
                       <select
-                        value={row.subcategoryId}
+                        aria-label="Subcategory" value={row.subcategoryId}
                         onChange={(e) =>
                           updateBudgetRow(index, {
                             subcategoryId: e.target.value,
                           })
                         }
                         disabled={!sel || sel.sub.length === 0}
-                        className="w-full bg-white/5 border border-white/10 rounded-lg text-white text-sm px-2 py-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className={field}
                       >
                         <option value="">Subcategory</option>
                         {(sel?.sub || []).map((s) => (
@@ -606,7 +618,7 @@ export default function BulkConvertReviewSheet({
                       </select>
                     </div>
                     {missingReason && (
-                      <p className="text-[11px] text-amber-400">
+                      <p className="text-xs font-semibold">
                         {missingReason}
                       </p>
                     )}
@@ -715,23 +727,22 @@ export default function BulkConvertReviewSheet({
               ))}
         </div>
 
-        <div className="p-4 pt-2 flex gap-3 border-t border-white/10">
-          <Button
+        <div className={cn("flex shrink-0 gap-2 border-t px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]", tc.border)}>
+          <button type="button"
             onClick={onClose}
-            variant="outline"
-            className="flex-1"
+            className={`${styles.control} flex-1`}
             disabled={isPending}
           >
             Cancel
-          </Button>
-          <Button
+          </button>
+          <button type="button"
             onClick={handleSaveAll}
             disabled={isPending || messages.length === 0}
-            className="flex-1 neo-gradient"
+            className={`${styles.control} wallet-primary flex-1`}
           >
-            <SaveIcon className="w-4 h-4 mr-2" />
+            <SaveIcon className="h-4 w-4 shrink-0" />
             {isPending ? "Saving..." : `Save ${messages.length}`}
-          </Button>
+          </button>
         </div>
       </div>
     </div>,

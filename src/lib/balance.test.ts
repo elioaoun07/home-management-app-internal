@@ -3,6 +3,7 @@ import { adjustAccountBalance, computeAccountBalance } from "./balance";
 
 type TableData = Record<string, unknown>;
 
+const rpc = vi.hoisted(() => vi.fn());
 const mockDb = vi.hoisted(() => ({
   balanceRow: null as TableData | null,
   lastAnchor: null as TableData | null,
@@ -23,6 +24,7 @@ const mockDb = vi.hoisted(() => ({
 
 vi.mock("@/lib/supabase/admin", () => ({
   supabaseAdmin: () => ({
+    rpc,
     from: (table: string) => createQuery(table),
   }),
 }));
@@ -244,7 +246,9 @@ describe("computeAccountBalance", () => {
   it("does not treat an unchecked stored balance as the recompute anchor", async () => {
     mockDb.balanceRow = { balance: 30800, balance_set_at: null };
     mockDb.transactions = [{ amount: 125, is_debt_return: false }];
-    mockDb.transferIn = [{ amount: 500, returned_amount: 0, transfer_type: "self" }];
+    mockDb.transferIn = [
+      { amount: 500, returned_amount: 0, transfer_type: "self" },
+    ];
 
     await expect(
       computeAccountBalance("drawer-account", "expense"),
@@ -266,104 +270,47 @@ describe("computeAccountBalance", () => {
 });
 
 describe("adjustAccountBalance", () => {
-  it("updates stored balance and writes audit history with the supplied effective date", async () => {
-    mockDb.balanceRow = { balance: 125 };
-
+  beforeEach(() => {
+    rpc.mockReset();
+  });
+  it("passes the transaction and effective date to the atomic database primitive", async () => {
+    rpc.mockResolvedValue({
+      data: { previous_balance: "125.00", new_balance: "90.00" },
+    });
     await expect(
       adjustAccountBalance("account-1", -35, "transaction", {
         userId: "user-1",
-        transactionId: "transaction-1",
-        reason: "Recurring payment: Internet",
+        transactionId: "tx-1",
         effectiveDate: "2026-07-03",
+        reason: "Internet",
       }),
     ).resolves.toEqual({ previousBalance: 125, newBalance: 90 });
-
-    expect(mockDb.updatedRows).toContainEqual(
-      expect.objectContaining({
-        table: "account_balances",
-        payload: expect.objectContaining({ balance: 90 }),
-      }),
-    );
-    expect(mockDb.insertedRows).toContainEqual({
-      table: "account_balance_history",
-      payload: expect.objectContaining({
-        account_id: "account-1",
-        user_id: "user-1",
-        previous_balance: 125,
-        new_balance: 90,
-        change_amount: -35,
-        change_type: "transaction",
-        transaction_id: "transaction-1",
-        reason: "Recurring payment: Internet",
-        effective_date: "2026-07-03",
-      }),
+    expect(rpc).toHaveBeenCalledWith("wallet_apply_delta", {
+      p_account_id: "account-1",
+      p_delta: -35,
+      p_change_type: "transaction",
+      p_actor_id: "user-1",
+      p_transaction_id: "tx-1",
+      p_transfer_id: null,
+      p_effective_date: "2026-07-03",
+      p_reason: "Internet",
     });
   });
-
-  it("returns the previous balance when the atomic balance update fails", async () => {
-    mockDb.balanceRow = { balance: 125 };
-    mockDb.failBalanceUpdate = true;
-
+  it("propagates failed writes and absent receipts", async () => {
+    rpc
+      .mockResolvedValueOnce({ error: { message: "Audit failed" } })
+      .mockResolvedValueOnce({ data: null });
     await expect(
-      adjustAccountBalance("account-1", -35, "transaction", {
-        userId: "user-1",
-      }),
-    ).resolves.toEqual({ previousBalance: 125, newBalance: 125 });
-  });
-
-  it("keeps both of two overlapping transfer legs (no lost update)", async () => {
-    // Wallet 100. Another request debits 20 between our read and our write.
-    mockDb.balanceRow = { balance: 100 };
-    mockDb.beforeBalanceUpdate = () => {
-      mockDb.balanceRow!.balance = 80;
-    };
-
+      adjustAccountBalance("account-1", -12, "transaction"),
+    ).rejects.toThrow("Audit failed");
     await expect(
-      adjustAccountBalance("account-1", -20, "transfer_out", {
-        userId: "user-1",
-        transferId: "transfer-2",
-      }),
-    ).resolves.toEqual({ previousBalance: 80, newBalance: 60 });
-
-    expect(mockDb.balanceRow!.balance).toBe(60);
-    const history = mockDb.insertedRows.filter(
-      (row) => row.table === "account_balance_history",
-    );
-    expect(history).toEqual([
-      {
-        table: "account_balance_history",
-        payload: expect.objectContaining({
-          previous_balance: 80,
-          new_balance: 60,
-          change_amount: -20,
-          change_type: "transfer_out",
-          transfer_id: "transfer-2",
-        }),
-      },
-    ]);
+      adjustAccountBalance("account-1", -12, "transaction"),
+    ).rejects.toThrow("not confirmed");
   });
-
-  it("swaps against the exact stored value, read as text", async () => {
-    mockDb.balanceRow = { balance: "100.10" };
-
-    await adjustAccountBalance("account-1", 20, "transfer_in", {
-      userId: "user-1",
-    });
-
-    expect(mockDb.updatedRows.at(-1)?.filters).toContainEqual([
-      "eq",
-      "balance",
-      "100.10",
-    ]);
-    expect(mockDb.balanceRow!.balance).toBeCloseTo(120.1, 10);
-  });
-
-  it("is a no-op for a zero delta", async () => {
-    mockDb.balanceRow = { balance: 100 };
-
+  it("skips zero deltas", async () => {
     await expect(
-      adjustAccountBalance("account-1", 0, "transfer_in"),
+      adjustAccountBalance("account-1", 0, "transaction"),
     ).resolves.toEqual({ previousBalance: 0, newBalance: 0 });
-    expect(mockDb.updatedRows).toEqual([]);
+    expect(rpc).not.toHaveBeenCalled();
   });
 });

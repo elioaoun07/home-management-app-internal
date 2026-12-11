@@ -70,6 +70,12 @@ function createSupabaseStub() {
 
   return {
     from,
+    rpc: async (name: string, args: {p_id:string;p_entry:Record<string,unknown>}) => {
+      if (name === "wallet_change_transaction") mockState.updatePayloads.push(args.p_entry);
+      else if (name === "wallet_record_form_entry") mockState.insertPayloads.push(args.p_entry);
+      else throw new Error("Unexpected write");
+      return { data: { ...args.p_entry, id: args.p_id }, error: null };
+    },
     auth: { getUser: async () => ({ data: { user: { id: USER_ID } } }) },
   } as never;
 }

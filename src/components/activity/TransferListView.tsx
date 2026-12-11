@@ -7,13 +7,12 @@ import {
 import BlurredAmount from "@/components/ui/BlurredAmount";
 import { useDeleteTransfer, useTransfers } from "@/features/transfers/hooks";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
+import { useHouseholdMembers } from "@/hooks/useHouseholdMembers";
 import { getCurrencySymbol } from "@/lib/currency";
-import { ToastIcons } from "@/lib/toastIcons";
 import { cn } from "@/lib/utils";
 import { format, isToday, isTomorrow, isYesterday, parseISO } from "date-fns";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import { toast } from "sonner";
 import SwipeableItem from "./SwipeableItem";
 import TransferDetailModal from "./TransferDetailModal";
 
@@ -33,6 +32,10 @@ export default function TransferListView({
   userFilter = "all",
 }: Props) {
   const themeClasses = useThemeClasses();
+  const { data: household } = useHouseholdMembers();
+  const partnerName =
+    household?.members.find((member) => !member.isCurrentUser)?.displayName ||
+    "Partner";
   const [selectedTransferId, setSelectedTransferId] = useState<string | null>(
     null,
   );
@@ -79,10 +82,7 @@ export default function TransferListView({
   }, []);
 
   const toggleAllDays = useCallback(() => {
-    setCollapsed((prev) => {
-      if (allCollapsed) return new Set();
-      return new Set(allDayKeys);
-    });
+    setCollapsed(allCollapsed ? new Set() : new Set(allDayKeys));
   }, [allCollapsed, allDayKeys]);
 
   const deleteMutation = useDeleteTransfer();
@@ -93,20 +93,7 @@ export default function TransferListView({
   }, [selectedTransferId, rawTransfers]);
 
   const handleDelete = (id: string) => {
-    deleteMutation.mutate(id, {
-      onSuccess: () => {
-        toast.success("Transfer deleted", {
-          icon: ToastIcons.delete,
-          duration: 4000,
-          action: {
-            label: "Undo",
-            onClick: () => {
-              // Undo not yet supported for transfers — toast confirms action
-            },
-          },
-        });
-      },
-    });
+    deleteMutation.mutate(id);
   };
 
   const handleEdit = (id: string) => {
@@ -130,12 +117,11 @@ export default function TransferListView({
   if (transfers.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center">
-        <RefreshCw className="w-12 h-12 text-slate-400/40 mb-3 mx-auto" />
+        <RefreshCw
+          className={cn("mx-auto mb-3 size-12", themeClasses.textMuted)}
+        />
         <p className={`text-sm font-medium ${themeClasses.text}`}>
           No transfers
-        </p>
-        <p className={`text-xs ${themeClasses.textMuted} mt-1`}>
-          No transfers found for this period
         </p>
       </div>
     );
@@ -144,6 +130,11 @@ export default function TransferListView({
   const renderTransferRow = (transfer: (typeof transfers)[0]) => {
     const isOwner = transfer.is_owner;
     const isHousehold = transfer.transfer_type === "household";
+    const showPeople = isHousehold && (isOwner || transfer.is_recipient);
+    const ownColor = themeClasses.isPink ? "text-pink-400" : "text-blue-400";
+    const partnerColor = themeClasses.isPink
+      ? "text-blue-400"
+      : "text-pink-400";
 
     return (
       <SwipeableItem
@@ -155,24 +146,50 @@ export default function TransferListView({
         onClick={handleClick}
       >
         <div
-          className={cn("neo-card rounded-xl p-3")}
-          style={{
-            borderLeft: `4px solid ${isHousehold ? "#a855f7" : "#06b6d4"}`,
-          }}
+          className={cn(
+            "min-h-14 rounded-xl border p-3",
+            themeClasses.surfaceBg,
+            themeClasses.border,
+            themeClasses.hoverBgSubtle,
+          )}
         >
           <div className="flex items-center justify-between gap-3">
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5">
                 <span
-                  className={`text-sm font-semibold truncate ${themeClasses.text}`}
+                  className={cn(
+                    "truncate text-sm font-semibold",
+                    showPeople
+                      ? isOwner
+                        ? ownColor
+                        : partnerColor
+                      : themeClasses.text,
+                  )}
                 >
-                  {transfer.from_account_name}
+                  {showPeople
+                    ? isOwner
+                      ? "You"
+                      : partnerName
+                    : transfer.from_account_name}
                 </span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-400/60 flex-shrink-0" />
+                <ArrowRight
+                  className={cn("size-3.5 shrink-0", themeClasses.textMuted)}
+                />
                 <span
-                  className={`text-sm font-semibold truncate ${themeClasses.text}`}
+                  className={cn(
+                    "truncate text-sm font-semibold",
+                    showPeople
+                      ? isOwner
+                        ? partnerColor
+                        : ownColor
+                      : themeClasses.text,
+                  )}
                 >
-                  {transfer.to_account_name}
+                  {showPeople
+                    ? isOwner
+                      ? partnerName
+                      : "You"
+                    : transfer.to_account_name}
                 </span>
               </div>
               {transfer.description && (
@@ -182,26 +199,29 @@ export default function TransferListView({
                   {transfer.description}
                 </p>
               )}
-              <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-400/60">
+              <div
+                className={cn(
+                  "mt-1 flex flex-wrap items-center gap-x-2 text-xs",
+                  themeClasses.textMuted,
+                )}
+              >
                 <span>
                   {format(new Date(transfer.date + "T00:00:00"), "MMM d")}
                 </span>
                 <span>·</span>
-                <span
-                  className={cn(
-                    "px-1.5 py-0.5 rounded-full text-[10px] font-medium",
-                    isHousehold
-                      ? "bg-purple-500/20 text-purple-300"
-                      : "bg-cyan-500/20 text-cyan-300",
-                  )}
-                >
-                  {isHousehold ? "Household" : "Self"}
+                <span>
+                  {transfer.return_of
+                    ? "Cash return"
+                    : isHousehold
+                      ? "Handoff"
+                      : "Transfer"}
                 </span>
                 {transfer.fee_amount > 0 && (
                   <>
                     <span>·</span>
-                    <span className="text-amber-400">
-                      Fee ${transfer.fee_amount.toFixed(0)}
+                    <span className={themeClasses.textMuted}>
+                      Fee {getCurrencySymbol(transfer.from_account_currency)}
+                      {transfer.fee_amount.toFixed(2)}
                     </span>
                   </>
                 )}
@@ -209,11 +229,22 @@ export default function TransferListView({
             </div>
             <div className="text-right">
               <BlurredAmount blurIntensity="sm">
-                <p className="text-lg font-bold bg-gradient-to-br from-cyan-400 via-cyan-300 to-blue-400 bg-clip-text text-transparent">
-                  {transfer.amount.toFixed(2)} {transfer.from_account_currency ?? "USD"}
+                <p
+                  className={cn(
+                    "text-base font-semibold tabular-nums",
+                    themeClasses.textHighlight,
+                  )}
+                >
+                  {transfer.amount.toFixed(2)}{" "}
+                  {transfer.from_account_currency ?? "USD"}
                 </p>
                 {transfer.to_amount != null && (
-                  <p className="text-[11px] text-slate-400/70 mt-0.5">
+                  <p
+                    className={cn(
+                      "mt-0.5 text-xs tabular-nums",
+                      themeClasses.textMuted,
+                    )}
+                  >
                     → {transfer.to_amount.toFixed(2)}{" "}
                     {transfer.to_account_currency ?? "USD"}
                   </p>
@@ -234,9 +265,9 @@ export default function TransferListView({
             <button
               onClick={toggleAllDays}
               className={cn(
-                "flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-medium transition-colors ml-auto",
+                "flex items-center gap-1.5 px-2 py-1 rounded-lg min-h-11 text-xs font-medium transition-colors ml-auto",
                 themeClasses.textMuted,
-                "hover:bg-white/5",
+                themeClasses.hoverBgSubtle,
               )}
             >
               {allCollapsed ? (
@@ -271,7 +302,7 @@ export default function TransferListView({
                 <div key={dayKey}>
                   <button
                     onClick={() => toggleSection(dayKey)}
-                    className="flex items-center gap-2 w-full px-1 py-1.5"
+                    className="flex min-h-11 items-center gap-2 w-full px-1 py-1.5"
                   >
                     <span
                       className={cn(
@@ -293,7 +324,12 @@ export default function TransferListView({
                     />
                     {dayCurrency && (
                       <BlurredAmount blurIntensity="sm">
-                        <span className="text-[10px] font-medium text-cyan-400/70">
+                        <span
+                          className={cn(
+                            "text-xs font-medium tabular-nums",
+                            themeClasses.textHighlight,
+                          )}
+                        >
                           {getCurrencySymbol(dayCurrency)}
                           {dayTotal.toFixed(2)}
                         </span>

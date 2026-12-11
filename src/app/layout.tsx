@@ -160,7 +160,7 @@ export default async function RootLayout({
         <Providers>
           <UserProvider
             userData={
-              user ? { name: userName, email: userEmail, avatarUrl } : null
+              user ? { id: user.id, name: userName, email: userEmail, avatarUrl } : null
             }
           >
             <SplitBillProvider>

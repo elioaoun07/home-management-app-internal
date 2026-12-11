@@ -92,6 +92,7 @@ tags:
 | ---------------- | --------------------------- | ------------------ | --- | ------------ | ----------------------------------- | ---------------------------- |
 | `/settings`      | User settings               | `SettingsIcon`     |
 | `/quick-expense` | Quick add expense           | N/A                |
+| `/expense/wallet/[accountId]`, `/quick-expense/wallet/[accountId]` | Count cash, inspect the gap and open receipts | Wallet card → status chevron |
 | `/error-logs`    | Debug error logs            | N/A                |
 | `/atlas`         | Page & Feature Atlas viewer | `Network` (lucide) |
 | `/qr/expense`    | QR code expense entry       | N/A                |

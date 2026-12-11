@@ -53,3 +53,5 @@ tags: []
 ## Notes
 
 - TODO
+
+The Budget face reads expected cash in the account currency, including paid drafts once. An unset Wallet shows a dash.

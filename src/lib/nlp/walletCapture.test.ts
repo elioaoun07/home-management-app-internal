@@ -23,6 +23,14 @@ const capture = (text: string, opts: Partial<WalletCaptureOptions> = {}) =>
   classifyWalletCapture(text, { ...usdWallet, ...opts });
 
 describe("classifyWalletCapture (HUB-127 preview)", () => {
+  it.each(["I didn’t buy the $12 coffee", "Coffee costs $12", "She paid $12 for coffee", "I gave her $12 for coffee"])(
+    "keeps %s out of cash", (message) => expect(capture(message).outcome).toBe("review"),
+  );
+  it("allows an explicit shared payer tag for a reported payment while keeping questions and transfers out", () => {
+    expect(capture("She paid $12 for coffee", { sharedPayer: true }).outcome).toBe("post");
+    expect(capture("She paid $12 for coffee?", { sharedPayer: true }).outcome).toBe("message");
+    expect(capture("I gave her $12 for coffee", { sharedPayer: true }).outcome).toBe("review");
+  });
   it("posts a complete $12 coffee to the Wallet", () => {
     expect(capture("coffee $12")).toMatchObject({
       outcome: "post",

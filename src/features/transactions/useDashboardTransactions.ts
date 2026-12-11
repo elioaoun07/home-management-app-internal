@@ -1,10 +1,13 @@
 import { getBalanceDelta, type AccountType } from "@/lib/balance-utils";
 import { isReallyOnline, markOffline } from "@/lib/connectivityManager";
 import { sendSplitBillNotification } from "@/lib/notifications/sendSplitBillNotification";
-import { addToQueue } from "@/lib/offlineQueue";
+import { addToQueue, findPendingOperation, removeFromQueue } from "@/lib/offlineQueue";
 import { invalidateAccountData } from "@/lib/queryInvalidation";
 import { isOfflineError, safeFetch } from "@/lib/safeFetch";
+import { WalletCountChoice, type WalletEntryTiming } from "@/lib/walletCountChoice";
 import { ToastIcons } from "@/lib/toastIcons";
+import { useUser } from "@/contexts/UserContext";
+import { pendingWalletOperation } from "@/lib/walletOperation";
 import { qk } from "@/lib/queryKeys";
 import {
   keepPreviousData,
@@ -96,7 +99,8 @@ export type Transaction = {
   trip_id?: string | null;
 };
 
-type TransactionInput = {
+type TransactionInput = WalletEntryTiming & {
+  id?: string;
   date: string;
   amount: number;
   description?: string;
@@ -345,6 +349,8 @@ export function useDeleteTransaction() {
     mutationFn: async (input: string | { id: string; _silent?: boolean }) => {
       const transactionId = typeof input === "string" ? input : input.id;
 
+      const operationId = crypto.randomUUID();
+
       // Offline-first: queue if we know we're offline (real connectivity check)
       if (!isReallyOnline()) {
         await addToQueue({
@@ -352,7 +358,7 @@ export function useDeleteTransaction() {
           operation: "delete",
           endpoint: `/api/transactions/${transactionId}`,
           method: "DELETE",
-          body: {},
+          body: { operation_id:operationId },
           metadata: { label: `Delete transaction` },
         });
         return transactionId;
@@ -361,7 +367,7 @@ export function useDeleteTransaction() {
       // Try network with timeout — fall back to queue on network failure
       try {
         const response = await safeFetch(`/api/transactions/${transactionId}`, {
-          method: "DELETE",
+          method: "DELETE", headers:{ "Idempotency-Key": operationId },
         });
 
         if (!response.ok) {
@@ -380,7 +386,7 @@ export function useDeleteTransaction() {
             operation: "delete",
             endpoint: `/api/transactions/${transactionId}`,
             method: "DELETE",
-            body: {},
+            body: { operation_id:operationId },
             metadata: { label: `Delete transaction` },
           });
           return transactionId;
@@ -573,113 +579,49 @@ export function useDeleteTransaction() {
  * Transaction appears instantly in the UI, rolls back on error
  */
 export function useAddTransaction() {
+  const viewer = useUser();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (transaction: TransactionInput) => {
       // Remove _optimistic from the request - it's only for client-side UI
-      const { _optimistic, ...serverTransaction } = transaction;
+      const { _optimistic, id, ...fields } = transaction;
+      if (!viewer?.id) throw new Error("Sign in to save an expense");
+      const pending = id ? { id, finish() {} } : await pendingWalletOperation(viewer.id, "expense", fields);
+      const serverTransaction = { ...fields, id: pending.id, actor_id: viewer.id };
 
-      // Helper to queue offline and return fake response
-      const queueOfflineCreate = async () => {
-        const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        console.log(
-          `[OFFLINE] mutationFn: queueOfflineCreate() tempId=${tempId}`,
-        );
-        await addToQueue({
-          feature: "transaction",
-          operation: "create",
-          endpoint: "/api/transactions",
-          method: "POST",
-          body: serverTransaction,
-          tempId,
-          metadata: {
-            label: `Add ${serverTransaction.description || "transaction"} $${serverTransaction.amount}`,
-          },
-        });
-        // Also update the localStorage cached balance for offline display
-        if (serverTransaction.account_id) {
-          try {
-            const { getCachedBalance, setCachedBalance } = await import(
-              "@/lib/queryConfig"
-            );
-            const { getBalanceDelta: getDelta } = await import(
-              "@/lib/balance-utils"
-            );
-            const cached = getCachedBalance(serverTransaction.account_id);
-            if (cached) {
-              // We don't have cache access here, default to expense for offline
-              const delta = getDelta(
-                serverTransaction.amount,
-                "expense",
-                false,
-                "create",
-              );
-              setCachedBalance(
-                serverTransaction.account_id,
-                cached.balance + delta,
-              );
-            }
-          } catch {
-            /* ignore */
-          }
-        }
-        return {
-          id: tempId,
-          ...serverTransaction,
-          inserted_at: new Date().toISOString(),
-          _isPending: true,
-          _offline: true,
-        };
-      };
-
-      // Offline-first: queue if we know we're offline (real connectivity check)
-      const onlineCheck = isReallyOnline();
-      console.log(`[OFFLINE] mutationFn: isReallyOnline()=${onlineCheck}`);
-      if (!onlineCheck) {
-        console.log(
-          "[OFFLINE] mutationFn: PRE-FLIGHT OFFLINE -> queueing immediately",
-        );
-        return queueOfflineCreate();
-      }
-
-      // Try network with timeout — fall back to queue on network failure
+      // Persist before dispatch. Refresh, sync and a retry submit the same receipt ID.
+      const existing = await findPendingOperation("transaction","create",pending.id);
+      const queueId = existing?.id ?? await addToQueue({
+        feature:"transaction", operation:"create", endpoint:"/api/transactions", method:"POST",
+        body:serverTransaction, tempId:pending.id, metadata:{label:serverTransaction.description || "Expense"},
+      });
+      const queued = () => ({ ...serverTransaction, inserted_at:new Date().toISOString(), _isPending:true, _offline:true });
+      if (!isReallyOnline()) { pending.finish(); return queued(); }
       try {
         const response = await safeFetch("/api/transactions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(serverTransaction),
-          // createTransaction does 7-9 sequential DB queries (validation, insert,
-          // balance adjustment, name lookups). The 3s default kills the request
-          // after the INSERT already committed server-side, causing the client to
-          // queue it offline → duplicate on sync. 30s gives ample headroom.
-          timeoutMs: 30_000,
+          method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(serverTransaction), timeoutMs:30_000,
         });
-
         if (!response.ok) {
-          // Distinguish auth errors from server errors
-          if (response.status === 401 || response.status === 403) {
-            throw new Error("Session expired — please sign in again");
+          const detail = await response.json().catch(() => ({}));
+          if (response.status < 500) {
+            await removeFromQueue(queueId);
+            pending.finish();
           }
-          throw new Error(`Failed to create transaction (${response.status})`);
+          if (detail.code === "count_overlap") throw new WalletCountChoice(detail.counts, detail.can_explain);
+          throw new Error(detail.error || "Save unconfirmed. Check pending sync.");
         }
-
-        return response.json();
-      } catch (err) {
-        console.log(
-          `[OFFLINE] mutationFn: CATCH ${(err as Error)?.name}: ${(err as Error)?.message}`,
-        );
-        console.log(
-          `[OFFLINE] mutationFn: isOfflineError=${isOfflineError(err)}`,
-        );
-        if (isOfflineError(err)) {
+        const receipt = await response.json();
+        await removeFromQueue(queueId);
+        pending.finish();
+        return receipt;
+      } catch (error) {
+        if (isOfflineError(error)) {
           markOffline();
-          console.log(
-            "[OFFLINE] mutationFn: falling back to queueOfflineCreate()",
-          );
-          return queueOfflineCreate();
+          pending.finish();
+          return queued();
         }
-        throw err;
+        throw error;
       }
     },
     onMutate: async (newTransaction) => {
@@ -895,7 +837,7 @@ export function useAddTransaction() {
     onError: (err, newTransaction, context) => {
       console.log(`[OFFLINE] onError: ${(err as Error)?.message}`);
       // Rollback transactions on error
-      toast.error("Failed to add transaction", { icon: ToastIcons.error });
+      if (!(err instanceof WalletCountChoice)) toast.error("Failed to add transaction", { icon: ToastIcons.error });
       if (context?.previousTransactions) {
         context.previousTransactions.forEach(([queryKey, data]) => {
           queryClient.setQueryData(queryKey, data);
@@ -1129,6 +1071,7 @@ export function useUpdateTransaction() {
   return useMutation({
     mutationFn: async (update: TransactionUpdateInput) => {
       const { id, ...data } = update;
+      const operationId = crypto.randomUUID();
 
       // Helper to queue offline
       const queueOfflineUpdate = async () => {
@@ -1137,7 +1080,7 @@ export function useUpdateTransaction() {
           operation: "update",
           endpoint: `/api/transactions/${id}`,
           method: "PATCH",
-          body: data,
+          body: { ...data,operation_id:operationId },
           metadata: {
             label: `Update transaction${data.amount ? ` $${data.amount}` : ""}`,
           },
@@ -1154,7 +1097,7 @@ export function useUpdateTransaction() {
       try {
         const response = await safeFetch(`/api/transactions/${id}`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "Idempotency-Key":operationId },
           body: JSON.stringify(data),
         });
 
@@ -1342,11 +1285,11 @@ export function useUpdateTransaction() {
           onClick: async () => {
             try {
               if (original) {
-                const response = await fetch(
+                const response = await safeFetch(
                   `/api/transactions/${original.id}`,
                   {
                     method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json", ...(data?.operation_id && { "Wallet-Undo-Of":data.operation_id }) },
                     body: JSON.stringify({
                       date: original.date,
                       amount: original.amount,
@@ -1365,6 +1308,7 @@ export function useUpdateTransaction() {
                 queryClient.invalidateQueries({
                   queryKey: ["account-balance"],
                 });
+                invalidateAccountData(queryClient);
                 toast.success("Update undone");
               }
             } catch {

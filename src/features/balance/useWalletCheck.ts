@@ -6,8 +6,9 @@ import { invalidateAccountData } from "@/lib/queryInvalidation";
 import { OfflineError, safeFetch } from "@/lib/safeFetch";
 import { ToastIcons } from "@/lib/toastIcons";
 import { formatDate } from "@/lib/utils/date";
+import { useUser } from "@/contexts/UserContext";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { walletEventKeys } from "./walletEvents";
 
@@ -15,18 +16,21 @@ import { walletEventKeys } from "./walletEvents";
 export interface WalletFigures {
   posted: number;
   expected: number;
+  revision?: string;
 }
 
 export interface WalletCheckRequest {
-  mode: "match" | "correct";
+  mode: "observe" | "match" | "correct" | "count";
+  observationId?: string;
   counted?: number;
   note?: string;
   seen: WalletFigures;
+  observedAt?: string;
 }
 
 export interface WalletCheckResult {
   check_id: string;
-  mode: "match" | "correct";
+  mode: "observe" | "match" | "correct" | "count";
   delta: number;
   posted_balance: number;
   counted: number;
@@ -99,21 +103,30 @@ export async function sendWalletCheck<T>(
   }
 }
 
-const money = (amount: number, currency?: string | null) =>
-  `${amount < 0 ? "−" : amount > 0 ? "+" : ""}${getCurrencySymbol(currency)}${Math.abs(amount).toFixed(2)}`;
-
 /**
- * Save a counted balance for one account. Counted = expected records a check
- * (no money moves); anything else applies counted − expected once. Undo
- * applies the inverse delta and gives the checkpoint back.
+ * Persist the observed cash or acknowledge a gap. Retrying uses the original
+ * operation ID, snapshot and physical-count time.
  */
 export function useWalletCheck(
   accountId: string | undefined,
   currency?: string | null,
+  viewerId?: string | null,
+  canResume = true,
 ) {
+  const user = useUser();
+  const principal = viewerId ?? user?.id;
+  const storageKey = principal && accountId ? `wallet-pending-check:${principal}:${accountId}` : null;
   const queryClient = useQueryClient();
-  // Same intent re-sent after an unconfirmed attempt keeps its id: no double debit.
-  const unconfirmed = useRef<{ key: string; id: string } | null>(null);
+  type Pending = { id: string; request: WalletCheckRequest; date: string };
+  const unconfirmed = useRef<{ scope: string | null; value: Pending } | null>(null);
+  const readPending = useCallback((): Pending | null => {
+    if (unconfirmed.current?.scope === storageKey) return unconfirmed.current.value;
+    if (!storageKey) return null;
+    try {
+      const pending = JSON.parse(localStorage.getItem(storageKey) ?? "null") as Pending | null;
+      return pending?.id && pending?.request?.seen && pending.date ? pending : null;
+    } catch { return null; }
+  }, [storageKey]);
 
   const refresh = useCallback(() => {
     if (!accountId) return;
@@ -125,7 +138,6 @@ export function useWalletCheck(
     mutationFn: (result: WalletCheckResult) =>
       sendWalletCheck(`/api/accounts/${accountId}/balance/check`, "DELETE", {
         check_id: result.check_id,
-        previous_balance_set_at: result.previous_balance_set_at,
       }),
     onSuccess: () =>
       toast.success("Check undone", { icon: ToastIcons.update, duration: 4000 }),
@@ -139,34 +151,44 @@ export function useWalletCheck(
   const checkMutation = useMutation<WalletCheckResult, Error, WalletCheckRequest>({
     mutationFn: async (request) => {
       if (!accountId) throw new Error("No account selected");
-      const key = JSON.stringify([request.mode, request.counted ?? null, request.seen]);
-      const last = unconfirmed.current;
-      const checkId = last && last.key === key ? last.id : crypto.randomUUID();
-      unconfirmed.current = { key, id: checkId };
+      const prior = readPending();
+      const pending = prior ?? { id: crypto.randomUUID(), request, date: formatDate(new Date(request.observedAt ?? Date.now())) };
+      if (prior && (prior.request.mode !== request.mode || prior.request.counted !== request.counted || prior.request.observationId !== request.observationId)) {
+        throw new WalletCheckRefusedError("A previous cash check is pending");
+      }
+      const original = pending.request;
+      if (storageKey) localStorage.setItem(storageKey, JSON.stringify(pending));
+      unconfirmed.current = { scope: storageKey, value: pending };
+      const clear = () => {
+        if (storageKey) localStorage.removeItem(storageKey);
+        unconfirmed.current = null;
+      };
       try {
         const result = await sendWalletCheck<WalletCheckResult>(
           `/api/accounts/${accountId}/balance/check`,
           "POST",
           {
-            check_id: checkId,
-            mode: request.mode,
-            counted: request.counted,
-            note: request.note || undefined,
-            seen_posted: request.seen.posted,
-            seen_expected: request.seen.expected,
-            local_date: formatDate(new Date()),
+            check_id: pending.id,
+            mode: original.mode,
+            observation_id: original.observationId,
+            counted: original.counted,
+            note: original.note || undefined,
+            seen_posted: original.seen.posted,
+            seen_expected: original.seen.expected,
+            seen_revision: original.seen.revision,
+            local_date: pending.date,
+            observed_at: original.observedAt,
           },
         );
-        unconfirmed.current = null;
+        clear();
         return result;
       } catch (err) {
-        if (!(err instanceof WalletCheckUnconfirmedError)) unconfirmed.current = null;
+        if (!(err instanceof WalletCheckUnconfirmedError)) clear();
         throw err;
       }
     },
     onSuccess: (result) => {
-      const label =
-        Math.abs(result.delta) < 0.005 ? "Checked" : `Corrected ${money(result.delta, currency)}`;
+      const label = result.mode === "match" ? "Marked as matching" : "Count saved";
       toast.success(label, {
         icon: ToastIcons.update,
         duration: 4000,
@@ -186,5 +208,13 @@ export function useWalletCheck(
     onSettled: refresh,
   });
 
+  const resumed = useRef<string | null>(null);
+  const resume = checkMutation.mutate;
+  useEffect(() => {
+    if (!canResume || !storageKey || resumed.current === storageKey) return;
+    resumed.current = storageKey;
+    const pending = readPending();
+    if (pending) resume(pending.request);
+  }, [canResume, storageKey, readPending, resume]);
   return { check: checkMutation, undo: undoMutation };
 }

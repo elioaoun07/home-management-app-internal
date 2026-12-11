@@ -10,6 +10,7 @@
  */
 "use client";
 
+import { useUser } from "@/contexts/UserContext";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import type { HubChatThread, HubMessage, HubView } from "./hooks";
@@ -88,16 +89,18 @@ function removeStorageItem(key: string): void {
 /**
  * Get cached messages for a thread (for initialData in query)
  */
-export function getCachedMessages(threadId: string): CachedMessages | null {
+export function getCachedMessages(threadId: string, viewer?:string): CachedMessages | null {
   const cacheKey = `${STORAGE_KEYS.MESSAGES_CACHE_PREFIX}${threadId}`;
-  return getStorageItem<CachedMessages | null>(cacheKey, null);
+  const saved = getStorageItem<CachedMessages | null>(cacheKey, null);
+  return saved && viewer && saved.current_user_id===viewer ? saved : null;
 }
 
 /**
  * Get cached threads (for initialData in query)
  */
-export function getCachedThreads(): CachedThreads | null {
-  return getStorageItem<CachedThreads | null>(STORAGE_KEYS.THREADS_CACHE, null);
+export function getCachedThreads(viewer?:string): CachedThreads | null {
+  const saved = getStorageItem<CachedThreads | null>(STORAGE_KEYS.THREADS_CACHE, null);
+  return saved && viewer && saved.current_user_id===viewer ? saved : null;
 }
 
 /**
@@ -167,6 +170,7 @@ export function useHubState() {
  * Hook for caching threads list with background sync
  */
 export function useThreadsCache() {
+  const viewer=useUser()?.id;
   const queryClient = useQueryClient();
 
   // Load cached threads on mount and prime the query cache
@@ -176,7 +180,7 @@ export function useThreadsCache() {
       null
     );
 
-    if (cached && cached.threads?.length > 0) {
+    if (viewer && cached?.current_user_id===viewer && cached.threads?.length > 0) {
       // Prime the query cache with cached data
       queryClient.setQueryData(["hub", "threads"], {
         threads: cached.threads,
@@ -184,7 +188,7 @@ export function useThreadsCache() {
         current_user_id: cached.current_user_id,
       });
     }
-  }, [queryClient]);
+  }, [queryClient,viewer]);
 
   // Function to cache threads
   const cacheThreads = useCallback(
@@ -209,6 +213,7 @@ export function useThreadsCache() {
  * Hook for caching messages per thread with background sync
  */
 export function useMessagesCache(threadId: string | null) {
+  const viewer=useUser()?.id;
   const queryClient = useQueryClient();
 
   // Load cached messages on mount and prime the query cache
@@ -218,7 +223,7 @@ export function useMessagesCache(threadId: string | null) {
     const cacheKey = `${STORAGE_KEYS.MESSAGES_CACHE_PREFIX}${threadId}`;
     const cached = getStorageItem<CachedMessages | null>(cacheKey, null);
 
-    if (cached && cached.messages?.length > 0) {
+    if (viewer && cached?.current_user_id===viewer && cached.messages?.length > 0) {
       // Check if cache is still fresh
       const isFresh = Date.now() - cached.cached_at < CACHE_MAX_AGE;
 
@@ -240,7 +245,7 @@ export function useMessagesCache(threadId: string | null) {
         });
       }
     }
-  }, [threadId, queryClient]);
+  }, [threadId, queryClient,viewer]);
 
   // Function to cache messages
   const cacheMessages = useCallback(
@@ -394,6 +399,7 @@ export function useCacheSync() {
  * Primes TanStack Query cache with localStorage data for instant display
  */
 export function useHubCacheInit() {
+  const viewer=useUser()?.id;
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -403,7 +409,7 @@ export function useHubCacheInit() {
       null
     );
 
-    if (cachedThreads && cachedThreads.threads?.length > 0) {
+    if (viewer && cachedThreads?.current_user_id===viewer && cachedThreads.threads?.length > 0) {
       // Only use cache if it's not too old (30 minutes for threads)
       const isFresh = Date.now() - cachedThreads.cached_at < 30 * 60 * 1000;
 
@@ -429,7 +435,7 @@ export function useHubCacheInit() {
         null
       );
 
-      if (cachedMessages && cachedMessages.messages?.length > 0) {
+      if (viewer && cachedMessages?.current_user_id===viewer && cachedMessages.messages?.length > 0) {
         const isFresh = Date.now() - cachedMessages.cached_at < CACHE_MAX_AGE;
 
         if (isFresh) {
@@ -445,7 +451,7 @@ export function useHubCacheInit() {
         }
       }
     }
-  }, [queryClient]);
+  }, [queryClient,viewer]);
 }
 
 /**

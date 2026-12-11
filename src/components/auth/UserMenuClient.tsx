@@ -96,6 +96,14 @@ export default function UserMenuClient({ name, email, avatarUrl }: Props) {
     await safeFetch("/api/auth/signout", { method: "POST", cache: "no-store" });
 
     // 2) Also clear client-side session
+    const { clearHubCache } = await import("@/features/hub/useHubPersistence");
+    clearHubCache();
+    // Drop receipt snapshots on sign out. Device-held inputs and operation IDs
+    // remain scoped to their original actor for safe retry on the same account.
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("wallet-events-") || key.startsWith("wallet-cash-") ||
+          (key.startsWith("wallet-v2:") && !key.endsWith(":count"))) localStorage.removeItem(key);
+    }
     await supabase.auth.signOut();
 
     // 3) Navigate and refresh to drop any cached server components

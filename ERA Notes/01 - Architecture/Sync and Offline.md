@@ -116,13 +116,14 @@ Max 200 pending operations. Stale ops older than 24h are purged on mount.
 
 ## Service Worker Caching (`public/sw.js`)
 
-Current version: **3.2.0**
+Wallet cache policy as of worker **5.3.1**
 
 | Request type | Strategy |
 |---|---|
 | Navigation (HTML) | Network-first, fallback to cached shell, then `/offline` page |
 | Static assets (`/_next/static/`) | Cache-first (immutable, fingerprinted) |
-| API requests (`/api/`) | Network-only (never cache) |
+| Wallet balance and receipt reads | Network-only. On activation, the worker removes older responses for these paths from the shared API cache. The card holds its own viewer-scoped offline snapshot. |
+| Other API reads | Selected account, preference, category, onboarding, draft and future-payment paths use stale-while-revalidate. Other API routes pass through to the network. |
 | Images/icons | Stale-while-revalidate |
 | RSC payloads (`?_rsc`, `.rsc`) | Returns `{}` with status 200 when offline (prevents app crash) |
 

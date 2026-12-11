@@ -20,7 +20,7 @@ const fetchMock = vi.mocked(safeFetch);
 const respond = (status: number, body: unknown) =>
   ({ ok: status < 400, status, json: async () => body }) as Response;
 const noWait = async () => undefined;
-const body = { check_id: "c1", mode: "correct", counted: 86, seen_posted: 100, seen_expected: 88 };
+const body = { check_id: "c1", mode: "observe", counted: 100, seen_posted: 150, seen_expected: 150 };
 
 beforeEach(() => fetchMock.mockReset());
 
@@ -28,9 +28,9 @@ describe("sendWalletCheck", () => {
   it("retries a timeout with the identical request and returns the committed check", async () => {
     fetchMock
       .mockRejectedValueOnce(new RequestTimeoutError(15_000))
-      .mockResolvedValueOnce(respond(200, { check_id: "c1", delta: -2, replay: true }));
+      .mockResolvedValueOnce(respond(200, { check_id: "c1", delta: 0, posted_balance: 150, replay: true }));
     const result = await sendWalletCheck("/x", "POST", body, noWait);
-    expect(result).toMatchObject({ check_id: "c1", delta: -2 });
+    expect(result).toMatchObject({ check_id: "c1", delta: 0, posted_balance: 150 });
     const sent = fetchMock.mock.calls.map(([, init]) => (init as RequestInit).body);
     expect(sent).toEqual([JSON.stringify(body), JSON.stringify(body)]);
   });

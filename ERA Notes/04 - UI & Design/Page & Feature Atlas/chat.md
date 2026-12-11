@@ -17,6 +17,7 @@ tags: []
 ## Files
 
 - **Page**: `src/app/chat/page.tsx`
+- **Wallet**: `src/components/hub/WalletMessageReceipt.tsx` shows payer, status and receipt actions. `WalletSourceLink.tsx` connects an authorized expense to its original message through `/chat?thread=…&source=…`.
 - **Main component**: `src/components/hub/HubPage.tsx` (`ThreadConversation` renders the in-thread view; thread list is rendered separately in the same file)
 - **Sub-components**:
   - `src/components/hub/AddTransactionFromMessageModal.tsx` — single-message → transaction

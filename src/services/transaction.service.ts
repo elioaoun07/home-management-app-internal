@@ -1,9 +1,6 @@
 import { getAccessibleAccount } from "@/lib/accountAccess";
 import { canAccessTrip } from "@/lib/tripAccess";
-import { adjustAccountBalance } from "@/lib/balance";
-import type { AccountType } from "@/lib/balance-utils";
-import { getBalanceDelta } from "@/lib/balance-utils";
-import { getSuggestedSplitAmount } from "@/lib/utils/splitBill";
+import { WalletCountChoice, type WalletEntryTiming } from "@/lib/walletCountChoice";
 import { SupabaseClient } from "@supabase/supabase-js";
 
 export interface TransactionFilters {
@@ -12,7 +9,8 @@ export interface TransactionFilters {
   limit?: number;
 }
 
-export interface CreateTransactionDTO {
+export interface CreateTransactionDTO extends WalletEntryTiming {
+  id?: string;
   account_id: string;
   category_id: string;
   subcategory_id?: string;
@@ -33,9 +31,10 @@ export interface CreateTransactionDTO {
 
 export interface UpdateTransactionDTO {
   id: string;
+  account_id?: string;
   date?: string;
   amount?: number;
-  description?: string;
+  description?: string | null;
   category_id?: string | null;
   subcategory_id?: string | null;
   /** LBP change received (in thousands, e.g., 600 = 600,000 LBP). For Lebanon dual-currency. */
@@ -55,8 +54,6 @@ export interface TransactionService {
 export class SupabaseTransactionService implements TransactionService {
   constructor(private supabase: SupabaseClient) {}
 
-  // Balance is now formula-based (computed in GET /api/accounts/[id]/balance).
-  // No imperative balance updates needed on transaction create/edit/delete.
 
   async getTransactions(userId: string, filters: TransactionFilters = {}) {
     const { start, end, limit = 10000 } = filters;
@@ -90,6 +87,7 @@ export class SupabaseTransactionService implements TransactionService {
         subcategory:user_categories!transactions_subcategory_fk(name, color)`,
       )
       .is("parent_transaction_id", null)
+      .or(`wallet_private_source.eq.false,user_id.eq.${userId}`)
       .is("deleted_at", null)
       .eq("is_draft", false)
       .order("inserted_at", { ascending: false })
@@ -493,67 +491,13 @@ export class SupabaseTransactionService implements TransactionService {
       trip_id: trip_id ?? null,
     };
 
-    const { data: created, error } = await this.supabase
-      .from("transactions")
-      .insert(transactionData)
-      .select()
-      .single();
-
-    if (error) {
-      throw new Error("Failed to create transaction");
-    }
-
-    // If split requested, create a notification for the collaborator
-    // (Push notification is sent via API from the frontend after success)
-    if (split_requested && collaboratorId) {
-      // Get category name for notification
-      const { data: categoryData } = await this.supabase
-        .from("user_categories")
-        .select("name")
-        .eq("id", category_id)
-        .single();
-
-      // Compute partner's suggested amount from total bill if provided
-      const suggestedAmount = getSuggestedSplitAmount(
-        total_bill_amount,
-        amount,
-      );
-
-      await this.supabase.from("notifications").insert({
-        user_id: collaboratorId,
-        title: "Split Bill Request",
-        message:
-          suggestedAmount != null
-            ? `Your share: $${suggestedAmount.toFixed(2)} · Total: $${total_bill_amount!.toFixed(2)}`
-            : `You've been asked to add your portion to a $${amount} ${categoryData?.name || "expense"}`,
-        icon: "split",
-        notification_type: "transaction_pending",
-        severity: "action",
-        source: "transaction",
-        priority: "high",
-        action_type: "log_transaction",
-        action_data: {
-          transaction_id: created.id,
-          owner_amount: amount,
-          owner_description: description || "",
-          category_name: categoryData?.name || "",
-          ...(suggestedAmount != null && { suggested_amount: suggestedAmount }),
-          ...(total_bill_amount && { total_bill_amount }),
-        },
-        transaction_id: created.id,
-      });
-    }
-
-    // Adjust balance for the new transaction
-    if (account_id && created) {
-      const accountType = (account.type || "expense") as AccountType;
-      const delta = getBalanceDelta(amount, accountType, false, "create");
-      await adjustAccountBalance(account_id, delta, "transaction", {
-        userId,
-        transactionId: created.id,
-        reason: description || undefined,
-      });
-    }
+    const { data: created, error } = await this.supabase.rpc("wallet_record_form_entry", {
+      p_id: data.id ?? crypto.randomUUID(),
+      p_draft: false, p_accepted: data.accepted_count_ids ?? [], p_timezone: data.entry_timezone ?? "UTC", p_review_today: data.review_today ?? false,
+      p_entry: { ...transactionData, total_bill_amount: total_bill_amount ?? null },
+    });
+    if (error) throw Object.assign(new Error(error.message), { code: error.code });
+    if (created?.code === "count_overlap") throw new WalletCountChoice(created.counts, created.can_explain);
 
     // Fetch the category and subcategory names to return a complete transaction object
     // This is needed for optimistic UI to work correctly
@@ -624,6 +568,7 @@ export class SupabaseTransactionService implements TransactionService {
     }
 
     const updateFields: Record<string, any> = {};
+    if (data.account_id) updateFields.account_id = data.account_id;
 
     if (date !== undefined) {
       // Expect YYYY-MM-DD
@@ -690,21 +635,10 @@ export class SupabaseTransactionService implements TransactionService {
       throw new Error("No valid fields to update");
     }
 
-    const { data: updated, error } = await this.supabase
-      .from("transactions")
-      .update(updateFields)
-      .eq("id", id)
-      .eq("user_id", userId)
-      .select("*, account_id, is_draft")
-      .single();
-
-    if (error) {
-      throw new Error("Failed to update transaction");
-    }
-
-    // Balance adjustment for updates is handled by the PATCH route handler
-    // (it has access to the old transaction data needed to compute the delta)
-
+    const { data: updated, error } = await this.supabase.rpc("wallet_change_transaction", {
+      p_id: id, p_action: "edit", p_entry: updateFields, p_operation_id: crypto.randomUUID(),
+    });
+    if (error) throw Object.assign(new Error(error.message), { code: error.code });
     return updated;
   }
 }

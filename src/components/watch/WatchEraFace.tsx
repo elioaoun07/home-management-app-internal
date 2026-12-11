@@ -9,7 +9,9 @@ import { ERAMark, type ERAModuleKey } from "@/components/shared/ERAMark";
 import { useMyAccounts } from "@/features/accounts/hooks";
 import { useCategories } from "@/features/categories/useCategoriesQuery";
 import { parseSpeechExpense } from "@/lib/nlp/speechExpense";
-import { CACHE_TIMES, getCachedBalance } from "@/lib/queryConfig";
+import { getCurrencySymbol } from "@/lib/currency";
+import { useExpectedWalletCash, type WatchWallet } from "@/features/balance/useExpectedWalletCash";
+import { CACHE_TIMES } from "@/lib/queryConfig";
 import { qk } from "@/lib/queryKeys";
 import { safeFetch } from "@/lib/safeFetch";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -48,21 +50,7 @@ export default function WatchEraFace() {
   const { data: accounts = [] } = useMyAccounts();
   const defaultAcc = accounts.find((a) => a.is_default) ?? accounts[0];
   const { data: categories = [] } = useCategories(defaultAcc?.id);
-  const cached = defaultAcc?.id ? getCachedBalance(defaultAcc.id) : null;
-
-  const { data: balance } = useQuery<{ balance: number; draft_count?: number }>({
-    queryKey: ["era-watch-bal", defaultAcc?.id],
-    queryFn: async () => {
-      const r = await fetch(`/api/accounts/${defaultAcc!.id}/balance`);
-      if (!r.ok) throw new Error("bal");
-      return r.json();
-    },
-    enabled: !!defaultAcc?.id && mounted,
-    staleTime: CACHE_TIMES.BALANCE,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
-    placeholderData: cached ? { balance: cached.balance } : undefined,
-  });
+  const { data: balance } = useExpectedWalletCash(defaultAcc?.id);
 
   const today = useMemo(() => new Date().toISOString().split("T")[0], []);
   const { data: scheduleItems = [] } = useQuery<any[]>({
@@ -142,7 +130,7 @@ export default function WatchEraFace() {
       if (res.ok) {
         toast.success("Draft saved");
         queryClient.invalidateQueries({ queryKey: qk.drafts() });
-        queryClient.invalidateQueries({ queryKey: ["era-watch-bal"] });
+        queryClient.invalidateQueries({ queryKey: ["account-balance"] });
       } else {
         toast.error("Save failed");
       }
@@ -284,7 +272,7 @@ export default function WatchEraFace() {
             ) : (
               <ModuleData
                 mod={mod}
-                balance={balance}
+                balance={balance ? { ...balance, currency: defaultAcc?.currency ?? undefined } : undefined}
                 scheduleItems={scheduleItems}
               />
             )}
@@ -418,7 +406,7 @@ function ModuleData({
   scheduleItems,
 }: {
   mod: WMod;
-  balance?: { balance: number; draft_count?: number };
+  balance?: WatchWallet;
   scheduleItems: any[];
 }) {
   if (mod.id === "chat") {
@@ -427,8 +415,7 @@ function ModuleData({
   }
 
   if (mod.id === "budget") {
-    const bal  = balance?.balance ?? 0;
-    const sign = bal < 0 ? "−" : "";
+    const cash = balance && (balance.initialized || balance.last_count) ? getCurrencySymbol(balance.currency) + balance.expected_cash.toFixed(2) : "\u2014";
     return (
       <div style={{ textAlign: "center", lineHeight: 1 }}>
         <div
@@ -440,9 +427,9 @@ function ModuleData({
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {sign}${Math.abs(bal).toFixed(0)}
+          {cash}
         </div>
-        {(balance?.draft_count ?? 0) > 0 && (
+        {(balance?.paid_draft_count ?? 0) > 0 && (
           <div
             style={{
               marginTop: 4,
@@ -453,8 +440,8 @@ function ModuleData({
               color: "rgba(255,255,255,0.38)",
             }}
           >
-            {balance!.draft_count} draft
-            {balance!.draft_count !== 1 ? "s" : ""}
+            {balance!.paid_draft_count} paid draft
+            {balance!.paid_draft_count !== 1 ? "s" : ""}
           </div>
         )}
       </div>

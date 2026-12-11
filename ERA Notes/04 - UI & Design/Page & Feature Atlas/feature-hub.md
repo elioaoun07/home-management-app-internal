@@ -25,11 +25,11 @@ tags:
 
 ## API routes
 
-- TODO (list `/api/hub/...` routes used by this feature)
+- `/api/hub/messages` sends and reads chat messages. `/api/hub/wallet` reads authorized receipts, binds a Wallet and applies versioned payer or expense actions.
 
 ## DB tables
 
-- TODO
+- `hub_wallet_bindings` holds the per-person thread opt-in. `hub_wallet_receipts` links a message to its payer and status. Paid drafts and posted expenses use `transactions`.
 
 ## How to get here
 

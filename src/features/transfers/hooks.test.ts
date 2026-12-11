@@ -10,6 +10,7 @@ vi.mock("@/lib/safeFetch", async (importOriginal) => ({
 }));
 
 import { OfflineError, RequestTimeoutError, safeFetch } from "@/lib/safeFetch";
+import { transferRequestSetup, TransferRequestSetupError } from "@/lib/transferRequestSetup";
 import {
   nextToAmount,
   optimisticTransfer,
@@ -34,6 +35,14 @@ beforeEach(() => {
 });
 
 describe("sendTransferWrite", () => {
+  it("stops a request when the server reports the request command is missing", async () => {
+    fetchMock.mockResolvedValueOnce(json(503, transferRequestSetup));
+    await expect(
+      sendTransferWrite("/api/transfers/requests", { method: "POST", body }, "Request", noSleep),
+    ).rejects.toBeInstanceOf(TransferRequestSetupError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("retries a timed-out create with the identical body (same id)", async () => {
     fetchMock
       .mockRejectedValueOnce(new RequestTimeoutError(15_000))

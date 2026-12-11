@@ -154,7 +154,7 @@ Transfers can be viewed via:
 - **Receipt** (`TransferDetailModal.tsx`) — exact date, both currencies with their own symbols, **Received** and the rate for a conversion, fee and returned in the source currency. Edit/Delete toasts carry the hooks' real Undo.
 - The API: `GET /api/transfers` (caps at 100 rows before its visibility filter — don't use it to page one account's history).
 
-Worked example: Wallet $100, Savings $50, move $25 → $75 / $75, one receipt, zero spend in Expenses; Undo → $100 / $50. The Balance card's arrow opens `TransferDialog` with that account as source; the arrow inside the dialog swaps a self transfer.
+Worked example: Wallet $100, Savings $50, move $25 → $75 / $75, one receipt, zero spend in Expenses; Undo → $100 / $50. The transfer action opens `TransferDialog` with that account as source; the arrow inside the dialog swaps a self transfer.
 
 ## API Endpoints
 
@@ -178,8 +178,7 @@ POST /api/transfers
 }
 ```
 
-**Exactly-once (BUD-87, 2026-11-03).** `id` is the idempotency key. `useCreateTransfer` mints it, ERA mints it with the confirm card (`clientId`). A repeat POST with the same id hits the primary key (`23505`) and gets the committed row back with no further balance movement. The same id with a different payload, or a transfer already undone, returns `409`. Callers that send no id (statement reconcile) behave as before.
-Why: on 2026-10-28 a create took longer than the 8 s `safeFetch` budget, the still-filled dialog was re-submitted, and two rows were inserted 8.46 s apart.
+**Candidate implementation, 2026-12-10.** Form and NFC writes store the original actor and command ID in the existing IndexedDB queue before dispatch. The server compares the complete request on replay. Both account movements, the transfer and its audit now commit in one PostgreSQL transaction. A missing database function reports failure. Statement callers without an ID keep their legacy interface.
 
 ### Update Transfer
 
@@ -191,7 +190,7 @@ PATCH /api/transfers/{id}
 }
 ```
 
-Zod-validated. The row update runs first, guarded on `updated_at` (an overlapping edit gets `409`, and no money moves). The balance diff runs after it. The body holds absolute values, so a replayed PATCH computes a zero diff.
+Zod validates edits. The receipt editor submits its observed version. A competing edit returns a conflict. The database applies only the difference between the old and new legs. Undo points at the exact operation and restores the same transfer ID.
 
 ### Cross-Currency Conversion Transfers (2026-08-04)
 
@@ -259,22 +258,32 @@ CREATE TABLE public.transfers (
 
 ### Balance Calculation
 
-Transfers directly update the `account_balances` table:
+The authenticated transfer function locks both accounts in UUID order. Each leg calls the restricted balance primitive, which updates the stored balance and its required history together. The adapter returns an authorized receipt. Undo restores the original transfer ID. A legacy Recycle Bin restore needs evidence of both original reversal legs in the appropriate currencies.
 
-- Creates balance record if it doesn't exist
-- Adjusts source (-) and destination (+) through `adjustAccountBalance`, in parallel. Each leg is a compare-and-swap on the stored value, so overlapping writers on one account both count (BUD-87).
-- **Not atomic with the row:** the insert and the two legs are separate PostgREST calls. A server death between them leaves a row with no balance effect. The single-transaction fix is **BUD-63** (SQL increment + history RPC, owner-run migration).
-- Balance history rows use `transfer_in` / `transfer_out` on create and
-  `transfer_updated` / `transfer_deleted` for lifecycle reversals. Until `migrations/2026-11-03_balance-history-change-types.sql` runs, the live `abh_change_type_check` rejects the last two. The balance still moves, but the history row is dropped and logged to `error_logs` (**BUD-88**, confirmed 2026-10-28).
+### Partner handoffs
 
-### React Query Integration
+A handoff moves cash. The recipient can open **Return cash** and enter the change as its own linked transfer. Both parties can follow the original receipt and its returns. **Seen** is an acknowledgement. Purchases are visible only to their payer. From their own expense Wallet either party can **Log purchase**, **Link purchase** or **Log fee**. A real fee uses its own amount, payer Wallet, category and purchase receipt. The purchase link can be undone without deleting a previously posted purchase. Undo of a newly created purchase also reverses its debit. Legacy embedded fee and return amounts remain visible as recorded.
 
-The feature uses React Query hooks for:
+A $50 handoff moves $100/$20 to $50/$70. The recipient's $40 grocery purchase moves the Wallets to $50/$30. Returning $10 ends at $60/$20. If the partner keeps the cash instead of buying groceries, the same return ends at $60/$60.
 
-- `useTransfers()` - Fetch transfer list
-- `useCreateTransfer()` - Optimistic: the list row and both `["account-balance", id]` caches move before the request leaves. It retries a slow request (15 s budget, then 0.8 s / 2.5 s) with the same id. If the outcome stays unconfirmed, it rolls back, refetches, and shows a **Retry** toast with the same id. Re-submitting the same payload also reuses that id. `TransferDialog` closes on submit.
-- `useUpdateTransfer()` - Optimistic list row + balance diff (mirrors the route's `to_amount` recompute)
-- `useDeleteTransfer()` - Optimistic removal + balance reversal; Undo re-creates with a new id
+### Requesting money from the partner (BUD-98, 2026-12-10)
+
+If the app reports that partner requests need setup, check for both `public.transfer_requests` and `public.wallet_transfer_request(uuid,text,jsonb)` in the app's Supabase project. The [transfer-request migration](<../../../migrations/2026-12-10_transfer-requests.sql>) installs both. If both exist and the API reports PGRST205, refresh the PostgREST schema cache with `NOTIFY pgrst, 'reload schema';`. Retry in Move money after setup.
+
+**Move money → From <partner>** asks the partner to send money: the requester picks one of the partner's accounts, one of their own (same currency), the amount and a note → **Request**. Nothing moves. The partner gets a push ("Money request · <name> · 50.00 USD", best effort) and, on any page, `TransferRequestSheet`: amount, note, **From** (their same-currency accounts, the asked one preselected) and **To** (the requester's). They may correct either account, then **Send** or **Decline**. Closing the sheet only hides it until the next load.
+
+- **Send** runs `wallet_transfer_request('approve')`, which calls `wallet_write_transfer('create')` inside the same transaction: an ordinary household transfer authored by the payer (`user_id` = payer, `recipient_user_id` = requester), dated the payer's local day. The requester then sees the usual incoming-transfer sheet. The request row keeps the accounts *as asked*; the transfer records what moved.
+- **Exactly once:** the client's `operation_id` becomes the transfer id. A retry of the same approval replays its receipt; a second approval (other tap, other phone) is refused with 409 "Request already answered". A request id reused with different content is 409.
+- **Undo** of every answer is `reopen` with `expected_answered_at` (a stale Undo after a later answer is 409). Undo of Send reverses the transfer through `wallet_write_transfer('undo')` — refused if the transfer was edited or returned since — and the request is pending again. Only whoever answered can undo it (requester: cancel; payer: decline/send).
+- **Visibility:** `transfer_requests` RLS lets only the two parties read; every write goes through the SECURITY DEFINER command. `GET /api/transfers/requests` also drops requests with anyone but the active partner. The requester sees their pending requests (Cancel) and declines from the last 7 days above the dialog form.
+- **Offline:** requests are not queued. An offline attempt is refused with a toast.
+- Worked example: requester Wallet $20, payer Wallet $100 / Bank $500. Request $50 → nothing moves. Payer sends from Bank → Bank $450, requester Wallet $70 (`transfer_out` / `transfer_in`, no spend). Undo → $500 / $20, request pending. Decline → nothing moves.
+
+Migration: `migrations/2026-12-10_transfer-requests.sql`, after the atomic transfer runbook. Coverage: `tests/wallet/transfer-requests.sql` (PGlite) and `src/app/api/transfers/requests/route.test.ts`.
+
+### Deployment and verification
+
+The owner applies `migrations/2026-11-03_balance-history-change-types.sql`, then `migrations/2026-12-10_atomic-wallet-transfers.sql` and `migrations/2026-12-10_wallet-expenses.sql` before deployment. No historical balances are repaired. Isolated PostgreSQL coverage lives in `tests/wallet/transfers.sql` and `src/app/api/transfers/route.test.ts`. It covers a failed second history leg, replay with changed content, mixed-currency refusal, receipts on each side, undo and a partial legacy deletion. Owner application and physical-device acceptance are pending.
 
 ## Files Created/Modified
 

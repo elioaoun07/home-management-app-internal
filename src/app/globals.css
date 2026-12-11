@@ -1207,6 +1207,8 @@ body.theme-loaded {
   --bg-dark: #0a1628;
   --bg-medium: #0f1d2e;
   --bg-card-custom: #1a2942;
+  --wallet-gap-short: color-mix(in srgb, var(--color-amber-300) 65%, var(--color-stone-400));
+  --wallet-gap-above: color-mix(in srgb, var(--color-emerald-300) 65%, var(--color-stone-400));
   --teal: #14b8a6;
   --purple: #8b5cf6;
 }
@@ -1225,6 +1227,8 @@ body.theme-loaded {
   --bg-dark: #f8fafc;
   --bg-medium: #f1f5f9;
   --bg-card-custom: #ffffff;
+  --wallet-gap-short: color-mix(in srgb, var(--color-amber-800) 65%, var(--color-slate-600));
+  --wallet-gap-above: color-mix(in srgb, var(--color-emerald-800) 65%, var(--color-slate-600));
   --teal: #14b8a6;
   --purple: #8b5cf6;
 
@@ -4847,6 +4851,65 @@ body.theme-loaded {
     opacity: 1;
     transform: scale(1);
   }
+}
+
+/* Wallet actions sit on the same surface palette as Wallet and Budget chat. */
+.wallet-review-page:has([data-wallet-draft-editor]) > header,
+.wallet-review-page:has([data-wallet-draft-editor]) [data-slot="tabs-list"] {
+  position: sticky;
+  z-index: 10;
+  background-color: var(--bg-dark);
+}
+
+.wallet-review-page:has([data-wallet-draft-editor]) > header {
+  top: var(--wallet-header-offset);
+}
+
+.wallet-review-page:has([data-wallet-draft-editor]) [data-slot="tabs-list"] {
+  top: calc(var(--wallet-header-offset) + 4rem);
+}
+
+.wallet-review-page [data-wallet-draft-editor] :is(button, input, textarea) {
+  scroll-margin-block: calc(var(--wallet-header-offset) + 8rem) 6rem;
+}
+
+.wallet-gap-short {
+  color: var(--wallet-gap-short);
+}
+
+.wallet-gap-above {
+  color: var(--wallet-gap-above);
+}
+
+.wallet-primary {
+  background: var(--neo-cyan);
+  border-color: var(--neo-cyan);
+  color: var(--bg-dark);
+  box-shadow: none;
+}
+
+:root[data-theme="frost"] .wallet-primary {
+  background: var(--color-indigo-700);
+  border-color: var(--color-indigo-700);
+}
+
+.wallet-primary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+
+/* The shared sheet puts its built-in Close control after the content. */
+.wallet-count-sheet > button:last-child {
+  top: 0.625rem;
+  right: 0.75rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  display: grid;
+  place-items: center;
+  border-radius: 0.75rem;
+  opacity: 1;
+  color: hsl(var(--nav-text-primary));
+  background: var(--bg-medium);
 }
 
 /* ── ERA mark filter — smooth transition between sleeping/awake ── */

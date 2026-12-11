@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
+import { jsx } from "react/jsx-runtime";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { UserProvider } from "@/contexts/UserContext";
 import TransactionDetailModal from "./TransactionDetailModal";
 
 vi.mock("react-dom", async (original) => ({
@@ -23,11 +26,14 @@ vi.mock("@/components/ui/BlurredAmount", () => ({ default: ({ children }: { chil
 beforeEach(() => vi.stubGlobal("document", { body: {} }));
 
 function render(overrides: Record<string, unknown>) {
-  return renderToStaticMarkup(createElement(TransactionDetailModal, {
+  const modal = createElement(TransactionDetailModal, {
     transaction: { id: "tx", date: "2026-10-31", category: null, subcategory: null, amount: 30,
       description: "Dinner", account_id: "wallet", inserted_at: "2026-10-31T10:00:00Z", is_owner: true, ...overrides },
     onClose: () => {}, onSave: () => {}, onDelete: () => {},
-  }));
+  });
+  const viewer = { id: "viewer", name: "Viewer", email: "viewer@example.test" };
+  const signedInModal = jsx(UserProvider, { userData: viewer, children: modal });
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, signedInModal));
 }
 
 describe("transaction details Split control", () => {

@@ -1,7 +1,7 @@
 // Service Worker for Push Notifications + Offline Caching
 // Handles push events, displays notifications with alarm-like behavior, and caches app shell
 
-const SW_VERSION = "5.3.0";
+const SW_VERSION = "5.3.1";
 
 // Minimal loading shell served immediately when no cached HTML is available.
 // Embedded directly in the SW bundle — never lost even when Cache Storage is cleared by iOS.
@@ -51,6 +51,13 @@ window.addEventListener('online',function(){setTimeout(go,400);});
 const CACHE_NAME = "app-shell-v5";
 const STATIC_CACHE = "static-assets-v1";
 const API_CACHE = "api-cache-v1";
+
+// Wallet has its own viewer-scoped offline snapshot. Its live figures and
+// receipts must reach the authenticated API on every request.
+function isPrivateWalletRead(url) {
+  return /^\/api\/accounts\/[^/]+\/balance(?:\/|$)/.test(url.pathname) ||
+    (url.pathname === "/api/drafts" && url.searchParams.has("accountId"));
+}
 
 // Read-only API routes that are safe to cache with stale-while-revalidate.
 // Mutations (/api/transactions POST, etc.) are never cached — only these GETs.
@@ -126,6 +133,13 @@ self.addEventListener("activate", (event) => {
       // Gracefully ignored on browsers that don't support it (Safari, Firefox).
       self.registration.navigationPreload &&
         self.registration.navigationPreload.enable().catch(() => {}),
+      // Earlier workers put authenticated Wallet reads in the shared API cache.
+      caches.open(API_CACHE).then(async (cache) => {
+        const requests = await cache.keys();
+        await Promise.all(requests
+          .filter((request) => isPrivateWalletRead(new URL(request.url)))
+          .map((request) => cache.delete(request, { ignoreVary: true })));
+      }),
       clients.claim(),
     ]),
   );
@@ -184,6 +198,7 @@ self.addEventListener("fetch", (event) => {
   // Selective API caching: cache read-only endpoints with stale-while-revalidate.
   // All other /api/ routes (health checks, mutations endpoints) are skipped.
   if (url.pathname.startsWith("/api/")) {
+    if (isPrivateWalletRead(url)) return;
     const isCacheable = CACHEABLE_API_PREFIXES.some((prefix) =>
       url.pathname.startsWith(prefix),
     );

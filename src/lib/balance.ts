@@ -1,39 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
-async function logBalanceIssue(
-  admin: ReturnType<typeof supabaseAdmin>,
-  userId: string | undefined,
-  message: string,
-  error: unknown,
-) {
-  try {
-    await admin.from("error_logs").insert({
-      user_id: userId ?? null,
-      error_message: message,
-      error_stack:
-        typeof error === "string" ? error : JSON.stringify(error ?? {}),
-      component_name: "adjustAccountBalance",
-    });
-  } catch {
-    /* best-effort diagnostics only */
-  }
-}
-
-/** Concurrent writers on one account are rare; a few re-reads always settle them. */
-const MAX_BALANCE_CAS_ATTEMPTS = 5;
-
-/**
- * Atomically adjust an account's stored balance by a delta amount.
- * This is the PRIMARY way balances change — every transaction/transfer/split/debt
- * operation calls this to keep account_balances.balance accurate in real-time.
- *
- * The write is a compare-and-swap on the exact stored value (read as text so no
- * float rounding hides a change): if another request moved the balance between
- * our read and write, the update matches no row and we re-read. A plain
- * read-then-write lost one of two overlapping updates (BUD-87, 2026-10-28).
- *
- * Also logs the change to account_balance_history for audit trail.
- */
+/** Apply one authorized balance change and its required history in one database transaction. */
 export async function adjustAccountBalance(
   accountId: string,
   delta: number,
@@ -48,108 +15,25 @@ export async function adjustAccountBalance(
 ): Promise<{ newBalance: number; previousBalance: number }> {
   if (delta === 0) return { newBalance: 0, previousBalance: 0 };
 
-  const admin = supabaseAdmin();
-
-  const readStoredBalance = async () => {
-    const { data, error } = await admin
-      .from("account_balances")
-      .select("balance::text")
-      .eq("account_id", accountId)
-      .maybeSingle();
-    return { stored: (data?.balance as string | undefined) ?? null, error };
+  const { data, error } = await supabaseAdmin().rpc("wallet_apply_delta", {
+    p_account_id: accountId,
+    p_delta: delta,
+    p_change_type: changeType,
+    p_actor_id: metadata?.userId ?? null,
+    p_transaction_id: metadata?.transactionId ?? null,
+    p_transfer_id: metadata?.transferId ?? null,
+    p_reason: metadata?.reason ?? null,
+    ...(metadata?.effectiveDate && {
+      p_effective_date: metadata.effectiveDate,
+    }),
+  });
+  if (error || data?.new_balance == null || data?.previous_balance == null) {
+    throw new Error(error?.message || "Balance update was not confirmed");
+  }
+  return {
+    newBalance: Number(data.new_balance),
+    previousBalance: Number(data.previous_balance),
   };
-
-  let previousBalance = 0;
-  let newBalance = 0;
-  let applied = false;
-
-  for (let attempt = 0; attempt < MAX_BALANCE_CAS_ATTEMPTS; attempt++) {
-    const read = await readStoredBalance();
-    let stored = read.stored;
-
-    if (read.error || stored === null) {
-      // Balance row missing — auto-create it so the operation can proceed
-      // (a concurrent creator wins the UNIQUE(account_id) race harmlessly)
-      await admin
-        .from("account_balances")
-        .insert({
-          account_id: accountId,
-          balance: 0,
-          user_id: metadata?.userId ?? "",
-        });
-      ({ stored } = await readStoredBalance());
-      if (stored === null) return { newBalance: 0, previousBalance: 0 };
-    }
-
-    previousBalance = Number(stored);
-    newBalance = previousBalance + delta;
-
-    const { data: swapped, error: updateError } = await admin
-      .from("account_balances")
-      .update({
-        balance: newBalance,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("account_id", accountId)
-      .eq("balance", stored)
-      .select("account_id");
-
-    if (updateError) {
-      await logBalanceIssue(
-        admin,
-        metadata?.userId,
-        "Account balance update failed",
-        updateError,
-      );
-      return { newBalance: previousBalance, previousBalance };
-    }
-
-    if ((swapped?.length ?? 0) > 0) {
-      applied = true;
-      break;
-    }
-    // Another writer moved the balance after our read — re-read and retry
-  }
-
-  if (!applied) {
-    await logBalanceIssue(
-      admin,
-      metadata?.userId,
-      "Account balance update lost to concurrent writers",
-      { accountId, delta, changeType },
-    );
-    return { newBalance: previousBalance, previousBalance };
-  }
-
-  // Log to balance history (best-effort, don't fail the operation)
-  if (metadata?.userId) {
-    const today = new Date().toISOString().split("T")[0];
-    const { error: historyError } = await admin
-      .from("account_balance_history")
-      .insert({
-        account_id: accountId,
-        user_id: metadata.userId,
-        previous_balance: previousBalance,
-        new_balance: newBalance,
-        change_amount: delta,
-        change_type: changeType,
-        transaction_id: metadata.transactionId || null,
-        transfer_id: metadata.transferId || null,
-        reason: metadata.reason || null,
-        effective_date: metadata.effectiveDate || today,
-      });
-
-    if (historyError) {
-      await logBalanceIssue(
-        admin,
-        metadata.userId,
-        "Account balance history log failed",
-        historyError,
-      );
-    }
-  }
-
-  return { newBalance, previousBalance };
 }
 
 /**

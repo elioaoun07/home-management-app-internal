@@ -17,7 +17,7 @@ tags: []
 ## Files
 
 - **Page**: `src/app/quick-expense/page.tsx`
-- **Main component**: _(self-contained in page file)_
+- **Main component**: `src/components/expense/ExpenseForm.tsx`, mounted in `src/app/quick-expense/layout.tsx` so unfinished entries survive a visit to Wallet review.
 - **Sub-components**: TODO
 
 ## Hooks
@@ -39,7 +39,7 @@ tags: []
 
 ## What it links to
 
-- TODO
+- Tap the Wallet amount for account History. The status chevron opens the review at `/quick-expense/wallet/[accountId]`. [Wallet review](wallet-gap-review.md)
 
 ## Related vault doc
 

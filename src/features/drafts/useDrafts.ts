@@ -1,8 +1,11 @@
 "use client";
 
-import { getBalanceDelta, type AccountType } from "@/lib/balance-utils";
+import { invalidateAccountData } from "@/lib/queryInvalidation";
 import { CACHE_TIMES } from "@/lib/queryConfig";
+import { useUser } from "@/contexts/UserContext";
+import { pendingWalletOperation } from "@/lib/walletOperation";
 import { qk } from "@/lib/queryKeys";
+import type { AccountType } from "@/lib/balance-utils";
 import { safeFetch } from "@/lib/safeFetch";
 import { ToastIcons } from "@/lib/toastIcons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,12 +22,16 @@ type DraftTransaction = {
   confidence_score: number | null;
   inserted_at: string;
   account_id: string;
-  accounts: { name: string; currency?: string | null };
+  scheduled_date?: string | null;
+  is_debt_return?: boolean | null;
+  wallet_cash_status?: "paid" | "review" | null;
+  accounts: { name: string; currency?: string | null; type?: AccountType };
   category?: { name: string } | null;
   subcategory?: { name: string } | null;
 };
 
 type DraftConfirmInput = {
+  operation_id?: string;
   id: string;
   amount: string;
   category_id: string;
@@ -34,8 +41,13 @@ type DraftConfirmInput = {
   account_id: string;
 };
 
-async function fetchDrafts(): Promise<DraftTransaction[]> {
-  const res = await fetch("/api/drafts");
+const draftListKey = (accountId?: string, viewer?: string) =>
+  accountId ? [...qk.drafts(), "wallet", viewer, accountId] as const : qk.drafts();
+
+async function fetchDrafts(accountId?: string, viewer?: string): Promise<DraftTransaction[]> {
+  const res = accountId && viewer
+    ? await fetch(`/api/drafts?${new URLSearchParams({ accountId, viewer })}`, { cache: "no-store" })
+    : await fetch("/api/drafts");
   if (!res.ok) {
     throw new Error("Failed to fetch drafts");
   }
@@ -48,10 +60,12 @@ async function fetchDrafts(): Promise<DraftTransaction[]> {
  * - 1 minute staleTime (may be added frequently)
  * - Refetch on window focus (user might add from another device)
  */
-export function useDrafts() {
+export function useDrafts(accountId?: string, active = true) {
+  const viewer = useUser()?.id;
   return useQuery({
-    queryKey: qk.drafts(),
-    queryFn: fetchDrafts,
+    queryKey: draftListKey(accountId, viewer),
+    queryFn: () => fetchDrafts(accountId, viewer),
+    enabled: active && (!accountId || !!viewer),
     staleTime: CACHE_TIMES.DRAFTS, // 1 minute
     refetchOnWindowFocus: true,
     refetchOnMount: "always", // Always check for new drafts
@@ -67,8 +81,9 @@ export function useDraftCount() {
  * Delete a draft with optimistic updates
  * Draft disappears instantly, rolls back on error
  */
-export function useDeleteDraft() {
+export function useDeleteDraft(accountId?: string) {
   const queryClient = useQueryClient();
+  const listKey = draftListKey(accountId, useUser()?.id);
 
   return useMutation({
     mutationFn: async (draftId: string) => {
@@ -89,7 +104,7 @@ export function useDeleteDraft() {
 
       // Snapshot the previous value
       const previousDrafts = queryClient.getQueryData<DraftTransaction[]>(
-        qk.drafts(),
+        listKey,
       );
 
       // Find the draft to get its amount for balance update
@@ -104,7 +119,7 @@ export function useDeleteDraft() {
         : undefined;
 
       // Optimistically remove from drafts
-      queryClient.setQueryData<DraftTransaction[]>(qk.drafts(), (old) => {
+      queryClient.setQueryData<DraftTransaction[]>(listKey, (old) => {
         if (!old) return old;
         return old.filter((d) => d.id !== draftId);
       });
@@ -129,7 +144,7 @@ export function useDeleteDraft() {
     onError: (err, draftId, context) => {
       // Rollback on error
       if (context?.previousDrafts) {
-        queryClient.setQueryData(qk.drafts(), context.previousDrafts);
+        queryClient.setQueryData(listKey, context.previousDrafts);
       }
       if (context?.previousBalance && context?.accountId) {
         queryClient.setQueryData(
@@ -138,37 +153,22 @@ export function useDeleteDraft() {
         );
       }
     },
-    onSuccess: (_, __, context) => {
-      const deleted = context?.deletedDraft;
+    onSuccess: (deletedId, _, context) => {
       toast.success("Draft deleted", {
         duration: 4000,
         action: {
           label: "Undo",
           onClick: async () => {
             try {
-              if (deleted) {
-                // Recreate the draft
-                const res = await safeFetch("/api/drafts", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    date: deleted.date,
-                    amount: deleted.amount,
-                    description: deleted.description,
-                    category_id: deleted.category_id,
-                    subcategory_id: deleted.subcategory_id,
-                    voice_transcript: deleted.voice_transcript,
-                    confidence_score: deleted.confidence_score,
-                    account_id: deleted.account_id,
-                  }),
-                });
-                if (!res.ok) throw new Error("Failed to restore");
-                queryClient.invalidateQueries({ queryKey: qk.drafts() });
-                queryClient.invalidateQueries({
-                  queryKey: ["account-balance"],
-                });
-                toast.success("Draft restored");
-              }
+              const res = await safeFetch("/api/recycle-bin/restore", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ module: "drafts", id: deletedId }),
+              });
+              if (!res.ok) throw new Error("Failed to restore");
+              queryClient.invalidateQueries({ queryKey: qk.drafts() });
+              invalidateAccountData(queryClient, context?.accountId ?? accountId);
+              toast.success("Draft restored");
             } catch {
               toast.error("Failed to undo");
             }
@@ -176,9 +176,9 @@ export function useDeleteDraft() {
         },
       });
     },
-    onSettled: () => {
+    onSettled: (_, __, ___, context) => {
       queryClient.invalidateQueries({ queryKey: qk.drafts() });
-      queryClient.invalidateQueries({ queryKey: ["account-balance"] });
+      invalidateAccountData(queryClient, context?.accountId ?? accountId);
     },
   });
 }
@@ -187,12 +187,17 @@ export function useDeleteDraft() {
  * Confirm a draft (convert to transaction) with optimistic updates
  * Draft disappears instantly and transaction appears
  */
-export function useConfirmDraft() {
+export function useConfirmDraft(accountId?: string) {
+  const viewer = useUser();
   const queryClient = useQueryClient();
+  const listKey = draftListKey(accountId, viewer?.id);
 
   return useMutation({
     mutationFn: async (input: DraftConfirmInput) => {
       const { id, ...data } = input;
+      if (!viewer?.id) throw new Error("Sign in to confirm a draft");
+      const pending = await pendingWalletOperation(viewer.id, `confirm-${id}`, data);
+      data.operation_id ??= pending.id;
       const res = await safeFetch(`/api/drafts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -201,10 +206,13 @@ export function useConfirmDraft() {
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
+        if (res.status < 500) pending.finish();
         throw new Error(errorData.error || "Failed to confirm draft");
       }
 
-      return res.json();
+      const receipt = await res.json();
+      pending.finish();
+      return receipt;
     },
     onMutate: async (input) => {
       // Cancel outgoing refetches for ALL queries
@@ -217,14 +225,12 @@ export function useConfirmDraft() {
 
       // Snapshot previous values
       const previousDrafts = queryClient.getQueryData<DraftTransaction[]>(
-        qk.drafts(),
+        listKey,
       );
-      const previousTransactions = queryClient.getQueriesData<any[]>({
+      const previousTransactions = accountId ? undefined : queryClient.getQueriesData({
         queryKey: ["transactions"],
       });
 
-      // Find the draft being confirmed
-      const confirmedDraft = previousDrafts?.find((d) => d.id === input.id);
       const previousBalance = queryClient.getQueryData([
         "account-balance",
         input.account_id,
@@ -233,14 +239,14 @@ export function useConfirmDraft() {
         | undefined;
 
       // Optimistically remove from drafts
-      queryClient.setQueryData<DraftTransaction[]>(qk.drafts(), (old) => {
+      queryClient.setQueryData<DraftTransaction[]>(listKey, (old) => {
         if (!old) return old;
         return old.filter((d) => d.id !== input.id);
       });
 
       // Optimistically add to ALL transaction queries
       const optimisticTransaction = {
-        id: `temp-${Date.now()}`,
+        id: input.id,
         date: input.date,
         amount: parseFloat(input.amount),
         description: input.description || null,
@@ -252,7 +258,8 @@ export function useConfirmDraft() {
         inserted_at: new Date().toISOString(),
       };
 
-      queryClient.setQueriesData<any[]>(
+      // Wallet review keeps the editable list optimistic; ledger views refresh after commit.
+      if (!accountId) queryClient.setQueriesData<unknown[]>(
         { queryKey: ["transactions"] },
         (old) => {
           if (!old) return [optimisticTransaction];
@@ -260,37 +267,8 @@ export function useConfirmDraft() {
         },
       );
 
-      // Optimistically update balance
-      if (previousBalance) {
-        const amount = parseFloat(input.amount);
-        const draftAmount = confirmedDraft?.amount || amount;
-
-        // Look up account type from cache
-        const allCachedAccounts = queryClient.getQueriesData<
-          Array<{ id: string; type: AccountType }>
-        >({ queryKey: ["accounts"] });
-        let accountType: AccountType = "expense";
-        for (const [, accounts] of allCachedAccounts) {
-          if (accounts && accounts.length > 0) {
-            const acc = accounts.find((a) => a.id === input.account_id);
-            if (acc?.type) {
-              accountType = acc.type;
-              break;
-            }
-          }
-        }
-
-        const delta = getBalanceDelta(amount, accountType, false, "create");
-        queryClient.setQueryData(["account-balance", input.account_id], {
-          ...previousBalance,
-          balance: previousBalance.balance + delta,
-          pending_drafts: Math.max(
-            0,
-            (previousBalance.pending_drafts || 0) - draftAmount,
-          ),
-          draft_count: Math.max(0, (previousBalance.draft_count || 1) - 1),
-        });
-      }
+      // Paid drafts already affect expected cash. Refresh all money fields together
+      // from the committed receipt, including when a draft moves accounts.
 
       return {
         previousDrafts,
@@ -299,7 +277,7 @@ export function useConfirmDraft() {
         accountId: input.account_id,
       };
     },
-    onSuccess: (result, input, context) => {
+    onSuccess: (result) => {
       const transactionId: string | undefined = result?.transaction?.id ?? result?.id;
       toast.success("Draft confirmed!", {
         icon: ToastIcons.success,
@@ -312,11 +290,17 @@ export function useConfirmDraft() {
               return;
             }
             try {
-              await safeFetch(`/api/transactions/${transactionId}`, { method: "DELETE" });
+              const response = await safeFetch(`/api/drafts/${transactionId}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ undo: true, operation_id: result.operation_id }),
+              });
+              if (!response.ok) throw new Error("Undo failed");
+              invalidateAccountData(queryClient);
               queryClient.invalidateQueries({ queryKey: qk.drafts() });
               queryClient.invalidateQueries({ queryKey: ["transactions"] });
               queryClient.invalidateQueries({ queryKey: ["account-balance"] });
-              toast.success("Transaction removed", { icon: ToastIcons.delete });
+              toast.success("Draft restored", { icon: ToastIcons.update });
             } catch {
               toast.error("Failed to undo");
             }
@@ -327,7 +311,7 @@ export function useConfirmDraft() {
     onError: (err, input, context) => {
       // Rollback on error
       if (context?.previousDrafts) {
-        queryClient.setQueryData(qk.drafts(), context.previousDrafts);
+        queryClient.setQueryData(listKey, context.previousDrafts);
       }
       if (context?.previousTransactions) {
         context.previousTransactions.forEach(([queryKey, data]) => {
@@ -343,6 +327,7 @@ export function useConfirmDraft() {
       toast.error("Failed to confirm draft", { icon: ToastIcons.error });
     },
     onSettled: () => {
+      invalidateAccountData(queryClient);
       queryClient.invalidateQueries({ queryKey: qk.drafts() });
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
       queryClient.invalidateQueries({ queryKey: ["account-balance"] });

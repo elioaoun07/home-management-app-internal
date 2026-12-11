@@ -22,6 +22,7 @@
 import type { AmountCurrency, LocatedAmount } from "./amount";
 import { locateAmount } from "./amount";
 import { parseMessageForTransaction } from "./messageTransactionParser";
+import { classifySpeechAct } from "@/features/era/intents/speechAct";
 
 export type WalletCaptureOutcome = "post" | "draft" | "review" | "message";
 
@@ -54,6 +55,8 @@ export interface WalletCaptureCategory {
 }
 
 export interface WalletCaptureOptions {
+  /** An explicit payer nomination can describe the other household member paying. */
+  sharedPayer?: boolean;
   /** The thread's bound Wallet, already validated by the caller; null = unbound/invalid. */
   wallet: WalletCaptureWallet | null;
   categories: WalletCaptureCategory[];
@@ -94,6 +97,9 @@ const NOT_SPEND_RE =
 // Paid by something other than cash.
 const CARD_RE =
   /\b(?:card|visa|mastercard|master card|amex|credit|debit|bank|online|apple pay|google pay|paypal|whish|omt)\b/;
+
+const PRICE_OR_OTHER_PAYER_RE =
+  /\b(?:costs?|priced?|quote[ds]?|on sale|worth|gave|handed|handing|would pay|did not|not paid)\b|\b(?!i\b)(?:[\p{L}]+\s+)(?:paid|spent|bought)\b/iu;
 
 const MONTHS: Record<string, number> = {
   january: 0, jan: 0, february: 1, feb: 1, march: 2, mar: 2, april: 3, apr: 3,
@@ -233,6 +239,11 @@ export function classifyWalletCapture(
 
   if (text.includes("?") || QUESTION_START_RE.test(text)) return result("message", "question");
   if (FUTURE_RE.test(text) || base.date > opts.today) return result("message", "future");
+  const intentText = opts.sharedPayer
+    ? text.replace(/^(?:she|he|you|they|my (?:wife|husband|partner))\s+(?=paid\b|spent\b|bought\b)/i, "I ")
+    : text;
+  if (classifySpeechAct(text.replace(/’/g, "'"), { strict: true }) !== "command" ||
+      PRICE_OR_OTHER_PAYER_RE.test(intentText)) return result("review", "not_spend");
 
   // Times and dates are not amounts; blank them before reading numbers.
   let scrub = text;
@@ -282,7 +293,8 @@ export function classifyWalletCapture(
   if (!amount.marked && amount.kShorthand && opts.wallet.currency !== "LBP") {
     return result("review", "ambiguous_currency", withAmount);
   }
-  if (opts.lastCheckDate && base.date < opts.lastCheckDate) {
+  if (opts.lastCheckDate && (base.date < opts.lastCheckDate ||
+      (base.date === opts.lastCheckDate && /\b(?:earlier|this morning|before (?:lunch|the count|the check)|last night)\b/.test(text)))) {
     return result("review", "before_check", withAmount);
   }
 

@@ -1,97 +1,43 @@
-import { adjustAccountBalance } from "@/lib/balance";
-import { getErrorMessage } from "@/lib/errors";
-import { getBalanceDelta } from "@/lib/balance-utils";
+import { createHash } from "node:crypto";
+import { walletWriteError } from "@/lib/walletWriteError";
 import { supabaseServer } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
-// PATCH - Convert draft to confirmed transaction
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const supabase = await supabaseServer();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+const confirm = z.object({
+  operation_id: z.string().uuid().optional(),
+  amount: z.union([z.number(), z.string().trim().min(1)]).transform(Number).pipe(z.number().finite().refine(n => n !== 0)),
+  account_id: z.string().uuid(),
+  category_id: z.string().uuid(),
+  subcategory_id: z.union([z.string().uuid(), z.literal("")]).nullish(),
+  date: z.string().date(),
+  description: z.string().optional(),
+});
+const undo = z.object({ undo: z.literal(true), operation_id: z.string().uuid() });
 
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const { id } = await params;
-    const body = await request.json();
-    const {
-      amount,
-      category_id,
-      subcategory_id,
-      description,
-      date,
-      account_id,
-    } = body;
-
-    // Fetch the draft to get voice_transcript
-    const { data: draft } = await supabase
-      .from("transactions")
-      .select("voice_transcript")
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .eq("is_draft", true)
-      .single();
-
-    // Use voice_transcript if description is empty, otherwise keep user's description
-    const finalDescription = description || draft?.voice_transcript || "";
-
-    const parsedAmount = parseFloat(amount);
-
-    // Update and confirm the transaction
-    const { data: transaction, error } = await supabase
-      .from("transactions")
-      .update({
-        amount: parsedAmount,
-        category_id,
-        subcategory_id: subcategory_id || null,
-        description: finalDescription,
-        date,
-        account_id,
-        is_draft: false, // Confirm it
-      })
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .eq("is_draft", true)
-      .select()
-      .single();
-
-    if (error) throw error;
-
-    // Get account type for correct delta calculation
-    const { data: account } = await supabase
-      .from("accounts")
-      .select("type")
-      .eq("id", account_id)
-      .single();
-
-    const accountType = (account?.type || "expense") as
-      | "expense"
-      | "income"
-      | "saving";
-    const delta = getBalanceDelta(parsedAmount, accountType, false, "create");
-    await adjustAccountBalance(account_id, delta, "draft_confirmed", {
-      userId: user.id,
-      transactionId: id,
-      reason: `Draft confirmed: ${transaction.description || "draft"}`,
-    });
-
-    return NextResponse.json({ transaction });
-  } catch (error: unknown) {
-    console.error("Error confirming draft:", error);
-    return NextResponse.json(
-      { error: getErrorMessage(error, "Failed to confirm draft") },
-      { status: 500 },
-    );
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const supabase = await supabaseServer();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const { id } = await params;
+  const body = z.union([undo, confirm]).safeParse(await request.json().catch(() => null));
+  if (!body.success || !z.string().uuid().safeParse(id).success) {
+    return NextResponse.json({ error: "Invalid confirmation" }, { status: 400 });
   }
+  const { operation_id, ...entry } = body.data;
+  // Older clients identify only the draft. Its create command already owns id.
+  const hash = createHash("sha256").update("draft-confirm:" + user.id + ":" + id).digest("hex");
+  const ticket = operation_id ?? [hash.slice(0,8),hash.slice(8,12),"4"+hash.slice(13,16),"8"+hash.slice(17,20),hash.slice(20,32)].join("-");
+  const { data, error } = await supabase.rpc("wallet_confirm_draft", {
+    p_id: id, p_operation_id: ticket, p_entry: entry, p_undo: "undo" in entry,
+  });
+  if (error) {
+    const status = error.code === "23505" ? 409 : ["42501", "P0002"].includes(error.code) ? 404 : error.code === "22023" ? 400 : 503;
+    return NextResponse.json({ error: status === 503 ? "Confirmation unavailable" : error.message }, { status });
+  }
+  return NextResponse.json({ transaction: data, operation_id: ticket });
 }
 
 // DELETE - Delete a draft transaction
@@ -99,41 +45,14 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  try {
-    const supabase = await supabaseServer();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const { id } = await params;
-
-    // Only a live draft can be deleted. Without the row check a confirmed
-    // draft (is_draft false) matched nothing yet answered success, so callers
-    // believed a counted transaction was gone.
-    const { data: deleted, error } = await supabase
-      .from("transactions")
-      .update({ deleted_at: new Date().toISOString() })
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .eq("is_draft", true)
-      .is("deleted_at", null)
-      .select("id");
-
-    if (error) throw error;
-    if (!deleted?.length) {
-      return NextResponse.json({ error: "Draft not found" }, { status: 404 });
-    }
-
-    return NextResponse.json({ success: true });
-  } catch (error: unknown) {
-    console.error("Error deleting draft:", error);
-    return NextResponse.json(
-      { error: getErrorMessage(error, "Failed to delete draft") },
-      { status: 500 },
-    );
-  }
+  const supabase = await supabaseServer();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const { id } = await params;
+  const { error } = await supabase.rpc("wallet_change_transaction", {
+    p_id: id, p_action: "delete", p_entry: { draft_only: true },
+    p_operation_id: request.headers.get("Idempotency-Key") ?? crypto.randomUUID(),
+  });
+  if (error) return walletWriteError(error);
+  return NextResponse.json({ success: true });
 }

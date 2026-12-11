@@ -53,7 +53,7 @@ The **New Expense Form** is the primary interface for users to record financial 
 ExpenseClientWrapper.tsx (mode detection)
     ↓
 MobileExpenseForm.tsx (MAIN - form orchestration)
-    ├── AccountBalance.tsx (header - shows wallet balance)
+    ├── AccountBalance.tsx (Wallet card, transfer shortcut and Wallet review)
     ├── AmountInput.tsx (amount field with calculator)
     ├── VoiceEntryButton.tsx (mic icon for voice entry)
     ├── CategoryGrid.tsx (category selection)
@@ -339,10 +339,8 @@ useExpenseForm() → {
 
 **AccountBalance:**
 
-- Displays current balance for selected account
-- Shows last updated timestamp
-- Links to balance history drawer
-- Shows pending drafts count
+- Shows the selected account balance, remaining gap and age of an old match
+- Tap the Wallet amount for account History. Its last match appears directly below. The transfer icon opens Move money and the status chevron opens Wallet review for cash counts, matches and receipts. Back returns to the expense entry.
 
 **Enhancement Ideas:**
 

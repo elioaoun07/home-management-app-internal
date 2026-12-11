@@ -19,10 +19,10 @@ export default function ChatStandalonePage() {
 
   // Clean URL params after reading (they've been captured above)
   useEffect(() => {
-    if (mounted && threadParam) {
+    if (mounted && threadParam && !searchParams.has("source")) {
       window.history.replaceState({}, "", "/chat");
     }
-  }, [mounted, threadParam]);
+  }, [mounted, threadParam, searchParams]);
 
   if (!mounted) {
     // Return a loading skeleton that matches the server render

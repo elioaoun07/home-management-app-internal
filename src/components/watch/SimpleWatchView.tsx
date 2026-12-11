@@ -5,23 +5,14 @@ import { useCategories } from "@/features/categories/useCategoriesQuery";
 import { useDrafts } from "@/features/drafts/useDrafts";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
 import { parseSpeechExpense } from "@/lib/nlp/speechExpense";
-import {
-  CACHE_TIMES,
-  getCachedBalance,
-  setCachedBalance,
-} from "@/lib/queryConfig";
+import { CACHE_TIMES } from "@/lib/queryConfig";
+import { getCurrencySymbol } from "@/lib/currency";
+import { useExpectedWalletCash } from "@/features/balance/useExpectedWalletCash";
 import { qk } from "@/lib/queryKeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, BarChart2, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-
-interface Balance {
-  account_id: string;
-  balance: number;
-  pending_drafts?: number;
-  draft_count?: number;
-}
 
 export default function SimpleWatchView() {
   const themeClasses = useThemeClasses();
@@ -44,41 +35,9 @@ export default function SimpleWatchView() {
   const { data: categories = [] } = useCategories(defaultAccount?.id);
   const { data: drafts = [] } = useDrafts();
 
-  // Get cached balance for instant display
-  const cachedBalance = defaultAccount?.id
-    ? getCachedBalance(defaultAccount.id)
-    : null;
-
-  // OPTIMIZED: Fetch balance with smart caching
-  const { data: balance } = useQuery<Balance>({
-    queryKey: ["account-balance", defaultAccount?.id],
-    queryFn: async () => {
-      if (!defaultAccount?.id) return null;
-      const res = await fetch(`/api/accounts/${defaultAccount.id}/balance`);
-      if (!res.ok) throw new Error("Failed to fetch balance");
-      const data = await res.json();
-      // Cache to localStorage for instant next load
-      setCachedBalance(defaultAccount.id, data.balance);
-      return data;
-    },
-    enabled: !!defaultAccount?.id && mounted,
-    // OPTIMIZED: Use cache, don't refetch on every mount
-    staleTime: CACHE_TIMES.BALANCE,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
-    // Use cached balance for instant UI
-    // The placeholder is only meaningful once we know WHICH account it is
-    // for. `defaultAccount?.id!` asserted that away, so a cached balance could
-    // be shown against `account_id: undefined` during the render before the
-    // account loads — the exact case the optional chain existed to express.
-    placeholderData:
-      cachedBalance && defaultAccount?.id
-        ? {
-            account_id: defaultAccount.id,
-            balance: cachedBalance.balance,
-          }
-        : undefined,
-  });
+  const { data: balance } = useExpectedWalletCash(defaultAccount?.id);
+  const symbol = getCurrencySymbol(defaultAccount?.currency);
+  const expected = balance && (balance.initialized || balance.last_count) ? symbol + balance.expected_cash.toFixed(2) : "\u2014";
 
   // Fetch today's transactions
   const today = new Date().toISOString().split("T")[0];
@@ -454,14 +413,11 @@ export default function SimpleWatchView() {
                   filter: "drop-shadow(0 4px 12px rgba(251, 191, 36, 0.5))",
                 }}
               >
-                $
-                {balance?.balance !== undefined
-                  ? balance.balance.toFixed(2)
-                  : "..."}
+                {expected}
               </div>
 
               {/* Draft Transactions Info */}
-              {balance && (balance.draft_count ?? 0) > 0 && (
+              {balance && (balance.paid_draft_count ?? 0) > 0 && (
                 <div
                   style={{
                     marginTop: "12px",
@@ -480,10 +436,10 @@ export default function SimpleWatchView() {
                       fontWeight: "600",
                     }}
                   >
-                    {balance.draft_count} PENDING DRAFT
-                    {balance.draft_count !== 1 ? "S" : ""}
+                    {balance.paid_draft_count} PAID DRAFT
+                    {balance.paid_draft_count !== 1 ? "S" : ""}
                   </div>
-                  {balance.pending_drafts && balance.pending_drafts > 0 && (
+                  {balance.paid_draft_total && balance.paid_draft_total > 0 && (
                     <div
                       style={{
                         fontSize: "16px",
@@ -491,25 +447,13 @@ export default function SimpleWatchView() {
                         fontWeight: "bold",
                       }}
                     >
-                      -${balance.pending_drafts.toFixed(2)}
+                      {symbol}{balance.paid_draft_total.toFixed(2)} included
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Projected Balance after drafts */}
-              {balance && (balance.pending_drafts ?? 0) > 0 && (
-                <div
-                  style={{
-                    marginTop: "8px",
-                    fontSize: "13px",
-                    color: "#94a3b8",
-                  }}
-                >
-                  After drafts: $
-                  {(balance.balance - (balance.pending_drafts ?? 0)).toFixed(2)}
-                </div>
-              )}
+
             </div>
 
             {/* Microphone Button */}

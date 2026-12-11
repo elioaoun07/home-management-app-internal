@@ -1,15 +1,14 @@
 "use client";
 
 import { XIcon } from "@/components/icons/FuturisticIcons";
-import { Button } from "@/components/ui/button";
+
 import {
   Drawer,
   DrawerContent,
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { useUser } from "@/contexts/UserContext";
 import { useSyncSafe } from "@/contexts/SyncContext";
 import { useAccounts } from "@/features/accounts/hooks";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
@@ -17,12 +16,13 @@ import { getCurrencySymbol } from "@/lib/currency";
 import type { OfflineOperation } from "@/lib/offlineQueue";
 import { cn } from "@/lib/utils";
 import type { Account } from "@/types/domain";
+import PendingPurchaseReview from "./PendingPurchaseReview";
+import { ToastIcons } from "@/lib/toastIcons";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   CheckCircle2,
   ClipboardList,
   Clock,
-  Edit3,
   MessageCircle,
   CheckSquare,
   Pin,
@@ -30,7 +30,6 @@ import {
   Trash2,
   Wallet,
   WifiOff,
-  X,
 } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
@@ -61,207 +60,170 @@ export default function OfflinePendingDrawer({
   onOpenChange,
 }: OfflinePendingDrawerProps) {
   const themeClasses = useThemeClasses();
+  const secondaryText = themeClasses.isPink
+    ? themeClasses.text
+    : themeClasses.textMuted;
   const sync = useSyncSafe();
-  const pendingOps = sync?.offlinePendingOps ?? [];
+  const viewer = useUser()?.id;
   const { data: accounts = [] } = useAccounts();
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editAmount, setEditAmount] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-
-  const handleDelete = useCallback(
-    async (op: OfflineOperation) => {
-      if (!sync?.removeOfflineOperation) return;
-
-      // If this is a transaction create, restore the cached balance
-      if (
-        op.feature === "transaction" &&
-        op.operation === "create" &&
-        op.body?.account_id
-      ) {
-        try {
-          const { getCachedBalance, setCachedBalance } = await import(
-            "@/lib/queryConfig"
-          );
-          const cached = getCachedBalance(op.body.account_id as string);
-          if (cached && typeof op.body.amount === "number") {
-            // Restore balance (add back the amount that was subtracted optimistically)
-            setCachedBalance(
-              op.body.account_id as string,
-              cached.balance + op.body.amount,
-            );
-          }
-        } catch {
-          /* ignore */
+  const canSeeEvidence = (op: OfflineOperation) =>
+    !!viewer &&
+    (op.feature !== "transaction" ||
+      op.body.actor_id === viewer ||
+      (!op.body.actor_id &&
+        accounts.some(
+          (a) =>
+            a.id === op.body.account_id && a.user_id === viewer && !a.is_public,
+        )));
+  const pendingOps = (sync?.offlinePendingOps ?? []).filter(
+    (op) => !!viewer && (!op.body.actor_id || op.body.actor_id === viewer),
+  );
+  const [reviewing, setReviewing] = useState<OfflineOperation | null>(null);
+  const [dismiss, setDismiss] = useState<OfflineOperation[] | null>(null);
+  const [message, setMessage] = useState("");
+  const action = cn(
+    "inline-flex min-h-11 items-center justify-center rounded-xl border px-3 text-sm font-semibold focus-visible:outline-2 disabled:opacity-50",
+    themeClasses.textHighlight,
+    themeClasses.border,
+    themeClasses.bgHover,
+  );
+  const dismissLocal = useCallback(
+    async (ops: OfflineOperation[]) => {
+      if (!sync) return;
+      const removed: OfflineOperation[] = [];
+      try {
+        for (const op of ops) {
+          await sync.removeOfflineOperation(op.id);
+          removed.push(op);
         }
+        setDismiss(null);
+      } catch {
+        setMessage("Some local requests are still pending");
       }
-
-      await sync.removeOfflineOperation(op.id);
-      toast.success("Pending transaction removed", {
-        icon: <Trash2 className="w-4 h-4 text-amber-400" />,
-        duration: 4000,
-        action: {
-          label: "Undo",
-          onClick: async () => {
-            // Re-queue the operation
-            if (sync.queueOperation) {
-              await sync.queueOperation({
-                feature: op.feature,
-                operation: op.operation,
-                endpoint: op.endpoint,
-                method: op.method,
-                body: op.body,
-                tempId: op.tempId,
-                metadata: op.metadata,
-              });
-              toast.success("Transaction restored");
-            }
+      if (!removed.length) return;
+      toast.success(
+        removed.length === 1
+          ? "Local request dismissed"
+          : "Local requests dismissed",
+        {
+          icon: ToastIcons.update,
+          duration: 4000,
+          action: {
+            label: "Undo",
+            onClick: async () => {
+              try {
+                for (const op of removed)
+                  await sync.queueOperation({
+                    ...op,
+                    reviewRequired:
+                      op.feature === "transaction" || op.reviewRequired,
+                  });
+              } catch {
+                setMessage("Could not restore local request");
+              }
+            },
           },
         },
-      });
+      );
     },
     [sync],
   );
-
-  const handleStartEdit = useCallback((op: OfflineOperation) => {
-    setEditingId(op.id);
-    setEditAmount(String(op.body?.amount ?? ""));
-    setEditDescription(String(op.body?.description ?? ""));
-  }, []);
-
-  const handleCancelEdit = useCallback(() => {
-    setEditingId(null);
-    setEditAmount("");
-    setEditDescription("");
-  }, []);
-
-  const handleSaveEdit = useCallback(
-    async (op: OfflineOperation) => {
-      if (!sync?.updateOfflineOperation) return;
-
-      const newAmount = parseFloat(editAmount);
-      if (isNaN(newAmount) || newAmount <= 0) {
-        toast.error("Enter a valid amount");
-        return;
-      }
-
-      const oldAmount =
-        typeof op.body?.amount === "number" ? op.body.amount : 0;
-      const amountDiff = newAmount - oldAmount;
-
-      await sync.updateOfflineOperation(op.id, {
-        body: {
-          amount: newAmount,
-          description: editDescription || undefined,
-        },
-        metadata: {
-          label: `Add ${editDescription || "transaction"} ${currencySymbolForOp(op, accounts)}${newAmount}`,
-        },
-      });
-
-      // Update cached balance to reflect the edit
-      if (
-        op.feature === "transaction" &&
-        op.operation === "create" &&
-        op.body?.account_id &&
-        amountDiff !== 0
-      ) {
-        try {
-          const { getCachedBalance, setCachedBalance } = await import(
-            "@/lib/queryConfig"
-          );
-          const cached = getCachedBalance(op.body.account_id as string);
-          if (cached) {
-            setCachedBalance(
-              op.body.account_id as string,
-              cached.balance - amountDiff,
-            );
-          }
-        } catch {
-          /* ignore */
+  if (reviewing && viewer)
+    return (
+      <PendingPurchaseReview
+        key={reviewing.id}
+        op={reviewing}
+        viewer={viewer}
+        currency={
+          accounts.find((a) => a.id === reviewing.body.account_id)?.currency
         }
-      }
-
-      setEditingId(null);
-      toast.success("Pending transaction updated", { icon: "Edit" });
-    },
-    [sync, editAmount, editDescription, accounts],
-  );
-
-  const handleClearAll = useCallback(async () => {
-    if (!sync?.clearOfflineQueue) return;
-
-    // Restore all cached balances before clearing
-    for (const op of pendingOps) {
-      if (
-        op.feature === "transaction" &&
-        op.operation === "create" &&
-        op.body?.account_id
-      ) {
-        try {
-          const { getCachedBalance, setCachedBalance } = await import(
-            "@/lib/queryConfig"
-          );
-          const cached = getCachedBalance(op.body.account_id as string);
-          if (cached && typeof op.body.amount === "number") {
-            setCachedBalance(
-              op.body.account_id as string,
-              cached.balance + op.body.amount,
-            );
+        onClose={() => setReviewing(null)}
+        onResolve={async () => {
+          if (sync) {
+            await sync.removeOfflineOperation(reviewing.id);
+            setReviewing(null);
           }
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-
-    await sync.clearOfflineQueue();
-    onOpenChange(false);
-  }, [sync, pendingOps, onOpenChange]);
-
+        }}
+      />
+    );
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent
         className={cn(
-          "max-h-[85vh] border-t",
-          themeClasses.modalBg,
+          "min-h-0 overflow-hidden rounded-t-3xl border-t data-[vaul-drawer-direction=bottom]:max-h-[92dvh] [&>div:first-child]:h-1 [&>div:first-child]:w-11 [&>div:first-child]:bg-current [&>div:first-child]:opacity-35",
+          themeClasses.bgPage,
+          secondaryText,
           themeClasses.border,
         )}
       >
-        <DrawerHeader className="border-b border-white/5 pb-3">
+        <DrawerHeader
+          className={cn(
+            "mx-auto w-full max-w-lg shrink-0 border-b px-4 py-2",
+            themeClasses.border,
+          )}
+        >
           <div className="flex items-center justify-between">
-            <DrawerTitle className="text-white flex items-center gap-2">
-              <WifiOff className="w-4 h-4 text-amber-400" />
-              Pending Offline
+            <DrawerTitle
+              className={cn(
+                "flex min-w-0 items-center gap-2 text-left text-lg font-semibold",
+                themeClasses.textHighlight,
+              )}
+            >
+              <WifiOff className={cn("size-4 shrink-0", themeClasses.text)} />
+              Pending sync
             </DrawerTitle>
             <div className="flex items-center gap-1">
-              {pendingOps.length > 0 && (
+              {pendingOps.length > 1 && pendingOps.every(canSeeEvidence) && (
                 <button
-                  onClick={handleClearAll}
-                  className="px-2 py-1 text-xs text-red-400/70 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                  type="button"
+                  className={action}
+                  onClick={() => setDismiss(pendingOps)}
                 >
-                  Clear All
+                  Dismiss all
                 </button>
               )}
               <button
                 onClick={() => onOpenChange(false)}
-                className="p-2 rounded-lg hover:bg-white/10 transition-colors"
+                aria-label="Close pending sync"
+                className={cn(
+                  "grid size-11 shrink-0 place-items-center rounded-full",
+                  themeClasses.text,
+                  themeClasses.bgHover,
+                )}
               >
-                <XIcon className="w-5 h-5 text-white/50" />
+                <XIcon className="size-5" />
               </button>
             </div>
           </div>
-          <p className="text-xs text-white/40 mt-1">
-            {pendingOps.length === 0
-              ? "No pending changes. All synced!"
-              : `${pendingOps.length} change${pendingOps.length !== 1 ? "s" : ""} will sync when you're back online.`}
-          </p>
+          {message && <p role="alert">{message}</p>}
+          {dismiss && (
+            <div className="space-y-2">
+              <p>Dismiss from this phone? Wallet history stays saved.</p>
+              <button
+                type="button"
+                className={action}
+                onClick={() => void dismissLocal(dismiss)}
+              >
+                Dismiss local request
+              </button>
+              <button
+                type="button"
+                className={cn(action, "ml-2")}
+                onClick={() => setDismiss(null)}
+              >
+                Keep
+              </button>
+            </div>
+          )}
         </DrawerHeader>
 
-        <div className="overflow-y-auto p-4 space-y-3">
+        <div className="mx-auto min-h-0 w-full max-w-lg space-y-3 overflow-y-auto overscroll-contain px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {pendingOps.length === 0 ? (
             <div className="text-center py-8">
               <CheckCircle2 className="w-10 h-10 text-emerald-400 mb-2" />
-              <p className="text-white/40 text-sm">No pending operations</p>
+              <p className={cn("text-sm", secondaryText)}>
+                No pending operations
+              </p>
             </div>
           ) : (
             <AnimatePresence mode="popLayout">
@@ -269,121 +231,90 @@ export default function OfflinePendingDrawer({
                 <motion.div
                   key={op.id}
                   layout
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9, height: 0 }}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
                   className={cn(
-                    "p-3 rounded-xl border transition-all",
-                    "bg-amber-500/5 border-amber-400/15",
+                    "rounded-2xl border p-3",
+                    themeClasses.surfaceBg,
+                    themeClasses.border,
                   )}
                 >
-                  {editingId === op.id ? (
-                    /* Edit Mode */
-                    <div className="space-y-3">
-                      <div>
-                        <Label className="text-xs text-white/50 mb-1 block">
-                          Amount
-                        </Label>
-                        <Input
-                          type="text"
-                          inputMode="decimal"
-                          step="0.01"
-                          value={editAmount}
-                          onChange={(e) => setEditAmount(e.target.value)}
-                          className={cn(
-                            "h-9 text-white",
-                            themeClasses.inputBg,
-                            themeClasses.border,
-                          )}
-                          autoFocus
-                        />
-                      </div>
-                      <div>
-                        <Label className="text-xs text-white/50 mb-1 block">
-                          Description
-                        </Label>
-                        <Input
-                          type="text"
-                          value={editDescription}
-                          onChange={(e) => setEditDescription(e.target.value)}
-                          placeholder="Optional description"
-                          className={cn(
-                            "h-9 text-white",
-                            themeClasses.inputBg,
-                            themeClasses.border,
-                          )}
-                        />
-                      </div>
-                      <div className="flex gap-2">
-                        <Button
-                          onClick={() => handleSaveEdit(op)}
-                          size="sm"
-                          className="flex-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 border border-amber-400/20"
-                        >
-                          Save
-                        </Button>
-                        <Button
-                          onClick={handleCancelEdit}
-                          size="sm"
-                          variant="ghost"
-                          className="text-white/40 hover:text-white/60"
-                        >
-                          <X className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    /* View Mode */
-                    <div className="flex items-start gap-3">
-                      <div className="mt-0.5">
-                        {getFeatureIcon(op.feature)}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm text-white font-medium truncate">
-                          {op.metadata?.label ||
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2">
+                    <div className="mt-0.5">{getFeatureIcon(op.feature)}</div>
+                    <div className="flex-1 min-w-0">
+                      <p
+                        className={cn(
+                          "break-words text-sm font-medium leading-snug",
+                          themeClasses.textHighlight,
+                        )}
+                      >
+                        {!canSeeEvidence(op)
+                          ? "Unidentified purchase"
+                          : op.metadata?.label ||
                             `${op.operation} ${op.feature}`}
-                        </p>
-                        <div className="flex items-center gap-2 mt-1">
-                          <Clock className="w-3 h-3 text-white/25" />
-                          <span className="text-[11px] text-white/30">
-                            {formatTimeAgo(new Date(op.createdAt))}
-                          </span>
-                          {typeof op.body?.amount === "number" && (
-                            <span className="text-xs text-amber-400/80 font-medium">
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <Clock className={cn("size-3", secondaryText)} />
+                        <span className={cn("text-xs", secondaryText)}>
+                          {formatTimeAgo(new Date(op.createdAt))}
+                        </span>
+                        {canSeeEvidence(op) &&
+                          typeof op.body?.amount === "number" && (
+                            <span
+                              className={cn(
+                                "text-sm font-semibold tabular-nums",
+                                themeClasses.textHighlight,
+                              )}
+                            >
                               {currencySymbolForOp(op, accounts)}
                               {(op.body.amount as number).toFixed(2)}
                             </span>
                           )}
-                        </div>
-                        {typeof op.body?.description === "string" &&
-                          op.body.description && (
-                            <p className="text-xs text-white/30 mt-0.5 truncate">
-                              {op.body.description}
-                            </p>
-                          )}
                       </div>
-                      <div className="flex gap-1 shrink-0">
-                        {/* Only show edit for transaction creates */}
-                        {op.feature === "transaction" &&
-                          op.operation === "create" && (
-                            <button
-                              onClick={() => handleStartEdit(op)}
-                              className="p-2 rounded-lg hover:bg-white/10 transition-colors"
-                              title="Edit"
-                            >
-                              <Edit3 className="w-3.5 h-3.5 text-white/40 hover:text-cyan-400" />
-                            </button>
-                          )}
-                        <button
-                          onClick={() => handleDelete(op)}
-                          className="p-2 rounded-lg hover:bg-red-500/10 transition-colors"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-white/40 hover:text-red-400" />
-                        </button>
-                      </div>
+                      {canSeeEvidence(op) &&
+                        typeof op.body?.description === "string" &&
+                        op.body.description &&
+                        op.body.description !== op.metadata?.label && (
+                          <p
+                            className={cn(
+                              "mt-1 break-words text-sm",
+                              secondaryText,
+                            )}
+                          >
+                            {op.body.description}
+                          </p>
+                        )}
                     </div>
-                  )}
+                    <div
+                      className={cn(
+                        "col-span-2 flex flex-wrap justify-end gap-2 border-t pt-2",
+                        themeClasses.border,
+                      )}
+                    >
+                      {viewer &&
+                        op.feature === "transaction" &&
+                        op.operation === "create" &&
+                        op.endpoint === "/api/transactions" && (
+                          <button
+                            type="button"
+                            className={cn(action, themeClasses.bgSurface)}
+                            onClick={() => setReviewing(op)}
+                          >
+                            Review
+                          </button>
+                        )}
+                      <button
+                        disabled={!canSeeEvidence(op)}
+                        onClick={() => setDismiss([op])}
+                        className={cn(action, "w-11 px-0")}
+                        title="Dismiss local request"
+                        aria-label="Dismiss local request"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
                 </motion.div>
               ))}
             </AnimatePresence>

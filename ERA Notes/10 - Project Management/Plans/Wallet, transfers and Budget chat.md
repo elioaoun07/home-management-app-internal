@@ -1,13 +1,42 @@
 ---
 created: 2026-12-07
-updated: 2026-12-10
+updated: 2026-12-11
 type: plan
 status: active
 owner: Elio
-evidence_cutoff: "2026-12-10, fe34867f plus the local Wallet changes. Source and fixture evidence."
+evidence_cutoff: "2026-12-10, f39088b8 plus the locally verified Wallet implementation."
 ---
 
 # Wallet, transfers and Budget chat
+
+## Implementation and rollout, 10 December
+
+The candidate is in the working tree. The Wallet card, History, count receipts, ordinary expense and draft commands, household handoffs, and Budget chat now share references to the underlying financial records. The first explicit count opens the new statement. Earlier dates continue to use the existing history.
+
+| Local verification | Observed result |
+|---|---|
+| Count $100 against $150, then enter two remembered purchases of $40 and $10 | Saving the count leaves expected cash at $150. The purchases bring it to $110 and then $100. The original $50 shortfall remains visible until Matches. |
+| Give $50, buy $40, return $10 | With starting Wallets of $100 and $20, the ending Wallets are $60 and $20. Both people can open the handoff. The purchase accounts for the $40 spent. |
+| Retry create, delete and restore from two PostgreSQL 17 connections | One $12 purchase from $100 ends at $88. Concurrent deletes return $100. Concurrent restores return $88, with three posted audit rows across those commands. Two connections also repeated the same partner handoff, edit, delete and Undo. Each command produced one operation and two legs. A separate transfer fixture forces the second leg's audit insert to fail and verifies full rollback. |
+| Blue and pink mobile fixtures | Cash-count receipts and the expense form were exercised at phone widths. A count-overlap response retained the entry. The payer alone saw matching purchase details and could choose Already logged. Wallet History returned to its Transfers tab after a receipt closed. A double tap on Return issued one request. |
+
+The preceding Wallet rollout passed its 159 focused checks. The SQL fixtures also checked that revoking a household link prevents changes to a formerly accessible account. Run the isolated database flows with `pnpm exec vitest run tests/wallet/commands.test.ts` and the two-connection race with `node tests/wallet/concurrency.mjs` using a locally cached PostgreSQL 17 image.
+
+The observation revision passed 1,875 application and Wallet tests across 149 files, with three skipped. Two PostgreSQL 17 connections repeated the same count, raced a stale Matches tap against the $40 purchase, replayed the purchase and retried Matches. They produced one debit and preserved both the $100 physical count and the $110 expected balance. The upgrade fixture also preserved a pre-existing correcting count and its linked purchase.
+
+### Mobile UI revision
+
+In the 10 December version, the selected account name opened the picker. The card showed a large expected amount, the last physical count and a labeled Count cash button. Matches, Move money and History had named icon buttons. A fresh count started blank. The card showed the original gap once and added the current gap when it changed.
+
+Blue and Pink Chromium fixtures at 320 px and 390 px exercised blank counts, reload and resume, icon hit areas, receipts, zero-gap progress, Matches and Undo. A phone fixture backed by local PostgreSQL (PGlite) entered $40 and $10 through the expense form. It observed $150 → $110 → $100 on a single page load and found one transaction per purchase. Physical phone acceptance is pending.
+
+### Deployment gates
+
+1. Before deploying the new routes, the owner verifies the November balance-history constraint and preflight in [atomic Wallet transfers](<../../../migrations/2026-12-10_atomic-wallet-transfers.sql>). Apply that runbook first.
+2. Apply [expenses](<../../../migrations/2026-12-10_wallet-expenses.sql>), [counts](<../../../migrations/2026-12-10_wallet-counts.sql>), [statement](<../../../migrations/2026-12-10_wallet-statement.sql>), [chat](<../../../migrations/2026-12-10_wallet-chat.sql>) and [cash observations](<../../../migrations/2026-12-10_wallet-observations.sql>) in that order. An observations run that failed on `hub_wallet_receipts` rolled back. After chat succeeds, rerun the full observations file.
+   - Partner money requests additionally require [transfer requests](<../../../migrations/2026-12-10_transfer-requests.sql>) after atomic Wallet transfers. This file creates `public.transfer_requests` and `public.wallet_transfer_request(uuid,text,jsonb)`. If both exist and PostgREST still reports PGRST205, run `NOTIFY pgrst, 'reload schema';` in the same project.
+3. Deploy with `WALLET_CHAT_POSTING` and `WALLET_SHARED_PAYER_POSTING` off. Accept the Wallet and handoff flows on both household phones. Roll out private capture in the selected Budget thread after BUD-63, BUD-64, HUB-67 and HUB-120 are accepted. Accept private capture and BUD-91 before enabling the separate shared switch and opting in a shared thread. The source, actor and receipt checks stay on for retries.
+4. Verify the first explicit count and a new receipt on each phone. Keep the earlier account history for investigations. Pre-existing discrepancies still need real evidence from the owner.
 
 ## Recommended design · 10 December
 
@@ -15,17 +44,22 @@ evidence_cutoff: "2026-12-10, fe34867f plus the local Wallet changes. Source and
 
 ### What to keep from the revamp
 
-The first pass separated real transfer records from the general balance audit. The next pass fixed expense receipts that failed to open and simplified History to All, Expenses and Transfers. The owner then reported that confirming a match had become undiscoverable. The current local card has **Matches** again, a pencil for a different count, and a tappable amount. Both Budget slices have implementation receipts with phone acceptance pending. Private chat has a classifier exercised by tests. The composer still sends a message. Shared payer tagging is pending. [December review and revisions](<../Budget/Budget — Master Book.md#bud-96>) · [Current card](<../../../src/components/expense/AccountBalance.tsx#L438>) · [Hub status](<../Hub & ERA/Hub & ERA — Master Book.md#hub-127>)
+The first pass separated real transfer records from the general balance audit. The next pass fixed expense receipts that failed to open and simplified History to All, Expenses and Transfers. The owner then reported that confirming a match had become undiscoverable. The December 7 card had **Matches** again, a pencil for a different count, and a tappable amount. Both Budget slices have implementation receipts with phone acceptance pending. At that review, the private classifier had fixture coverage and shared payer tagging was pending. [December review and revisions](<../Budget/Budget — Master Book.md#bud-96>) · [Current card](<../../../src/components/expense/AccountBalance.tsx#L438>) · [Hub status](<../Hub & ERA/Hub & ERA — Master Book.md#hub-127>)
 
 ### The Wallet you open
 
-| On the phone | What a tap does |
-|---|---|
-| **Expected cash · $88** · Last counted $100 this morning | Tap the amount or its **History** label to see the movements since that count. Older days are one tap away. Before the first explicit count, show **No cash count yet**. |
-| **Matches** · **Count cash** | Matches records the time and amount in one tap. Count cash accepts the number in your hand, previews the difference and lets you save. A reason is optional. |
-| **$6 unexplained**, only when applicable | Opens that count. See what was expected, what you counted and anything already linked. You can leave the rest for later. |
+Expense shows the balance below the account name. The age of the last match sits directly below the balance on both Expense and Wallet review, including a match made today. A first-time Wallet and an unavailable date have distinct labels. The status chevron opens Wallet review. Back returns to the unfinished expense.
 
-Put **Move money** in the existing money-entry actions and keep the NFC shortcuts. Put scheduled bills in commitments. Put a paid purchase that needs a category directly in History with **Add category**. Keep debt totals, forecasts and processing details off the face of the Wallet. A slow or offline read can show a dated last-known figure. A count entered offline keeps its original time for review against the refreshed Wallet.
+| On the phone | How to use it |
+|---|---|
+| **Wallet · $150** | Tap the amount for the account’s History on either screen. Closing History returns focus to the amount. |
+| **Count** | Enter the amount in hand and tap **Save count**. A fresh field starts empty. **Resume** reopens an unfinished entry. |
+| **$10 short** | The status shows the current difference in words and color. Wallet review keeps the starting $50 gap and the movements recorded since the count. |
+| **Matches** | The checkmark beside Count records a match or closes the active count. The receipt keeps the original physical count and final difference. Undo reopens it. |
+| **Drafts** | Switch from Balance to Drafts to finish a draft for the Wallet you are reviewing. Undo restores a confirmed draft. |
+| **Wallet tools** | Open Scheduled payments, Debts or Pending sync. |
+
+The **Move money** icon opens the transfer form with this Wallet selected. The NFC shortcuts also open it. Put scheduled bills in commitments. Put a paid purchase that needs a category directly in History with **Add category**. Keep debt totals, forecasts and processing details off the face of the Wallet. A slow or offline read can show a dated last-known figure. A count entered offline keeps its original time for review against the refreshed Wallet.
 
 **History should read like a receipt for the number on the card.** Start at the last count. Show rows such as “Coffee · Needs category −$12”, “From partner +$25”, and “Cash counted $82 · $6 short”. Every relevant row opens its receipt, including counts and uncategorized purchases. Each receipt explains the effect on this Wallet and links related actions. Closing it returns to the same row. Keep the familiar filters. Use a running balance only where the viewer can see the contributing facts and the opening figure is trustworthy. Keep a dated purchase in the period it happened, with its later recording time and any count it explains visible in the receipt.
 
@@ -33,15 +67,13 @@ Put **Move money** in the existing money-entry actions and keep the NFC shortcut
 
 | What happens | Expected cash | What History explains |
 |---|---:|---|
-| You count $100 in the morning. | $100 | Opening count $100. |
-| You pay $12 for coffee and save it without a category. An $8 bill is due tomorrow. | $88 | Coffee −$12 immediately. Categorizing it later keeps this row and its cash effect. |
-| At night you count $82. You do not remember why. | $82 | Expected $88, counted $82. The $6 difference is open. Spending reports exclude the unexplained difference. |
-| Tomorrow you remember the $6 taxi from before the count. Choose **Explain difference** and record it. | **$82** | Taxi is a $6 expense on its purchase date. It accounts for the $6 shortfall. The original count still reads $82. |
-| Undo that new taxi entry and its link. | **$82** | The original $6 difference reopens. A later purchase or transfer keeps its own effect. |
+| The Wallet reads $150. You count $100 and tap **Save count**. | $150 | Last counted $100. The original gap is $50 short. |
+| Enter the forgotten $40 expense in the normal form. | $110 | One $40 purchase. The same count now shows $10 short. |
+| Enter the other $10. | $100 | The gap reaches zero. The original $50 shortfall remains visible. |
+| Tap **Matches**. | $100 | The progress line disappears. Last counted and the count receipt stay available. |
+| Undo **Matches**. | $100 | The same count reopens with its original $50 shortfall and current zero gap. |
 
-The count records an observation. Keep its original expected and counted amounts, Wallet revision and the paid entries included at that revision. Explaining a shortfall replaces the covered part of its adjustment with the real purchase. For a $10 shortfall and a $6 receipt, $4 stays unexplained. A surplus can likewise be explained by an incoming transfer or refund. Suggest candidates only for the right Wallet, currency, side and count interval. The owner decides whether they are the same event. A purchase made after the count is a normal debit. If order is unknown or the receipt exceeds the gap, show the proposed effects and leave the unresolved portion for review. A transfer compares each Wallet’s count separately.
-
-An expense already included in the original expected figure cannot explain that count’s difference. An expense entered later can. For example, if you separately posted the forgotten $6 taxi and the app now says $76, linking that existing debit to the $6 shortage releases the adjustment and brings expected cash back to $82. It creates zero additional spending. Undoing that link restores the adjustment and preserves the existing taxi receipt. This is a different operation from undoing the creation of a new receipt in the table above.
+A recount during the same task updates the physical amount while preserving the starting gap. Matches can also close a partial investigation. Its receipt preserves the actual count and outstanding gap. A paid draft moves expected cash once. Categorizing it later keeps the same expected cash. A transfer moves each Wallet by its own leg. Earlier correction receipts retain their recorded financial effects and links.
 
 ### Money between partners
 
@@ -75,7 +107,7 @@ In shared chat **Who paid?** uses each person's name and fixed color on both pho
 
 1. **Prove the writes and protect private details.** Extend the existing Budget write paths. Persist an operation ID before the first send. In one database transaction authorize the action, claim its source where applicable, write the domain record, all affected balance legs, and the required receipt/history. Replays with an identical authorized request return its result. A changed payload under that ID conflicts. Use a Wallet revision that covers changes to paid drafts as well as posted money. Undo records a linked reversal and keeps the original idempotency key. A timeout shows **Pending** and resumes by that ID after relaunch. Repair the known conversion, realtime and read-projection privacy paths before enabling private capture. Reuse this boundary for form, NFC, Hub and offline replay. [BUD-63](<../Budget/Budget — Master Book.md#bud-63>) · [BUD-64](<../Budget/Budget — Master Book.md#bud-64>) · [HUB-120](<../Hub & ERA/Hub & ERA — Master Book.md#hub-120>)
 2. **Ship one Wallet that explains itself.** Derive the headline, its timeline and its receipts from the same authorized set of cash effects and count versions. Use the existing transaction, transfer and balance-history records and stable IDs. Record whether a capture is paid, planned or awaiting review at its source. Preserve existing effects at cutover and flag ambiguous older records for review. Qualify forecasts separately on other surfaces that use the legacy balance field. A failed read gives last-known cash with its age, or an unavailable state, and keeps a count pending. The first new explicit count is a reliable starting point for the running history. Older receipts stay accessible without inventing historical balances. [BUD-96](<../Budget/Budget — Master Book.md#bud-96>) · [BUD-97](<../Budget/Budget — Master Book.md#bud-97>)
-3. **Resolve missing entries and partner cash on that timeline.** Add the bounded link between a count difference and a purchase or transfer leg. Make match, partial explanation, same-day uncertainty, an already-posted candidate and Undo work from the receipt. Replace the inferred partner fee for new handoffs. A return and a purchase can each link back to the handoff. Keep split bills and debt settlement explicit.
+3. **Resolve missing entries and partner cash on that timeline.** Use the ordinary purchase or handoff action. Each committed money movement updates the open physical count. Preserve historical correction receipts and their links. Record returns against the relevant handoff.
 4. **Turn on chat in the original dependency order.** Private first, after BUD-97, BUD-64, HUB-67 and HUB-120 satisfy their gates. Manual conversion, Multi-add and reconnect must agree on one financial claim per source across both actors. Shared comes after private capture and BUD-91. Use the same authorized receipt projection for History, Activity, notifications and chat. [HUB-67](<../Hub & ERA/Hub & ERA — Master Book.md#hub-67>) · [HUB-127](<../Hub & ERA/Hub & ERA — Master Book.md#hub-127>) · [HUB-128](<../Hub & ERA/Hub & ERA — Master Book.md#hub-128>)
 
 **Release test.** Replay both tables above with two fixture users, then repeat with a lost response, an app restart, simultaneous confirms and a write failure between transfer legs. Verify real SQL rollback in an isolated database. Include a paid draft promoted and then undone, a scheduled payment, a known zero and an uncounted Wallet. Check a $10 shortfall partly explained by a $6 receipt, a receipt larger than the remaining difference, two genuine identical purchases, and a missed transfer where only one side was already counted. Run both payer colors, sign-out/sign-in and offline history against private fixture text. On two phones, each person should be able to find a purchase and a transfer, explain today's cash from the last count, and fix yesterday's omission without re-entering anything twice.
@@ -84,7 +116,7 @@ In shared chat **Who paid?** uses each person's name and fixed color on both pho
 
 ## Original December 7 design and acceptance
 
-The sections below preserve the requested four slices and their initial examples. The later owner feedback and current implementation status are recorded above. Budget owns money and receipts. Hub owns capture and payer tagging. [Budget checklist](<../Budget/4 - Checklist.md>) · [Hub checklist](<../Hub & ERA/4 - Checklist.md>)
+The following sections preserve the December 7 brief. For all new cash counts, the December 10 observation flow and acceptance example above supersede the original correction behavior. [Budget checklist](<../Budget/4 - Checklist.md>) · [Hub checklist](<../Hub & ERA/4 - Checklist.md>)
 
 ## What it would feel like
 

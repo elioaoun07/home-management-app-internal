@@ -1,6 +1,5 @@
 // src/app/api/recycle-bin/restore/route.ts
-import { adjustAccountBalance } from "@/lib/balance";
-import { getBalanceDelta, getTransferDeltas, type AccountType } from "@/lib/balance-utils";
+import { walletWriteError } from "@/lib/walletWriteError";
 import { syncItemToGoogleCalendar } from "@/lib/gcal/sync";
 import { getRecycleBinModule } from "@/lib/recycleBin/registry";
 import { resolveScope } from "@/lib/recycleBin/scope";
@@ -39,6 +38,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unknown module" }, { status: 400 });
   }
 
+  if (binModule.table === "transactions") {
+    const { error } = await supabase.rpc("wallet_change_transaction", {
+      p_id: parsed.data.id, p_action: "restore", p_entry: { draft_only: parsed.data.module === "drafts" },
+      p_operation_id: req.headers.get("Idempotency-Key") ?? crypto.randomUUID(),
+    });
+    if (error) return walletWriteError(error);
+    return NextResponse.json({ ok: true, id: parsed.data.id });
+  }
+
   const scope = await resolveScope(supabase, user.id, false);
 
   // Confirm the row is in scope and currently trashed.
@@ -57,21 +65,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: fetchErr.message }, { status: 500 });
   if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  // Transfers: DELETE /api/transfers/[id] reversed the balances using the
-  // row's amounts incl. `to_amount` (cross-currency). The bin's selectColumns
-  // omit it, so read it BEFORE touching the row — a failed read must abort,
-  // never fall back to a symmetric delta that would corrupt the destination.
-  let transferToAmount: number | undefined;
   if (binModule.table === "transfers") {
-    const { data: full, error: fullErr } = await supabase
-      .from("transfers")
-      .select("to_amount")
-      .eq("id", parsed.data.id)
-      .maybeSingle();
-    if (fullErr || !full) {
-      return NextResponse.json({ error: "Could not read transfer" }, { status: 500 });
+    const deletedAt = (row as unknown as {deleted_at: string}).deleted_at;
+    const {error} = await supabase.rpc("wallet_write_transfer", {
+      p_operation_id: crypto.randomUUID(), p_transfer_id: parsed.data.id,
+      p_action: "restore", p_body: {expected_deleted_at:deletedAt},
+    });
+    if (error) {
+      const status = error.code === "40001" || error.code === "23505" ? 409 : error.code === "P0002" ? 404 : 500;
+      return NextResponse.json({error:status===500 ? "Restore failed" : error.message},{status});
     }
-    transferToAmount = full.to_amount != null ? Number(full.to_amount) : undefined;
+    return NextResponse.json({success:true});
   }
 
   // Compare-and-set: only the call that actually flips deleted_at proceeds to
@@ -88,68 +92,6 @@ export async function POST(req: NextRequest) {
   }
   if (!restored?.length) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-
-  // Deleting a transaction reverses its balance delta
-  // (api/transactions/[id]/route.ts). Restoring never re-applied it, so every
-  // restore left the account short by the transaction amount, permanently and
-  // silently. Drafts are excluded: they were never counted in the balance.
-  // Lives here rather than in the registry because the registry is imported by
-  // client code and the balance helpers are server-only.
-  if (binModule.table === "transactions") {
-    const tx = row as unknown as {
-      amount: number | string;
-      account_id: string | null;
-      is_draft?: boolean;
-      is_debt_return?: boolean;
-    };
-    if (!tx.is_draft && tx.account_id) {
-      const { data: account } = await supabase
-        .from("accounts")
-        .select("type")
-        .eq("id", tx.account_id)
-        .maybeSingle();
-      if (account) {
-        await adjustAccountBalance(
-          tx.account_id,
-          getBalanceDelta(
-            Math.abs(Number(tx.amount)),
-            account.type as AccountType,
-            !!tx.is_debt_return,
-            "create",
-          ),
-          "transaction_restored",
-          { userId: user.id, transactionId: parsed.data.id },
-        );
-      }
-    }
-  }
-
-  // Deleting a transfer reverses both legs (api/transfers/[id]/route.ts) and
-  // restoring only cleared deleted_at, so a restored transfer silently left
-  // both accounts off by its amount. Re-apply exactly the deltas the delete
-  // reversed — same getTransferDeltas inputs, opposite of the reversal.
-  if (binModule.table === "transfers") {
-    const t = row as unknown as {
-      from_account_id: string;
-      to_account_id: string;
-      amount: number | string;
-      returned_amount?: number | string | null;
-      transfer_type?: string | null;
-    };
-    const { fromDelta, toDelta } = getTransferDeltas(
-      Number(t.amount),
-      Number(t.returned_amount || 0),
-      (t.transfer_type || "self") as "self" | "household",
-      transferToAmount,
-    );
-    const meta = {
-      userId: user.id,
-      transferId: parsed.data.id,
-      reason: "Restored transfer",
-    };
-    await adjustAccountBalance(t.from_account_id, fromDelta, "transfer_out", meta);
-    await adjustAccountBalance(t.to_account_id, toDelta, "transfer_in", meta);
   }
 
   if (binModule.onRestore) {

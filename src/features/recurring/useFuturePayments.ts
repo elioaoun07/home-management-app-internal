@@ -1,6 +1,7 @@
 "use client";
 
 import { invalidateAccountData } from "@/lib/queryInvalidation";
+import { qk } from "@/lib/queryKeys";
 import { safeFetch } from "@/lib/safeFetch";
 import { ToastIcons } from "@/lib/toastIcons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,7 +23,7 @@ export interface FuturePayment {
   subcategory?: { id: string; name: string } | null;
 }
 
-const FUTURE_PAYMENTS_KEY = ["future-payments"] as const;
+const FUTURE_PAYMENTS_KEY = qk.futurePayments();
 
 export function useFuturePayments() {
   return useQuery<FuturePayment[]>({

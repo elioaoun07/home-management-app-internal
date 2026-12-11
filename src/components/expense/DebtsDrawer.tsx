@@ -77,7 +77,14 @@ export default function DebtsDrawer({ open, onOpenChange }: DebtsDrawerProps) {
         );
       case "archived":
         return (
-          <Badge className="bg-white/10 text-white/50 border-white/10 text-xs">
+          <Badge
+            className={cn(
+              "text-xs",
+              themeClasses.bgSurface,
+              themeClasses.text,
+              themeClasses.border,
+            )}
+          >
             Archived
           </Badge>
         );
@@ -95,39 +102,58 @@ export default function DebtsDrawer({ open, onOpenChange }: DebtsDrawerProps) {
       <Drawer open={open} onOpenChange={onOpenChange}>
         <DrawerContent
           className={cn(
-            "max-h-[85vh] border-t",
+            "data-[vaul-drawer-direction=bottom]:max-h-[90dvh] border-t pb-[env(safe-area-inset-bottom)] [&>div:first-child]:bg-current/20",
+            themeClasses.textHighlight,
             themeClasses.modalBg,
             themeClasses.border,
           )}
         >
-          <DrawerHeader className="border-b border-white/5 pb-3">
+          <DrawerHeader className={cn("border-b pb-3", themeClasses.border)}>
             <div className="flex items-center justify-between">
-              <DrawerTitle className="text-white flex items-center gap-2">
+              <DrawerTitle
+                className={cn(
+                  "flex items-center gap-2",
+                  themeClasses.textHighlight,
+                )}
+              >
                 <span className="text-orange-400">💸</span> Debts
               </DrawerTitle>
               <button
+                aria-label="Close"
                 onClick={() => onOpenChange(false)}
-                className="p-2 rounded-lg hover:bg-white/10 transition-colors"
+                className={cn(
+                  "grid size-11 place-items-center rounded-xl",
+                  themeClasses.text,
+                  themeClasses.bgHover,
+                )}
               >
-                <XIcon className="w-5 h-5 text-white/50" />
+                <XIcon className={cn("w-5 h-5", themeClasses.text)} />
               </button>
             </div>
 
             {/* Tabs */}
-            <div className="flex gap-1 mt-3 bg-white/5 rounded-xl p-1">
+            <div
+              className={cn(
+                "flex gap-1 mt-3 rounded-xl p-1",
+                themeClasses.bgSurface,
+              )}
+            >
               {(["open", "archived", "closed"] as const).map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
                   className={cn(
-                    "flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-all",
+                    "min-h-11 flex-1 py-2 px-2 rounded-lg text-sm font-medium transition-all",
                     activeTab === tab
                       ? tab === "open"
                         ? "bg-orange-500/20 text-orange-400"
                         : tab === "closed"
                           ? "bg-emerald-500/20 text-emerald-400"
-                          : "bg-white/10 text-white"
-                      : "text-white/50 hover:text-white/70",
+                          : cn(
+                              themeClasses.bgSurface,
+                              themeClasses.textHighlight,
+                            )
+                      : cn(themeClasses.text, themeClasses.bgHover),
                   )}
                 >
                   {tab.charAt(0).toUpperCase() + tab.slice(1)}
@@ -136,9 +162,11 @@ export default function DebtsDrawer({ open, onOpenChange }: DebtsDrawerProps) {
             </div>
           </DrawerHeader>
 
-          <div className="overflow-y-auto p-4 space-y-3">
+          <div className="min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3">
             {isLoading ? (
-              <div className="text-center py-8 text-white/30">Loading...</div>
+              <div className={cn("text-center py-8", themeClasses.text)}>
+                Loading...
+              </div>
             ) : debts.length === 0 ? (
               <div className="text-center py-8">
                 <div className="text-3xl mb-2">
@@ -150,7 +178,7 @@ export default function DebtsDrawer({ open, onOpenChange }: DebtsDrawerProps) {
                     <CheckCircle2 className="w-8 h-8 text-emerald-400" />
                   )}
                 </div>
-                <p className="text-white/40 text-sm">
+                <p className={cn("text-sm", themeClasses.text)}>
                   {activeTab === "open"
                     ? "No open debts"
                     : activeTab === "archived"
@@ -175,24 +203,34 @@ export default function DebtsDrawer({ open, onOpenChange }: DebtsDrawerProps) {
                         ? "bg-orange-500/5 border-orange-400/20"
                         : debt.status === "closed"
                           ? "bg-emerald-500/5 border-emerald-400/20"
-                          : "bg-white/5 border-white/10",
+                          : cn("bg-bg-medium", themeClasses.border),
                     )}
                   >
                     {/* Top Row */}
                     <div className="flex items-start justify-between">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-white font-medium truncate">
+                          <span
+                            className={cn(
+                              "font-medium truncate",
+                              themeClasses.textHighlight,
+                            )}
+                          >
                             {debt.debtor_name}
                           </span>
                           {getStatusBadge(debt.status)}
                         </div>
                         {debt.notes && (
-                          <p className="text-xs text-white/40 mt-1 truncate">
+                          <p
+                            className={cn(
+                              "text-xs mt-1 truncate",
+                              themeClasses.text,
+                            )}
+                          >
                             {debt.notes}
                           </p>
                         )}
-                        <p className="text-xs text-white/30 mt-1">
+                        <p className={cn("text-xs mt-1", themeClasses.text)}>
                           {format(new Date(debt.created_at), "MMM d, yyyy")}
                         </p>
                       </div>
@@ -219,13 +257,18 @@ export default function DebtsDrawer({ open, onOpenChange }: DebtsDrawerProps) {
                     {/* Progress Bar (for open/archived with partial returns) */}
                     {debt.returned_amount > 0 && debt.status !== "closed" && (
                       <div className="mt-3">
-                        <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                        <div
+                          className={cn(
+                            "w-full h-1.5 rounded-full overflow-hidden",
+                            themeClasses.bgSurface,
+                          )}
+                        >
                           <div
                             className="h-full bg-gradient-to-r from-orange-500 to-amber-400 rounded-full transition-all duration-500"
                             style={{ width: `${Math.min(progress, 100)}%` }}
                           />
                         </div>
-                        <p className="text-xs text-white/30 mt-1">
+                        <p className={cn("text-xs mt-1", themeClasses.text)}>
                           ${remaining.toFixed(2)} remaining
                         </p>
                       </div>
@@ -248,7 +291,8 @@ export default function DebtsDrawer({ open, onOpenChange }: DebtsDrawerProps) {
                             }, 300);
                           }}
                           size="sm"
-                          className="flex-1 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 border border-orange-400/20"
+                          variant="outline"
+                          className="min-h-11 flex-1"
                         >
                           Settle
                         </Button>
@@ -258,17 +302,19 @@ export default function DebtsDrawer({ open, onOpenChange }: DebtsDrawerProps) {
                           <Button
                             onClick={() => handleUnarchive(debt.id)}
                             size="sm"
-                            className="flex-1 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 border border-orange-400/20"
+                            variant="outline"
+                            className="min-h-11 flex-1"
                           >
                             Unarchive & Settle
                           </Button>
                         </>
                       )}
                       <Button
+                        aria-label="Delete debt"
                         onClick={() => handleDelete(debt.id)}
                         size="sm"
                         variant="ghost"
-                        className="text-red-400/60 hover:text-red-400 hover:bg-red-500/10"
+                        className="size-11"
                       >
                         <Trash2Icon className="w-4 h-4" />
                       </Button>

@@ -2,11 +2,13 @@
 "use client";
 
 import { SaveIcon, XIcon } from "@/components/icons/FuturisticIcons";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { getCurrencySymbol } from "@/lib/currency";
+import styles from "./WalletChat.module.css";
 import { useAccounts, useMyAccounts } from "@/features/accounts/hooks";
 import { useCategories } from "@/features/categories/useCategoriesQuery";
 import { useCreateMessageAction } from "@/features/hub/messageActions";
+import type { WalletThread } from "@/features/hub/useWalletThread";
+import { ToastIcons } from "@/lib/toastIcons";
 import { useAddTransaction } from "@/features/transactions/useDashboardTransactions";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
 import { safeFetch } from "@/lib/safeFetch";
@@ -17,6 +19,8 @@ import { toast } from "sonner";
 
 interface Props {
   messageId: string;
+  privateSource: boolean;
+  wallet?: WalletThread;
   initialAmount: number;
   initialDescription: string;
   initialCategoryId: string | null;
@@ -28,6 +32,8 @@ interface Props {
 
 export default function AddTransactionFromMessageModal({
   messageId,
+  privateSource,
+  wallet,
   initialAmount,
   initialDescription,
   initialCategoryId,
@@ -92,6 +98,23 @@ export default function AddTransactionFromMessageModal({
     // Auto-detect future payment: if the selected date is in the future, create as draft
     const today = yyyyMmDd(new Date());
     const isFutureDatePayment = formData.date > today;
+    if(wallet && (!wallet.ready || !wallet.view?.manualReady)) {toast.error("Wallet conversion unavailable");return;}
+    if(wallet) {
+      const account=ownAccounts.find(a=>a.id===formData.account_id);
+      if (!account) {toast.error("Choose your own account");return;}
+      try {
+        const receipt=await wallet.act(messageId,0,isFutureDatePayment?"convert_draft":"convert_post",{
+          account_id:account.id,currency:account.currency||"USD",amount:Number(formData.amount),
+          date:formData.date,description:formData.description || "Expense",category_id:formData.category_id||null,
+          subcategory_id:formData.subcategory_id||null,scheduled_date:isFutureDatePayment ? formData.date:null,
+        });
+        if(receipt) toast.success("Expense saved",{icon:ToastIcons.create,duration:4000,action:{label:"Undo",onClick:()=>{
+          void wallet.act(messageId,receipt.version,"undo",{}).catch(e=>toast.error(e.message));
+        }}});
+        onClose();
+      } catch(e) {toast.error(e instanceof Error?e.message:"Review receipt");}
+      return;
+    }
 
     if (isFutureDatePayment) {
       setIsClosing(true);
@@ -108,11 +131,12 @@ export default function AddTransactionFromMessageModal({
               category_id: formData.category_id || null,
               subcategory_id: formData.subcategory_id || null,
               scheduled_date: formData.date,
+              is_private: privateSource,
             }),
           });
 
           if (!res.ok) throw new Error("Failed to create future payment");
-          const draft = await res.json();
+          const { draft } = await res.json();
 
           // Create message action linking to draft
           try {
@@ -142,6 +166,7 @@ export default function AddTransactionFromMessageModal({
       addMutation.mutate(
         {
           amount: parseFloat(formData.amount),
+          is_private: privateSource,
           description: formData.description,
           date: formData.date,
           account_id: formData.account_id,
@@ -159,7 +184,7 @@ export default function AddTransactionFromMessageModal({
               });
             } catch (err) {
               toast.error(
-                "Transaction added, but action tracking failed. Try again.",
+                "Expense saved. Chat link pending.",
               );
             }
 
@@ -217,7 +242,7 @@ export default function AddTransactionFromMessageModal({
 
   // Lock body scroll
   useEffect(() => {
-    const originalStyle = window.getComputedStyle(document.body).overflow;
+    const originalStyle = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = originalStyle;
@@ -226,6 +251,8 @@ export default function AddTransactionFromMessageModal({
 
   if (typeof document === "undefined") return null;
 
+  const field = `${styles.control} ${styles.category} min-w-0 text-start`;
+  const amountCurrency = accounts.find((a) => a.id === formData.account_id)?.currency;
   return createPortal(
     <div
       className="fixed inset-0 z-[9999] flex items-end md:items-center justify-center overflow-hidden"
@@ -236,9 +263,9 @@ export default function AddTransactionFromMessageModal({
           : "modalBackdropFadeIn 0.2s ease-out forwards",
       }}
     >
-      {/* Backdrop - exclude bottom nav area on mobile */}
+      {/* Backdrop */}
       <div
-        className="absolute inset-0 bottom-[72px] md:bottom-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
         style={{
           animation: isClosing
             ? "modalBackdropFadeOut 0.25s ease-in forwards"
@@ -248,72 +275,47 @@ export default function AddTransactionFromMessageModal({
 
       {/* Modal Panel */}
       <div
-        className={`relative w-full max-w-md mb-[72px] md:mb-0 ${themeClasses.modalBg} rounded-t-3xl md:rounded-2xl shadow-2xl flex flex-col neo-glow`}
+        role="dialog" aria-modal="true" aria-labelledby="wallet-convert-title"
+        className={`relative flex w-full min-w-0 max-w-md flex-col overflow-hidden rounded-t-3xl border shadow-2xl md:rounded-2xl ${themeClasses.bgPage} ${themeClasses.border} ${themeClasses.labelText}`}
         style={{
-          maxHeight: "calc(100vh - 120px)",
+          maxHeight: "calc(100dvh - env(safe-area-inset-top, 0px) - 0.75rem)",
           animation: isClosing
             ? "modalSlideDown 0.25s cubic-bezier(0.4, 0, 1, 1) forwards"
             : "modalSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards",
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Drag Handle */}
-        <div className="flex justify-center pt-3 pb-1">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
-        </div>
-
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 pb-3">
-          <h2 className="text-lg font-semibold text-white">
-            Add Transaction from Message
-          </h2>
-          <button
-            onClick={handleClose}
-            className={`p-2 rounded-lg ${themeClasses.hoverBgSubtle} transition-colors`}
-          >
-            <XIcon className="w-5 h-5 text-white/70" />
+        <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-2">
+          <h2 id="wallet-convert-title" className="text-lg font-semibold">Add transaction</h2>
+          <button type="button" aria-label="Close" onClick={handleClose} className={styles.control}>
+            <XIcon className="h-5 w-5" />
           </button>
         </div>
-
-        {/* Content */}
-        <div className="px-4 pb-4 space-y-3 flex-1 overflow-y-auto">
-          {/* Amount */}
-          <div className="text-center py-3">
-            <div className="relative inline-flex items-center">
-              <span className="absolute left-2 text-3xl font-bold text-emerald-400/70">
-                $
-              </span>
-              <Input
-                type="text"
-                inputMode="decimal"
-                step="0.01"
-                value={formData.amount}
-                onChange={(e) =>
-                  setFormData({ ...formData, amount: e.target.value })
-                }
-                className="text-center text-4xl font-bold bg-transparent border-none focus:ring-0 text-emerald-400 w-44 pl-8"
-              />
-            </div>
-          </div>
-
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-4">
+          <label className="grid gap-1 text-sm font-semibold">
+            Amount{amountCurrency && ` (${getCurrencySymbol(amountCurrency)})`}
+            <input type="text" inputMode="decimal" value={formData.amount}
+              onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
+              className={`${field} tabular-nums`} />
+          </label>
           {/* Date */}
-          <div className="px-4 py-3 rounded-xl bg-white/5">
-            <p className="text-xs text-white/50 mb-1">Date</p>
-            <Input
+          <div className="grid min-w-0 gap-1">
+            <label htmlFor="wallet-convert-date" className="text-sm font-semibold">Date</label>
+            <input
               type="date"
-              value={formData.date}
+              id="wallet-convert-date" value={formData.date}
               onChange={(e) =>
                 setFormData({ ...formData, date: e.target.value })
               }
-              className="bg-transparent border-none text-white p-0 focus:ring-0"
+              className={field}
             />
           </div>
 
           {/* Account */}
-          <div className="px-4 py-3 rounded-xl bg-white/5">
-            <p className="text-xs text-white/50 mb-2">Account</p>
+          <div className="grid min-w-0 gap-1">
+            <label htmlFor="wallet-convert-account" className="text-sm font-semibold">Account</label>
             <select
-              value={formData.account_id}
+              id="wallet-convert-account" value={formData.account_id}
               onChange={(e) => {
                 setFormData({
                   ...formData,
@@ -323,27 +325,22 @@ export default function AddTransactionFromMessageModal({
                 });
                 setSelectedAccount(e.target.value);
               }}
-              className="w-full bg-transparent border-none text-white focus:ring-0"
+              className={field}
             >
               <option value="">Select account</option>
               {(accounts || []).map((a: any) => (
                 <option key={a.id} value={a.id}>
-                  {a.name}
+                  {a.name}{a.currency && ` · ${a.currency}`}
                 </option>
               ))}
             </select>
           </div>
 
           {/* Category - Always shown */}
-          <div className="px-4 py-3 rounded-xl bg-white/5">
-            <p className="text-xs text-white/50 mb-2">
-              Category{" "}
-              {!formData.category_id && (
-                <span className="text-amber-400">(Select manually)</span>
-              )}
-            </p>
+          <div className="grid min-w-0 gap-1">
+            <label htmlFor="wallet-convert-category" className="text-sm font-semibold">Category</label>
             <select
-              value={formData.category_id}
+              id="wallet-convert-category" value={formData.category_id}
               onChange={(e) =>
                 setFormData({
                   ...formData,
@@ -351,7 +348,7 @@ export default function AddTransactionFromMessageModal({
                   subcategory_id: "",
                 })
               }
-              className="w-full bg-transparent border-none text-white focus:ring-0"
+              className={field}
             >
               <option value="">Select category</option>
               {topCategories.map((cat) => (
@@ -369,14 +366,14 @@ export default function AddTransactionFromMessageModal({
             );
             if (!sel?.sub?.length) return null;
             return (
-              <div className="px-4 py-3 rounded-xl bg-white/5">
-                <p className="text-xs text-white/50 mb-2">Subcategory</p>
+              <div className="grid min-w-0 gap-1">
+                <label htmlFor="wallet-convert-subcategory" className="text-sm font-semibold">Subcategory</label>
                 <select
-                  value={formData.subcategory_id}
+                  id="wallet-convert-subcategory" value={formData.subcategory_id}
                   onChange={(e) =>
                     setFormData({ ...formData, subcategory_id: e.target.value })
                   }
-                  className="w-full bg-transparent border-none text-white focus:ring-0"
+                  className={field}
                 >
                   <option value="">Select subcategory</option>
                   {sel.sub.map((sub) => (
@@ -390,38 +387,37 @@ export default function AddTransactionFromMessageModal({
           })()}
 
           {/* Description */}
-          <div className="px-4 py-3 rounded-xl bg-white/5">
-            <p className="text-xs text-white/50 mb-1">Description</p>
-            <Input
+          <div className="grid min-w-0 gap-1">
+            <label htmlFor="wallet-convert-description" className="text-sm font-semibold">Description</label>
+            <input
               type="text"
-              value={formData.description}
+              id="wallet-convert-description" value={formData.description}
               onChange={(e) =>
                 setFormData({ ...formData, description: e.target.value })
               }
               placeholder="Add note..."
-              className="bg-transparent border-none text-white p-0 focus:ring-0"
+              className={field}
             />
           </div>
         </div>
 
         {/* Footer */}
-        <div className="p-4 pt-2 flex gap-3 border-t border-white/5">
-          <Button
+        <div className={`flex shrink-0 gap-2 border-t px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${themeClasses.border}`}>
+          <button type="button"
             onClick={handleClose}
-            variant="outline"
-            className="flex-1"
+            className={`${styles.control} flex-1`}
             disabled={addMutation.isPending}
           >
             Cancel
-          </Button>
-          <Button
+          </button>
+          <button type="button"
             onClick={handleSave}
             disabled={addMutation.isPending}
-            className="flex-1 neo-gradient"
+            className={`${styles.control} wallet-primary flex-1`}
           >
-            <SaveIcon className="w-4 h-4 mr-2" />
-            {addMutation.isPending ? "Saving..." : "Add Transaction"}
-          </Button>
+            <SaveIcon className="h-4 w-4 shrink-0" />
+            {addMutation.isPending ? "Saving..." : "Save"}
+          </button>
         </div>
       </div>
     </div>,

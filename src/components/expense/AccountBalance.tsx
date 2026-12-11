@@ -1,630 +1,768 @@
 "use client";
 
+import { useEffect, useId, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { formatDistanceToNow } from "date-fns";
 import {
-  ArrowRightIcon,
-  CalendarIcon,
-  Edit2Icon,
-  FileTextIcon,
-  RefreshIcon,
-  SaveIcon,
-  XIcon,
-} from "@/components/icons/FuturisticIcons";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+  ArrowLeftRight,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock3,
+  CloudUpload,
+  HandCoins,
+  ReceiptText,
+  Wallet,
+} from "lucide-react";
+import { useUser } from "@/contexts/UserContext";
 import { useSyncSafe } from "@/contexts/SyncContext";
 import { useThemeClasses } from "@/hooks/useThemeClasses";
-import { isReallyOnline } from "@/lib/connectivityManager";
-import {
-  CACHE_TIMES,
-  getCachedBalance,
-  setCachedBalance,
-} from "@/lib/queryConfig";
-import { useOfflinePendingStore } from "@/lib/stores/offlinePendingStore";
-import { getCurrencySymbol } from "@/lib/currency";
-import { cn } from "@/lib/utils";
-import { useQuery } from "@tanstack/react-query";
-import { differenceInDays, formatDistanceToNow, parseISO } from "date-fns";
 import { useWalletCheck } from "@/features/balance/useWalletCheck";
+import { useAccounts } from "@/features/accounts/hooks";
+import { isReallyOnline } from "@/lib/connectivityManager";
+import { getCurrencySymbol } from "@/lib/currency";
+import { CACHE_TIMES, queryKeys } from "@/lib/queryConfig";
 import { sameMoney } from "@/lib/walletCash";
-import { Check, WifiOff } from "lucide-react";
-import { useEffect, useState } from "react";
-import { toast } from "sonner";
-import BalanceHistoryDrawer from "./BalanceHistoryDrawer";
+import type { WalletObservation } from "@/lib/walletObservation";
+import { cn } from "@/lib/utils";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/shared/Sheet";
+import { Input } from "@/components/ui/input";
+import BalanceHistoryDrawer, { WalletGapHistory } from "./BalanceHistoryDrawer";
+import { useWalletReviewOpening, WalletGapLink } from "./WalletReviewNavigation";
+import { countAge, daysSinceMatch } from "./walletStatus";
+import WalletCountReceipt from "./WalletCountReceipt";
+import TransferDialog from "./TransferDialog";
+import { WalletReviewTabs } from "./WalletReviewTabs";
 import DebtsDrawer from "./DebtsDrawer";
-import DraftsDrawer from "./DraftsDrawer";
 import FuturePaymentsDrawer from "./FuturePaymentsDrawer";
 import OfflinePendingDrawer from "./OfflinePendingDrawer";
-import TransferDialog from "./TransferDialog";
 
-interface AccountBalanceProps {
-  accountId: string | undefined;
+interface Props {
+  accountId?: string;
   accountName?: string;
   currency?: string | null;
+  onChangeAccount?: () => void;
 }
-
-interface Balance {
-  account_id: string;
-  balance: number;
-  updated_at: string;
-  balance_set_at?: string;
-  pending_drafts?: number;
-  draft_count?: number;
-  future_payment_total?: number;
-  future_payment_count?: number;
-  debt_count?: number;
-  outstanding_debt?: number;
-  // BUD-97 Wallet cash (absent on pre-BUD-97 cached entries)
-  initialized?: boolean;
-  posted_balance?: number;
-  expected_cash?: number;
-  paid_draft_total?: number;
-  paid_draft_count?: number;
-  _fromCache?: boolean;
-  _cachedAt?: string;
+type ViewedAccount = { id: string; name: string; currency?: string | null };
+interface Snapshot {
+  expected_cash: number;
+  posted_balance: number;
+  initialized: boolean;
+  wallet_revision: string | null;
+  cash_counts_available?: boolean;
+  last_matched_at?: string | null;
+  last_count: WalletObservation | null;
+  active_observation: WalletObservation | null;
+  is_owner: boolean;
+  savedAt: number;
 }
+type CountInput = { value: string; at: string; revision: string };
+type AccessDenied = { denied: "signed-out" | "account" };
+type Action =
+  | "history"
+  | "debts"
+  | "future"
+  | "pending"
+  | "transfer";
 
-// Last full Wallet figures, so offline shows the last known cash and its age.
-const WALLET_CASH_CACHE = "wallet-cash-";
+const reviewActions = [
+  { action: "future", label: "Scheduled payments", Icon: CalendarClock },
+  { action: "debts", label: "Debts", Icon: HandCoins },
+  { action: "pending", label: "Pending sync", Icon: CloudUpload },
+] as const;
 
-function readWalletCash(accountId: string): Balance | null {
+function stored<T>(key: string): T | null {
   try {
-    const raw = localStorage.getItem(WALLET_CASH_CACHE + accountId);
-    return raw ? (JSON.parse(raw) as Balance) : null;
+    return JSON.parse(localStorage.getItem(key) || "null");
   } catch {
     return null;
   }
 }
-
-function writeWalletCash(accountId: string, data: Balance) {
+function cache(key: string, value: unknown) {
   try {
-    localStorage.setItem(
-      WALLET_CASH_CACHE + accountId,
-      JSON.stringify({ ...data, _cachedAt: new Date().toISOString() }),
-    );
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    /* quota — ignore */
+    /* Storage can be unavailable in private browsing. */
   }
 }
 
-function fromCache(accountId: string): Balance | null {
-  const full = readWalletCash(accountId);
-  if (full) return { ...full, _fromCache: true };
-  const offline = getCachedBalance(accountId);
-  if (!offline) return null;
-  return {
-    account_id: accountId,
-    balance: offline.balance,
-    updated_at: offline.updatedAt,
-    _fromCache: true,
-    _cachedAt: offline.updatedAt,
-  };
+export default function AccountBalance(props: Props) {
+  const viewer = useUser();
+  return props.accountId && viewer?.id ? (
+    <WalletHome
+      key={viewer.id + props.accountId}
+      {...props}
+      accountId={props.accountId}
+      viewer={viewer.id}
+    />
+  ) : null;
 }
 
-// Beyond this many days since the last manual checkpoint, the date glows red.
-const RECONCILE_STALE_DAYS = 7;
+function WalletHome(props: Props & { accountId: string; viewer: string }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const opening = useWalletReviewOpening();
+  const reviewing = opening || !!pathname?.includes("/wallet/");
+  const panel = useSearchParams()?.get("panel");
+  useEffect(() => {
+    if (panel === "wallet" && !reviewing && pathname) {
+      // Older bookmarks used a sheet on the expense form.
+      router.replace(`${pathname}/wallet/${encodeURIComponent(props.accountId)}`, { scroll: false });
+    }
+  }, [panel, reviewing, pathname, props.accountId, router]);
+  return <WalletCard {...props} paused={reviewing} />;
+}
 
-export default function AccountBalance({
+export function WalletGapForm({ accountId }: { accountId: string }) {
+  const viewer = useUser();
+  const router = useRouter();
+  const pathname = usePathname();
+  const tc = useThemeClasses();
+  const { data: accounts, isError, refetch } = useAccounts();
+  if (!viewer?.id) return <p role="status">Sign in to view Wallet</p>;
+  if (!accounts) {
+    return isError ? (
+      <button type="button" className={cn("min-h-11 rounded-lg px-4", tc.textHighlight, tc.bgHover)} onClick={() => void refetch()}>
+        Retry accounts
+      </button>
+    ) : <p role="status">Loading Wallet…</p>;
+  }
+  const choices = accounts.filter(account => account.visible !== false);
+  const account = choices.find(item => item.id === accountId);
+  if (!account) return <p role="status">Account unavailable</p>;
+  const inspect = (id: string) => {
+    const base = pathname?.startsWith("/quick-expense/") ? "/quick-expense" : "/expense";
+    const url = new URL(window.location.href);
+    url.pathname = `${base}/wallet/${encodeURIComponent(id)}`;
+    router.replace(url.pathname + url.search + url.hash, { scroll: false });
+  };
+  return (
+    <WalletReviewTabs key={viewer.id + account.id} accountId={account.id} accountPicker={
+      <div className={cn("flex min-h-11 items-center gap-2 px-1", tc.textHighlight)}>
+        <Wallet size={17} aria-hidden />
+        <WalletAccountPicker accountId={account.id} name={account.name} choices={choices} onInspect={inspect} />
+      </div>
+    }>
+      <WalletCard accountId={account.id} accountName={account.name} currency={account.currency}
+        viewer={viewer.id} accounts={choices} gapPage onInspect={inspect} />
+    </WalletReviewTabs>
+  );
+}
+
+function WalletAccountPicker({ accountId, name, choices, onInspect }: {
+  accountId: string; name: string; choices: ViewedAccount[]; onInspect?: (id: string) => void;
+}) {
+  const tc = useThemeClasses();
+  if (!onInspect || !choices.some(account => account.id !== accountId))
+    return <span className="break-words text-sm font-semibold">{name}</span>;
+  return (
+    <select aria-label="Wallet account" value={accountId} className={cn("min-h-11 min-w-0 max-w-full rounded-lg bg-bg-medium text-sm font-semibold", tc.textHighlight)}
+      onChange={event => onInspect(event.target.value)}>
+      {!choices.some(account => account.id === accountId) && <option value={accountId}>{name}</option>}
+      {choices.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+    </select>
+  );
+}
+
+function WalletReview({ onOpen }: { onOpen: (action: Action) => void }) {
+  const tc = useThemeClasses();
+  const panelClass = cn("overflow-hidden rounded-2xl border bg-bg-medium", tc.border);
+  return (
+    <details className={panelClass}>
+      <summary className={cn("min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold focus-visible:outline-2", tc.text)}>Wallet tools</summary>
+      <ul className="px-2 pb-1">
+        {reviewActions.map(({ action: next, label, Icon }) => (
+          <li key={next}>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              className={cn("flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-start text-sm font-medium focus-visible:outline-2", tc.text, tc.bgHover)}
+              data-wallet-action={next}
+              onClick={() => onOpen(next)}
+            >
+              <Icon size={17} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1">{label}</span>
+              <ChevronRight size={15} aria-hidden className="shrink-0" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function WalletCard({
   accountId,
   accountName,
   currency,
-}: AccountBalanceProps) {
-  const themeClasses = useThemeClasses();
-  const currencySymbol = getCurrencySymbol(currency);
+  onChangeAccount,
+  gapPage = false,
+  paused = false,
+  accounts = [],
+  onInspect,
+  viewer,
+}: Props & {
+  accountId: string; viewer: string;
+  gapPage?: boolean; paused?: boolean; accounts?: ViewedAccount[];
+  onInspect?: (id: string) => void;
+}) {
+  const tc = useThemeClasses();
+  const countDetailsId = useId();
   const sync = useSyncSafe();
-  const isOffline = sync ? !sync.isOnline : false;
-  // Primary source: Zustand store (synchronous, instant updates)
-  // Fallback: SyncContext (async IDB reads, may lag behind)
-  const zustandCount = useOfflinePendingStore((s) => s.count);
-  const contextCount = sync?.offlinePendingCount ?? 0;
-  const offlinePendingCount = Math.max(zustandCount, contextCount);
-  const [isEditing, setIsEditing] = useState(false);
-  const [editValue, setEditValue] = useState("");
-  const [showHistory, setShowHistory] = useState(false);
-  const openHistory = () => setShowHistory(true);
-  const [showDebts, setShowDebts] = useState(false);
-  const [showDrafts, setShowDrafts] = useState(false);
-  const [showFuturePayments, setShowFuturePayments] = useState(false);
-  const [showOfflinePending, setShowOfflinePending] = useState(false);
-
-  // Listen for the custom event dispatched by the due-date toast "View" button
+  const online = sync?.isOnline ?? isReallyOnline();
+  const scope = `wallet-v2:${viewer}:${accountId}`;
+  const snapshotKey = scope + ":observations";
+  const countKey = scope + ":count";
+  const [savedSnapshot, setSavedSnapshot] = useState<Snapshot | null>(null);
+  const [entry, setEntry] = useState<CountInput | null>(null);
+  const [countOpen, setCountOpen] = useState(false);
+  const countTrigger = useRef<HTMLButtonElement>(null);
+  const returnTo = useRef<Action | "count" | "receipt" | null>(null);
+  const gapContent = useRef<HTMLDivElement>(null);
+  const [action, setAction] = useState<Action | null>(null);
+  const [receipt, setReceipt] = useState<string | null>(null);
+  const retryKey = useRef<number | null>(null);
   useEffect(() => {
-    const handler = () => setShowFuturePayments(true);
-    window.addEventListener("open-future-payments", handler);
-    return () => window.removeEventListener("open-future-payments", handler);
-  }, []);
+    if (paused) {
+      setCountOpen(false);
+      setAction(null);
+      setReceipt(null);
+      returnTo.current = null;
+    }
+  }, [paused]);
+  useEffect(() => {
+    // The server and the first client render must agree before showing phone-local data.
+    setSavedSnapshot(stored<Snapshot>(snapshotKey));
+    setEntry(stored<CountInput>(countKey));
+  }, [snapshotKey, countKey]);
+  useEffect(() => {
+    if (paused) return;
+    const open = () => {
+      returnTo.current = null;
+      setAction("future");
+    };
+    window.addEventListener("open-future-payments", open);
+    return () => window.removeEventListener("open-future-payments", open);
+  }, [paused]);
 
-  // Get cached balance for instant display
-  const cachedBalance = accountId ? getCachedBalance(accountId) : null;
-
-  // Fetch balance with smart caching
-  // Balance will be fetched:
-  // 1. First time (no cache)
-  // 2. When cache expires (5 minutes)
-  // 3. When explicitly invalidated after mutations
-  // 4. When window regains focus (for multi-device sync)
-  const {
-    data: balance,
-    isLoading,
-    isFetching,
-    error,
-  } = useQuery<Balance>({
-    queryKey: ["account-balance", accountId],
+  const wallet = useQuery<Snapshot | AccessDenied>({
+    queryKey: [...queryKeys.accountBalance(accountId), "wallet-observations", viewer],
     queryFn: async () => {
-      if (!accountId) return null;
-      // Don't fetch when offline — return cached data silently
-      // Use real connectivity check to detect silent WiFi drops
-      const actuallyOffline = !isReallyOnline();
-      if (actuallyOffline) {
-        const offline = fromCache(accountId);
-        if (offline) return offline;
-        throw new Error("Offline – no cached balance");
-      }
-      try {
-        const res = await fetch(`/api/accounts/${accountId}/balance`);
-        if (!res.ok) {
-          const errorData = await res
-            .json()
-            .catch(() => ({ error: "Failed to fetch balance" }));
-          throw new Error(errorData.error || "Failed to fetch balance");
+      // Old installed workers may still serve the original URL from their shared cache.
+      const query = new URLSearchParams({ view: "wallet-observations-v1", viewer });
+      if (retryKey.current !== null) query.set("retry", String(retryKey.current));
+      const res = await fetch(`/api/accounts/${accountId}/balance?${query}`, { cache: "no-store" });
+      if (!res.ok) {
+        if ([401, 403, 404].includes(res.status)) {
+          cache(snapshotKey, null);
+          return { denied: res.status === 401 ? "signed-out" : "account" };
         }
-        const data = await res.json();
-        // Cache to localStorage for instant next load
-        setCachedBalance(accountId, data.balance);
-        writeWalletCash(accountId, data);
-        return data;
-      } catch (err) {
-        // Network failure (connected → lost internet): fall back to cached balance
-        if (
-          err instanceof TypeError ||
-          (err instanceof Error &&
-            /network|failed to fetch|load failed/i.test(err.message))
-        ) {
-          const offline = fromCache(accountId);
-          if (offline) return offline;
-        }
-        throw err;
+        throw new Error("Could not refresh Wallet");
       }
+      const payload = await res.json();
+      if (!payload || !Object.hasOwn(payload, "active_observation"))
+        throw new Error("Wallet update needed");
+      if (
+        !Number.isFinite(payload.expected_cash) ||
+        !Number.isFinite(payload.posted_balance) ||
+        typeof payload.initialized !== "boolean"
+      )
+        throw new Error("Could not refresh Wallet");
+      const {
+        expected_cash,
+        posted_balance,
+        initialized,
+        wallet_revision,
+        cash_counts_available,
+        last_count,
+        last_matched_at,
+        active_observation,
+        is_owner,
+      } = payload;
+      const snapshot = {
+        expected_cash,
+        posted_balance,
+        initialized,
+        wallet_revision,
+        cash_counts_available,
+        last_count,
+        last_matched_at,
+        active_observation,
+        is_owner,
+        savedAt: Date.now(),
+      };
+      cache(snapshotKey, snapshot);
+      return snapshot;
     },
-    enabled: !!accountId,
-    retry: (failureCount) => {
-      // Don't retry when offline — use cached/placeholder silently
-      if (!isReallyOnline()) return false;
-      return failureCount < 1;
-    },
-    // OPTIMIZED: Use cached data, refetch when stale
-    staleTime: CACHE_TIMES.BALANCE, // 5 minutes
-    // Only force-refetch on mount when online; offline uses restored cache
-    refetchOnMount: isOffline ? false : "always",
-    refetchOnWindowFocus: !isOffline, // Don't try to sync when offline
-    // Last full figures first, so the card never flashes a different number
-    // (the shared legacy cache holds `balance`, which also subtracts scheduled
-    // payments and every draft).
-    placeholderData: () => {
-      const full = accountId ? readWalletCash(accountId) : null;
-      if (full) return full;
-      return cachedBalance
-        ? {
-            account_id: accountId!,
-            balance: cachedBalance.balance,
-            updated_at: cachedBalance.updatedAt,
-          }
-        : undefined;
-    },
+    staleTime: CACHE_TIMES.BALANCE,
+    enabled: online && !paused,
+    refetchOnMount: "always",
+    retry: false,
   });
-
-  // Handle errors with useEffect (new React Query pattern)
-  // Suppress error toasts when offline — cached data is shown instead
-  useEffect(() => {
-    if (error && !isOffline) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Failed to load balance. Please refresh.",
-      );
-    }
-  }, [error, isOffline]);
-
-  // Edit = count: the number you type is what the account really holds. Equal
-  // to the shown figure records a check; otherwise only the difference posts.
-  const walletCheck = useWalletCheck(accountId, currency);
-
-  if (!accountId) {
-    return null;
-  }
-
-  if (error && !isOffline && !balance && !cachedBalance) {
-    // Only show error when online AND we have no cached data to display
-    return (
-      <div
-        className={`neo-card ${themeClasses.surfaceBg} border-yellow-500/20 p-4 mb-4`}
-      >
-        <div className="flex items-start gap-2">
-          <div className="flex-1">
-            <Label className="text-sm font-medium text-yellow-400">
-              Account Balance - Setup Required
-            </Label>
-            <p className="text-xs text-yellow-300/70 mt-1">
-              Database table not found. Please run the migration script to
-              enable balance tracking.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <div className={cn("neo-card p-4 mb-4", themeClasses.cardBg)}>
-        <div className="animate-pulse">
-          <div
-            className={cn("h-4 rounded w-24 mb-2", themeClasses.bgSurface)}
-          ></div>
-          <div className={cn("h-8 rounded w-32", themeClasses.bgSurface)}></div>
-        </div>
-      </div>
-    );
-  }
-
-  const currentBalance = balance?.balance || 0;
-  // The card shows cash after drafts already paid; old cached figures fall back.
-  const hasCash = balance?.expected_cash !== undefined;
-  const expectedCash = balance?.expected_cash ?? currentBalance;
-  const postedBalance = balance?.posted_balance ?? currentBalance;
-  const cachedAt = balance?._fromCache ? balance._cachedAt : undefined;
-  const counted = parseFloat(editValue);
-  const difference =
-    isEditing && !isNaN(counted) ? Math.round((counted - expectedCash) * 100) / 100 : 0;
-
-  const handleEdit = () => {
-    setEditValue(expectedCash.toFixed(2));
-    setIsEditing(true);
+  const denied = wallet.data && "denied" in wallet.data ? wallet.data.denied : null;
+  const data = wallet.data ? ("expected_cash" in wallet.data ? wallet.data : undefined) : savedSnapshot;
+  const current = online && wallet.isFetchedAfterMount && !wallet.isError && !wallet.isFetching;
+  const countsUnavailable = !!data && (data.cash_counts_available === false || typeof data.wallet_revision !== "string" || !data.wallet_revision);
+  const ready = current && !paused && !!data && !countsUnavailable;
+  const check = useWalletCheck(accountId, currency, viewer, ready).check;
+  const retry = () => {
+    retryKey.current = Date.now();
+    void wallet.refetch();
   };
-
-  const handleCancel = () => {
-    setIsEditing(false);
-    setEditValue("");
-  };
-
-  // The balance is right: log a check, nothing moves (Undo in the toast).
-  const handleMatch = () =>
-    walletCheck.check.mutate({
-      mode: "match",
-      seen: { posted: postedBalance, expected: expectedCash },
+  const money = (n: number, compact = false) =>
+    getCurrencySymbol(currency) + n.toLocaleString("en-US", {
+      minimumFractionDigits: compact ? 0 : 2,
+      maximumFractionDigits: 2,
     });
-
-  const handleSave = () => {
-    if (isNaN(counted)) {
-      toast.error("Enter a number");
-      return;
-    }
-    const match = sameMoney(counted, expectedCash);
-    walletCheck.check.mutate(
+  const gapLabel = (n: number) => {
+    if (sameMoney(n, 0)) return money(0, true) + " gap";
+    return money(Math.abs(n), true) + (n < 0 ? " short" : " above");
+  };
+  const gapColor = (n: number) => sameMoney(n, 0) ? undefined
+    : n < 0 ? "wallet-gap-short" : "wallet-gap-above";
+  const setCount = (next: CountInput | null) => {
+    setEntry(next);
+    cache(countKey, next);
+  };
+  const begin = () => {
+    returnTo.current = "count";
+    if (!entry?.value.trim() && data?.wallet_revision)
+      setCount({
+        value: "",
+        at: new Date().toISOString(),
+        revision: data.wallet_revision,
+      });
+    setCountOpen(true);
+  };
+  const save = (asMatch: boolean) => {
+    if (!data?.wallet_revision || !ready || check.isPending) return;
+    const counted = asMatch ? data.expected_cash : Number(entry?.value);
+    if (!Number.isFinite(counted) || (!asMatch && !entry?.value.trim())) return;
+    check.mutate(
       {
-        mode: match ? "match" : "correct",
-        counted: match ? undefined : counted,
-        seen: { posted: postedBalance, expected: expectedCash },
+        mode: asMatch ? "match" : "observe",
+        counted: asMatch ? undefined : counted,
+        observationId: data.active_observation?.id,
+        observedAt: asMatch ? new Date().toISOString() : entry?.at,
+        seen: {
+          posted: data.posted_balance,
+          expected: data.expected_cash,
+          revision: data.wallet_revision,
+        },
       },
-      { onSuccess: handleCancel },
+      {
+        onSuccess: () => {
+          setCountOpen(false);
+          setCount(null);
+        },
+      },
     );
   };
 
-  // When offline, hide actions that require network (edit balance, transfer)
-  const showActions = !isOffline;
-  const saving = walletCheck.check.isPending;
-  const isReconciliationOverdue = balance?.balance_set_at
-    ? differenceInDays(new Date(), parseISO(balance.balance_set_at)) >
-      RECONCILE_STALE_DAYS
-    : false;
-
-  return (
-    <div
-      className={cn(
-        "neo-card p-2.5 shadow-lg relative",
-        themeClasses.cardBg,
-        isOffline
-          ? "border border-dashed border-white/15"
-          : themeClasses.border,
-      )}
+  const openAction = (next: Action) => {
+    returnTo.current = next;
+    setAction(next);
+  };
+  const closeAction = (open: boolean) => {
+    if (open) return;
+    setAction(null);
+    setReceipt(null);
+  };
+  const name = accountName || "Wallet";
+  const accountLabel = (
+    <>
+      <Wallet aria-hidden size={16} className={cn("shrink-0", tc.text)} />
+      <span className="min-w-0 break-words">{name}</span>
+    </>
+  );
+  const accountHeading = onChangeAccount ? (
+    <button
+      type="button"
+      aria-label={`Change account, ${name}`}
+      onClick={onChangeAccount}
+      className={cn("flex min-h-11 min-w-0 items-center gap-2 rounded-lg text-start text-sm font-semibold focus-visible:outline-2", tc.bgHover)}
     >
-      {/* Offline hint badge — last known figure and its age */}
-      {isOffline && (
-        <div className="absolute top-1.5 right-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/5">
-          <WifiOff className="w-3 h-3 text-white/25" />
-          <span className="text-[9px] text-white/25 font-medium">
-            Cached
-            {cachedAt &&
-              ` · ${formatDistanceToNow(parseISO(cachedAt), { addSuffix: true })}`}
-          </span>
+      {accountLabel}
+      <ChevronDown size={14} aria-hidden className="shrink-0" />
+    </button>
+  ) : (
+    <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">{accountLabel}</div>
+  );
+  const retryButton = online && (
+    <button
+      type="button"
+      onClick={retry}
+      disabled={wallet.isFetching}
+      className={cn("min-h-11 min-w-11 rounded-lg px-2 text-sm font-semibold focus-visible:outline-2 disabled:opacity-50", tc.textHighlight, tc.bgHover)}
+    >
+      Retry
+    </button>
+  );
+  const deniedMessage = denied && (
+      <div className={cn("px-1 text-sm", tc.text)}>
+        {denied === "signed-out" ? (
+          <a href="/login?redirect=%2Fexpense" className={cn("inline-flex min-h-11 items-center font-semibold", tc.textHighlight)}>
+            Sign in to view Wallet
+          </a>
+        ) : (
+          <div className="flex items-center justify-between gap-2">
+            <p role="status">Account unavailable</p>{retryButton}
+          </div>
+        )}
+      </div>
+    );
+  const valid =
+    entry?.value.trim() && /^-?\d+(\.\d{1,2})?$/.test(entry.value.trim());
+  const difference =
+    valid && data ? Number(entry!.value) - data.expected_cash : 0;
+  const changed = entry && data && entry.revision !== data.wallet_revision;
+  const active = data?.active_observation;
+  const lastCount = data?.last_count;
+  const matchedAt = data?.last_matched_at !== undefined ? data.last_matched_at
+    : lastCount?.kind === "match" ? lastCount.recorded_at : undefined;
+  const countedAt = lastCount?.counted_at ?? lastCount?.at;
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    if (paused || (!matchedAt && !countedAt)) return;
+    const tick = () => setNow(new Date());
+    tick();
+    const timer = window.setInterval(tick, 60_000);
+    window.addEventListener("focus", tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
+  }, [paused, matchedAt, countedAt]);
+  const matchedDays = daysSinceMatch(matchedAt, now);
+  const matchAge = countAge(matchedAt, now);
+  const age = countAge(countedAt, now);
+  let readIssue: string | undefined;
+  if (!online) readIssue = "Offline";
+  else if (wallet.isError)
+    readIssue = wallet.error.message === "Wallet update needed" ? wallet.error.message : "Could not refresh Wallet";
+  else if (countsUnavailable) readIssue = "Cash counts need an update";
+  const actionClass = cn(
+    "inline-flex size-11 shrink-0 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-current disabled:opacity-45",
+    tc.text,
+    tc.bgHover,
+  );
+  const matchDisabled = (!data?.initialized && !lastCount) || !ready || !!entry?.value.trim() || check.isPending;
+  const balanceText = data && (data.initialized || lastCount) ? money(data.expected_cash) : "—";
+  const balanceClass = "min-w-0 max-w-full break-all text-start text-[clamp(2rem,8vw,2.35rem)] font-semibold leading-tight tracking-tight tabular-nums";
+  const matchTime = data && (
+    <span title="Last matched" className={cn("flex items-center gap-1 text-xs leading-4 tabular-nums", tc.text)}>
+      {matchedDays === 0 ? <Check size={12} aria-hidden /> : <Clock3 size={12} aria-hidden />}
+      {matchedAt === null ? "Never matched" : (
+        <><span className="sr-only">Last matched </span>
+          {matchAge ? <time dateTime={matchedAt ?? undefined}>{matchAge === "now" ? "now" : `${matchAge} ago`}</time>
+            : <><span aria-hidden>—</span><span className="sr-only">unavailable</span></>}
+        </>
+      )}
+    </span>
+  );
+  const gapHint = active && (sameMoney(active.remaining, 0) ? "Ready to match" : gapLabel(active.remaining));
+  const reviewLink = (
+    <WalletGapLink accountId={accountId}
+      preview={data && (
+        <div className={cn("rounded-2xl border bg-bg-medium px-4 py-3", tc.border, tc.textHighlight)}>
+          <p className="text-sm font-semibold">{name}</p>
+          <p className={balanceClass}>{balanceText}</p>
+          {matchTime}
+          {active && <p className={cn("text-xs font-semibold", gapColor(active.remaining))}>{gapHint}</p>}
         </div>
       )}
-      <div className="flex items-center justify-between">
-        <div className="flex-1">
-          <Label
-            className={cn(
-              "text-[10px] font-medium uppercase tracking-wider",
-              isOffline ? "text-white/30" : themeClasses.textHighlight,
-            )}
-          >
-            {accountName || "Account"} Balance
-          </Label>
-          {isEditing ? (
-            <div className="flex flex-col gap-2 mt-1.5">
-              <div className="flex items-center gap-2">
-                <Input
-                  type="text"
-                  inputMode="decimal"
-                  step="0.01"
-                  value={editValue}
-                  onChange={(e) => setEditValue(e.target.value)}
-                  className={cn(
-                    "h-8 w-32 text-lg font-bold text-white focus:ring-2",
-                    themeClasses.inputBg,
-                    themeClasses.border,
-                    themeClasses.focusBorder,
-                    themeClasses.focusRing,
-                  )}
-                  autoFocus
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleSave();
-                    if (e.key === "Escape") handleCancel();
-                  }}
-                />
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="h-8 w-8 bg-[#14b8a6]/20 hover:bg-[#14b8a6]/30 border border-[#14b8a6]/30"
-                  onClick={handleSave}
-                  disabled={saving}
-                >
-                  <SaveIcon className="h-4 w-4 text-[#14b8a6] drop-shadow-[0_0_6px_rgba(20,184,166,0.5)]" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="h-8 w-8 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30"
-                  onClick={handleCancel}
-                  disabled={saving}
-                >
-                  <XIcon className="h-4 w-4 text-red-400 drop-shadow-[0_0_6px_rgba(248,113,113,0.5)]" />
-                </Button>
-              </div>
-              {difference !== 0 && (
-                <span className="text-xs tabular-nums text-white/50">
-                  {difference > 0 ? "+" : "−"}
-                  {currencySymbol}
-                  {Math.abs(difference).toFixed(2)}
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="flex flex-col gap-0.5 mt-1">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => openHistory()}
-                  className={cn(
-                    "text-2xl font-bold tabular-nums bg-gradient-to-r bg-clip-text text-transparent cursor-pointer hover:opacity-80 transition-opacity",
-                    isOffline
-                      ? "from-white/30 to-white/20" // Greyed out gradient when offline
-                      : themeClasses.titleGradient,
-                    !isOffline && themeClasses.glow,
-                    isFetching && "opacity-70",
-                  )}
-                  title="History"
-                >
-                  {currencySymbol}
-                  {expectedCash.toFixed(2)}
-                </button>
-                {/* Subtle loading indicator while syncing */}
-                {isFetching && (
-                  <div
-                    className={cn("animate-spin", themeClasses.textHighlight)}
-                  >
-                    <RefreshIcon className="h-3.5 w-3.5" />
-                  </div>
-                )}
-                {showActions && hasCash && (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className={cn(
-                      "h-7 w-7 rounded-lg active:scale-95 transition-all",
-                      themeClasses.bgActive,
-                      themeClasses.bgHover,
-                      themeClasses.inputBorder,
-                    )}
-                    onClick={handleEdit}
-                    title="Edit balance"
-                  >
-                    <Edit2Icon
-                      className={cn(
-                        "h-3.5 w-3.5",
-                        themeClasses.textHighlight,
-                        themeClasses.glow,
-                      )}
-                    />
-                  </Button>
-                )}
-                {showActions && (
-                  <TransferDialog
-                    defaultFromAccountId={accountId}
-                    trigger={
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className={cn(
-                          "h-7 w-7 rounded-lg active:scale-95 transition-all",
-                          themeClasses.bgActive,
-                          themeClasses.bgHover,
-                          themeClasses.inputBorder,
-                        )}
-                        title="Move money"
-                      >
-                        <ArrowRightIcon
-                          className={cn(
-                            "h-3.5 w-3.5",
-                            themeClasses.textHighlight,
-                            themeClasses.glow,
-                          )}
-                        />
-                      </Button>
-                    }
-                  />
-                )}
-              </div>
-              <div className="flex items-center gap-2 mt-0.5">
-                {showActions && hasCash && (
-                  <button
-                    type="button"
-                    onClick={handleMatch}
-                    disabled={saving}
-                    className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-[11px] font-medium text-emerald-300 active:scale-95 transition-transform disabled:opacity-50"
-                  >
-                    <Check className="w-3 h-3" />
-                    Matches
-                  </button>
-                )}
-                {balance?.balance_set_at && (
-                  <button
-                    onClick={() => openHistory()}
-                    className={cn(
-                      "text-[10px] leading-none text-left transition-colors",
-                      isReconciliationOverdue
-                        ? "text-red-400 glow-pulse-danger"
-                        : "text-white/25 hover:text-white/40",
-                    )}
-                    title="History"
-                  >
-                    Checked{" "}
-                    {formatDistanceToNow(parseISO(balance.balance_set_at), {
-                      addSuffix: true,
-                    })}
-                  </button>
-                )}
-              </div>
-              {/* Offline pending transactions — always visible like drafts */}
-              {isOffline && (
-                <button
-                  onClick={() => setShowOfflinePending(true)}
-                  className={cn(
-                    "text-xs font-medium text-left transition-colors",
-                    offlinePendingCount > 0
-                      ? "text-amber-400/70 hover:text-amber-400"
-                      : "text-white/25 hover:text-white/40",
-                  )}
-                >
-                  {offlinePendingCount} pending offline{" "}
-                  {offlinePendingCount === 1 ? "transaction" : "transactions"}
-                </button>
-              )}
-              {!isOffline && offlinePendingCount > 0 && (
-                <button
-                  onClick={() => setShowOfflinePending(true)}
-                  className="text-xs font-medium text-amber-400/50 hover:text-amber-400/70 text-left transition-colors"
-                >
-                  {offlinePendingCount} pending offline{" "}
-                  {offlinePendingCount === 1 ? "transaction" : "transactions"}
-                </button>
-              )}
-              {/* Open debts info */}
-              {balance?.debt_count && balance.debt_count > 0 ? (
-                <button
-                  onClick={() => setShowDebts(true)}
-                  className="text-xs font-medium text-orange-400/90 drop-shadow-[0_0_6px_rgba(251,146,60,0.3)] hover:text-orange-300 transition-colors text-left"
-                >
-                  {balance.debt_count} open debt
-                  {balance.debt_count !== 1 ? "s" : ""}
-                  {` (${currencySymbol}${(balance.outstanding_debt ?? 0).toFixed(2)} owed)`}
-                </button>
-              ) : null}
+      className={cn("ms-auto inline-flex min-h-11 min-w-11 items-center justify-end gap-1 rounded-lg px-1 text-end text-xs focus-visible:outline-2", tc.textHighlight, tc.bgHover)}>
+      <span className="sr-only">Open Wallet review. </span>
+      {active && <span className={cn("min-w-0 font-semibold", gapColor(active.remaining))}>{gapHint}</span>}
+      <ChevronRight size={16} aria-hidden className="shrink-0" />
+    </WalletGapLink>
+  );
+  const cashCard = (summary: boolean) => (
+      <div className={cn("rounded-2xl border bg-bg-medium", tc.border)}>
+        <div className="flex min-h-11 items-center justify-between gap-3 ps-4 pe-2">
+          {summary ? accountHeading : <WalletAccountPicker accountId={accountId} name={name} choices={accounts} onInspect={onInspect} />}
+          {summary && (
+              <button
+                type="button"
+                aria-label="Move money"
+                title="Move money"
+                className={actionClass}
+                data-wallet-action="transfer"
+                onClick={() => openAction("transfer")}
+                disabled={!online}
+              >
+                <ArrowLeftRight size={18} aria-hidden />
+              </button>
+          )}
+        </div>
+        <div className={cn("flex flex-wrap items-center justify-between ps-4 pb-2", summary ? "gap-x-1 pe-2" : "gap-2 pe-4")}>
+          <div className="flex min-w-0 max-w-full flex-col items-start">
+            <button type="button" data-wallet-action="history" aria-haspopup="dialog"
+              aria-label={`${balanceText}, open ${name} history`} title="Wallet history"
+              className={cn(balanceClass, "min-h-11 min-w-11 rounded-lg focus-visible:outline-2", tc.bgHover)}
+              onClick={() => openAction("history")} disabled={!data}>
+              {balanceText}
+            </button>
+            {matchTime}
+          </div>
+          {summary ? reviewLink : (
+            <div role="group" aria-label="Cash count" className="flex items-center gap-1">
+              <button
+                ref={countTrigger}
+                data-wallet-action="count"
+                type="button"
+                className="wallet-primary inline-flex min-h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold focus-visible:outline-2 disabled:opacity-45"
+                onClick={begin}
+                disabled={countsUnavailable || (!data && !entry)}
+                aria-haspopup="dialog"
+              >
+                {entry?.value.trim() ? "Resume" : "Count"}
+              </button>
+              <button
+                type="button"
+                aria-label="Matches"
+                title="Matches"
+                aria-describedby={active ? countDetailsId : undefined}
+                className={actionClass}
+                disabled={matchDisabled}
+                onClick={() => save(true)}
+              >
+                <Check size={19} aria-hidden />
+              </button>
             </div>
           )}
         </div>
-        {!isEditing && (
-          <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
-            {/* Drafts icon pill — amber, only when drafts > 0 */}
-            {(balance?.draft_count ?? 0) > 0 && (
+        {!summary && lastCount && (
+          <div className={cn("flex items-center justify-between gap-2 px-4 pb-2 text-xs", tc.text)}>
+            <div className="min-w-0 space-y-0.5 break-words">
+              <p>Counted {money(lastCount.counted, true)}
+                {age && <> · <time dateTime={countedAt}>{age}</time></>}
+              </p>
+            </div>
+            {!countsUnavailable && (
               <button
-                onClick={() => setShowDrafts(true)}
-                className="relative active:scale-95 transition-transform"
-                title="View pending drafts"
+                type="button"
+                aria-label="Last count receipt"
+                title="Last count receipt"
+                className={actionClass}
+                data-wallet-action="receipt"
+                onClick={() => {
+                  returnTo.current = "receipt";
+                  setReceipt(active?.id ?? lastCount.id);
+                }}
               >
-                <div
-                  className={cn(
-                    "w-7 h-7 rounded-full flex items-center justify-center",
-                    "bg-amber-500/15 border border-amber-500/30",
-                    isOffline && "opacity-40",
-                  )}
-                >
-                  <FileTextIcon
-                    size={13}
-                    className="text-amber-400 drop-shadow-[0_0_5px_rgba(251,191,36,0.4)]"
-                  />
-                </div>
-                <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] flex items-center justify-center rounded-full bg-amber-500 text-[8px] font-bold text-black leading-none px-0.5">
-                  {balance!.draft_count}
-                </span>
-              </button>
-            )}
-            {/* Future payments icon pill — blue, only when count > 0 */}
-            {(balance?.future_payment_count ?? 0) > 0 && (
-              <button
-                onClick={() => setShowFuturePayments(true)}
-                className="relative active:scale-95 transition-transform"
-                title="View future payments"
-              >
-                <div
-                  className={cn(
-                    "w-7 h-7 rounded-full flex items-center justify-center",
-                    "bg-blue-500/15 border border-blue-500/30",
-                    isOffline && "opacity-40",
-                  )}
-                >
-                  <CalendarIcon
-                    size={13}
-                    className="text-blue-400 drop-shadow-[0_0_5px_rgba(96,165,250,0.4)]"
-                  />
-                </div>
-                <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] flex items-center justify-center rounded-full bg-blue-500 text-[8px] font-bold text-white leading-none px-0.5">
-                  {balance!.future_payment_count}
-                </span>
+                <ReceiptText size={18} aria-hidden />
               </button>
             )}
           </div>
         )}
+        {!data && wallet.isLoading && (
+          <p role="status" className={cn("px-4 pb-2 text-xs", tc.text)}>Loading Wallet…</p>
+        )}
+        {readIssue && (
+          <div className={cn("flex items-center justify-between gap-2 px-4 pb-1 text-sm", tc.text)}>
+            <div role="status">
+              <p>{readIssue}</p>
+              {data && (!online || wallet.isError) && (
+                <p className="text-xs">Last updated {formatDistanceToNow(data.savedAt, { addSuffix: true })}</p>
+              )}
+            </div>
+            {retryButton}
+          </div>
+        )}
       </div>
-
-      {/* Balance History Drawer */}
-      {accountId && (
+  );
+  const childOpen = !denied && ((countOpen && !!entry) || !!action || !!receipt);
+  useEffect(() => {
+    if (!paused && !childOpen && returnTo.current) {
+      gapContent.current?.querySelector<HTMLElement>(`[data-wallet-action="${returnTo.current}"]`)?.focus({ preventScroll: true });
+      returnTo.current = null;
+    }
+  }, [paused, childOpen]);
+  const historyAnchor = active?.root_recorded_at ?? active?.recorded_at ?? active?.at
+    ?? lastCount?.root_recorded_at ?? lastCount?.recorded_at ?? lastCount?.at;
+  return (
+    <>
+      {!gapPage && (
+        <section ref={gapContent} aria-label={name} className={cn("min-w-0", tc.textHighlight)}>
+          {denied ? <>{accountHeading}{deniedMessage}</> : cashCard(true)}
+        </section>
+      )}
+      {gapPage && (
+        denied ? deniedMessage : (
+          <div ref={gapContent} className={cn("min-w-0 space-y-4", tc.textHighlight)}>
+            {cashCard(false)}
+            {active ? (
+              <dl id={countDetailsId} className={cn("grid grid-cols-2 gap-3 rounded-2xl border bg-bg-medium p-4 tabular-nums", tc.border)}>
+                <div className="min-w-0">
+                  <dt className={cn("mb-1 text-xs", tc.text)}>Starting gap</dt>
+                  <dd className={cn("break-words text-base font-semibold", gapColor(active.original_gap))}>{sameMoney(active.original_gap, 0) ? money(0, true) : gapLabel(active.original_gap)}</dd>
+                </div>
+                <div className={cn("min-w-0 border-s ps-3", tc.border)}>
+                  <dt className={cn("mb-1 text-xs", tc.text)}>Remaining gap</dt>
+                  <dd className={cn("break-words text-lg font-semibold", gapColor(active.remaining))}>{sameMoney(active.remaining, 0) ? money(0, true) : gapLabel(active.remaining)}</dd>
+                </div>
+              </dl>
+            ) : data && !countsUnavailable && (
+              <p role="status" className={cn("px-1 text-sm", tc.text)}>
+                {lastCount?.kind === "match" ? "Marked as matching" : "No open gap"}
+              </p>
+            )}
+            {historyAnchor && (
+              <WalletGapHistory key={accountId + historyAnchor} accountId={accountId} accountName={name} currency={currency}
+                lastCountAt={historyAnchor} openingCash={active?.root_opening_cash ?? lastCount?.root_opening_cash}
+                canExplain={!!data?.is_owner} />
+            )}
+            <WalletReview onOpen={openAction} />
+          </div>
+        )
+      )}
+      {!denied && <>
+      {entry && countOpen && (
+        <Sheet open onOpenChange={setCountOpen}>
+          <SheetContent
+            side="bottom"
+            aria-describedby={undefined}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              countTrigger.current?.focus({ preventScroll: true });
+            }}
+            className={cn(
+              "wallet-count-sheet z-[110] gap-0 rounded-t-3xl border-t",
+              tc.bgPage,
+              tc.border,
+              tc.textHighlight,
+            )}
+          >
+            <div className="mx-auto w-full max-w-lg">
+              <SheetHeader className="min-h-16 justify-center pe-12">
+                <SheetTitle className={cn("text-lg", tc.textHighlight)}>
+                  Count
+                </SheetTitle>
+              </SheetHeader>
+              <form
+                className="space-y-3 pb-1"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  save(false);
+                }}
+              >
+                <label
+                  className={cn("block text-sm font-medium", tc.text)}
+                >
+                  Cash counted {currency && <span>({currency})</span>}
+                  <Input
+                    type="text"
+                    inputMode="decimal"
+                    autoFocus
+                    onFocus={(event) => event.currentTarget.select()}
+                    value={entry.value}
+                    className={cn(
+                      "mt-1.5 h-14 rounded-xl text-2xl font-semibold tabular-nums md:text-2xl",
+                      tc.textHighlight,
+                    )}
+                    onChange={(e) =>
+                      setCount({ ...entry, value: e.target.value })
+                    }
+                  />
+                </label>
+                {changed && (
+                  <p role="status" className={cn("text-sm", tc.text)}>
+                    Wallet changed · expected{" "}
+                    {data && money(data.expected_cash)}
+                  </p>
+                )}
+                {valid && data?.initialized && (
+                  <p
+                    aria-live="polite"
+                    className={cn("text-sm font-semibold", gapColor(difference) ?? tc.textHighlight)}
+                  >
+                    {sameMoney(difference, 0)
+                      ? "Matches"
+                      : gapLabel(difference)}
+                  </p>
+                )}
+                {!online && (
+                  <p className={cn("text-sm", tc.text)}>
+                    Count saved on this phone · review when online
+                  </p>
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    className="wallet-primary min-h-12 flex-1 rounded-xl px-4 text-sm font-semibold disabled:opacity-45"
+                    disabled={!valid || !ready || check.isPending}
+                  >
+                    {changed ? "Confirm count" : "Save count"}
+                  </button>
+                  <button
+                    type="button"
+                    className={cn(
+                      "min-h-12 rounded-xl px-5 text-sm font-medium",
+                      tc.text,
+                      tc.bgHover,
+                    )}
+                    onClick={() => {
+                      setCountOpen(false);
+                      setCount(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
+      {action === "history" && (
         <BalanceHistoryDrawer
           accountId={accountId}
           accountName={accountName}
           currency={currency}
-          open={showHistory}
-          onOpenChange={setShowHistory}
+          canExplain={!!data?.is_owner}
+          open
+          onOpenChange={closeAction}
         />
       )}
-
-      {/* Debts Drawer */}
-      <DebtsDrawer open={showDebts} onOpenChange={setShowDebts} />
-
-      {/* Drafts Drawer */}
-      <DraftsDrawer open={showDrafts} onOpenChange={setShowDrafts} />
-
-      {/* Future Payments Drawer */}
-      <FuturePaymentsDrawer
-        open={showFuturePayments}
-        onOpenChange={setShowFuturePayments}
-        accountId={accountId}
-        currency={currency}
-      />
-
-      {/* Offline Pending Drawer */}
-      <OfflinePendingDrawer
-        open={showOfflinePending}
-        onOpenChange={setShowOfflinePending}
-      />
-    </div>
+      {action === "transfer" && (
+        <TransferDialog
+          defaultFromAccountId={accountId}
+          open
+          onOpenChange={closeAction}
+        />
+      )}
+      {action === "debts" && <DebtsDrawer open onOpenChange={closeAction} />}
+      {action === "future" && (
+        <FuturePaymentsDrawer
+          open
+          accountId={accountId}
+          currency={currency}
+          onOpenChange={closeAction}
+        />
+      )}
+      {action === "pending" && (
+        <OfflinePendingDrawer open onOpenChange={closeAction} />
+      )}
+      {receipt && (
+        <WalletCountReceipt
+          accountId={accountId}
+          currency={currency}
+          checkId={receipt}
+          open
+          canExplain={!!data?.is_owner}
+          onOpenChange={closeAction}
+        />
+      )}
+      </>}
+    </>
   );
 }

@@ -51,6 +51,7 @@ export async function GET(
     .select(
       `
       id,
+      user_id,
       previous_balance,
       new_balance,
       change_amount,
@@ -68,6 +69,7 @@ export async function GET(
       { count: "exact" },
     )
     .eq("account_id", accountId)
+    .or(`private_source_owner.is.null,private_source_owner.eq.${user.id}`)
     .order("created_at", { ascending: false })
     .range(offset, offset + limit - 1);
 
@@ -114,7 +116,8 @@ export async function GET(
         category:user_categories!transactions_category_fk(name, color)
       `,
       )
-      .in("id", transactionIds);
+      .in("id", transactionIds)
+      .or(`is_private.eq.false,user_id.eq.${user.id}`);
 
     (transactions || []).forEach((t: any) => {
       transactionsMap[t.id] = {
@@ -160,19 +163,19 @@ export async function GET(
   }
 
   // Build enriched history
-  const enrichedHistory = (history || []).map((h: any) => ({
+  const enrichedHistory = (history || []).filter(h => !h.transaction_id || transactionsMap[h.transaction_id]).map((h: any) => ({
     id: h.id,
     previous_balance: Number(h.previous_balance),
     new_balance: Number(h.new_balance),
     change_amount: Number(h.change_amount),
     change_type: h.change_type,
-    reason: h.reason,
+    reason: h.user_id === user.id ? h.reason : null,
     is_reconciliation: h.is_reconciliation,
     expected_balance: h.expected_balance ? Number(h.expected_balance) : null,
     discrepancy_amount: h.discrepancy_amount
       ? Number(h.discrepancy_amount)
       : null,
-    discrepancy_explanation: h.discrepancy_explanation,
+    discrepancy_explanation: h.user_id === user.id ? h.discrepancy_explanation : null,
     effective_date: h.effective_date,
     created_at: h.created_at,
     transaction: h.transaction_id ? transactionsMap[h.transaction_id] : null,
@@ -191,5 +194,5 @@ export async function GET(
       offset,
       has_more: (count || 0) > offset + limit,
     },
-  });
+  }, { headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } });
 }

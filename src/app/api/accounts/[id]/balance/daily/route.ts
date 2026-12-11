@@ -99,6 +99,7 @@ export async function GET(
     `,
     )
     .eq("account_id", accountId)
+    .or(`wallet_private_source.eq.false,user_id.eq.${user.id}`)
     .eq("is_draft", false)
     .is("deleted_at", null)
     .gte("date", currentMonthStart)

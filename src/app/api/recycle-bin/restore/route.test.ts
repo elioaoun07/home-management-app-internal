@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   user: { id: "user-1" } as { id: string } | null,
   trashed: null as Row | null,
   toAmount: null as number | null,
+  transferRpc: vi.fn(),
   updateRows: [{ id: "x" }] as Row[],
   adjustments: [] as { accountId: string; delta: number; type: string }[],
   alertUpdates: [] as Row[],
@@ -39,6 +40,7 @@ vi.mock("next/headers", () => ({ cookies: async () => ({}) }));
 vi.mock("@/lib/supabase/server", () => ({
   supabaseServer: vi.fn(async () => ({
     auth: { getUser: async () => ({ data: { user: state.user } }) },
+    rpc: state.transferRpc,
     from: (table: string) => createQuery(table),
   })),
 }));
@@ -82,6 +84,7 @@ beforeEach(() => {
   state.user = { id: "user-1" };
   state.trashed = null;
   state.toAmount = null;
+  state.transferRpc.mockReset().mockResolvedValue({data:{},error:null});
   state.updateRows = [{ id: "x" }];
   state.adjustments = [];
   state.alertUpdates = [];
@@ -100,46 +103,25 @@ const transferRow = (over: Row = {}): Row => ({
   ...over,
 });
 
-describe("POST /api/recycle-bin/restore — transfers", () => {
-  it("re-applies exactly what DELETE reversed (self transfer)", async () => {
-    state.trashed = transferRow();
-    const res = await POST(request("transfers"));
-    expect(res.status).toBe(200);
-    expect(state.adjustments).toEqual([
-      { accountId: "drawer", delta: -50, type: "transfer_out" },
-      { accountId: "wallet", delta: 50, type: "transfer_in" },
-    ]);
-  });
-
-  it("carries to_amount for a cross-currency transfer (never a symmetric delta)", async () => {
-    state.trashed = transferRow({ amount: 100 });
-    state.toAmount = 8_900_000;
-    await POST(request("transfers"));
-    expect(state.adjustments).toEqual([
-      { accountId: "drawer", delta: -100, type: "transfer_out" },
-      { accountId: "wallet", delta: 8_900_000, type: "transfer_in" },
-    ]);
-  });
-
-  it("household transfers net out the returned amount, like create and delete do", async () => {
-    state.trashed = transferRow({ amount: 100, returned_amount: 30, transfer_type: "household" });
-    await POST(request("transfers"));
-    expect(state.adjustments.map((a) => a.delta)).toEqual([-70, 70]);
-  });
-
-  it("moves no money when another call already restored the row", async () => {
-    state.trashed = transferRow();
-    state.updateRows = [];
-    const res = await POST(request("transfers"));
-    expect(res.status).toBe(404);
+describe("transfer restore", () => {
+  it("restores the observed deletion through one receipt command", async () => {
+    state.trashed=transferRow();
+    expect((await POST(request("transfers"))).status).toBe(200);
+    expect(state.transferRpc).toHaveBeenCalledWith("wallet_write_transfer", {
+      p_operation_id:expect.any(String),p_transfer_id:"row-1",p_action:"restore",
+      p_body:{expected_deleted_at:"2026-10-10T00:00:00Z"},
+    });
     expect(state.adjustments).toEqual([]);
   });
-
-  it("404s a row that is not in the bin without touching balances", async () => {
-    state.trashed = null;
-    const res = await POST(request("transfers"));
-    expect(res.status).toBe(404);
+  it("refuses an unproven legacy inverse",async () => {
+    state.trashed=transferRow();
+    state.transferRpc.mockResolvedValue({error:{code:"40001",message:"Original reversal requires review"}});
+    expect((await POST(request("transfers"))).status).toBe(409);
     expect(state.adjustments).toEqual([]);
+  });
+  it("does not restore a missing receipt",async () => {
+    expect((await POST(request("transfers"))).status).toBe(404);
+    expect(state.transferRpc).not.toHaveBeenCalled();
   });
 });
 
